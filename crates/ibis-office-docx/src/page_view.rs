@@ -1,0 +1,547 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (c) ibis inc.
+// Additional terms under AGPL-3.0 section 7(b): see NOTICE.
+//! Drawing a page of a flowing document, as `flow_layout` laid it out.
+
+use std::sync::Arc;
+
+use gpui_kit::*;
+use ibis_doc_model::{EMU_PER_POINT, EmuRect, FlowDocument};
+
+use crate::flow_layout::{Item, pages};
+use crate::render::shape_view::Resources;
+
+/// Page `index` of `document`, filling `frame` (frame-relative).
+pub fn page_element(document: &Arc<FlowDocument>, index: usize, frame: EmuRect, scale: f32, res: &Resources) -> Div {
+    let (w, h) = (frame.width as f32 * scale, frame.height as f32 * scale);
+    let pagination = pages(document, res);
+    let k = scale * EMU_PER_POINT as f32;
+    let mut behind_pictures = Vec::new();
+    let mut front_pictures = Vec::new();
+    let hide_body = res.hide_document_text;
+    // While the header or footer is edited the body is faint (Word's).
+    let dim_body = res.dim_document_text;
+    // The header or footer mode (the body hidden or faint): the lines of the two areas are drawn.
+    let hf_mode = (hide_body || dim_body) && !res.print;
+    let page_ref = pagination.pages.get(index);
+    let body_items_count = page_ref.map_or(0, |p| p.body_items_count);
+    for (i, item) in page_ref.into_iter().flat_map(|p| p.items.iter().enumerate()) {
+        if hide_body && i < body_items_count {
+            continue;
+        }
+        let faint = dim_body && i < body_items_count;
+        let fade_element = |element: AnyElement| if faint { div().absolute().left_0().top_0().size_full().opacity(0.35).child(element).into_any_element() } else { element };
+        match item {
+            Item::Picture { media, x, y, w, h } => {
+                if let Some(image) = res.picture_at_size(*media, w * k, h * k) {
+                    front_pictures.push(
+                        fade_element(img(image).absolute().left(px(x * k)).top(px(y * k)).w(px(w * k)).h(px(h * k)).object_fit(ObjectFit::Fill).into_any_element()),
+                    );
+                }
+            }
+            Item::Art { art, part, x, y, w, h, image_w, image_h, tint } => {
+                let device = crate::art_border::device_px(image_w.min(*image_h), k * crate::art_border::device_scale());
+                if let Some(image) = crate::art_border::image(*art, *part, *tint, device) {
+                    behind_pictures.push(
+                        div()
+                            .absolute()
+                            .left(px(x * k))
+                            .top(px(y * k))
+                            .w(px(w * k))
+                            .h(px(h * k))
+                            .overflow_hidden()
+                            .child(img(res.svg_picture(image)).absolute().left_0().top_0().w(px(image_w * k)).h(px(image_h * k)).object_fit(ObjectFit::Fill))
+                            .into_any_element(),
+                    );
+                }
+            }
+            Item::Shape { shape, x, y, w, h } => {
+                let s_frame = EmuRect::new(
+                    (x * EMU_PER_POINT as f32).round() as i64,
+                    (y * EMU_PER_POINT as f32).round() as i64,
+                    (w * EMU_PER_POINT as f32).round() as i64,
+                    (h * EMU_PER_POINT as f32).round() as i64,
+                );
+                let positions = res
+                    .edited_box
+                    .as_ref()
+                    .and_then(|(id, pos, _)| (*id == shape.id).then(|| pos.clone()));
+                // A text box with a link: where its text is painted is kept, for the link's place in a PDF.
+                let for_links = (positions.is_none() && crate::render::shape_view::recording_links())
+                    .then(|| shape.text_body().filter(|b| b.paragraphs.iter().any(|p| p.runs.iter().any(|r| r.style.link.is_some()))))
+                    .flatten()
+                    .map(|body| (body.clone(), crate::render::rich_text::TextPositions::default()));
+                // The dark page: the text of a shape with no light fill of its own turns light as the body's does (K0099).
+                let dark_shape = (res.dark_page && !res.print).then(|| dark_text_of_shape(shape)).flatten();
+                let shape = dark_shape.as_ref().unwrap_or(shape);
+                let elem = crate::render::shape_view::shape_element_with_positions(shape, s_frame, scale, res, None, positions.as_ref().or(for_links.as_ref().map(|(_, p)| p)));
+                if let Some((body, pos)) = for_links {
+                    crate::render::shape_view::record_text_box(body, pos);
+                }
+                let is_behind = shape.floating.as_ref().map_or(false, |f| f.behind_doc);
+                if is_behind {
+                    behind_pictures.push(fade_element(elem.into_any_element()));
+                } else {
+                    front_pictures.push(fade_element(elem.into_any_element()));
+                }
+            }
+            Item::CommentBubble { x, y, size } if !res.print => {
+                front_pictures.push(
+                    div()
+                        .absolute()
+                        .left(px(x * k))
+                        .top(px(y * k))
+                        .w(px(size * k))
+                        .h(px(size * k))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            gpui_kit::component::Icon::new(crate::shell::icons::Material("comment"))
+                                .size(px(size * k))
+                                .text_color(rgb(crate::flow_layout::COMMENT_BUBBLE_ICON.0)),
+                        )
+                        .into_any_element(),
+                );
+            }
+            _ => {}
+        }
+    }
+    let print = res.print;
+    // ページの色: on the screen only (Word for Mac prints none) unless print_backgrounds is enabled.
+    let dark = res.dark_page && !print;
+    let paper = if dark { DARK_PAPER } else { document.page_color.filter(|_| !print || res.print_backgrounds).map_or(0xffffff, |c| c.0) };
+    div().absolute().left_0().top_0().w(px(w)).h(px(h)).bg(rgb(paper)).children(behind_pictures).child(
+        canvas(
+            |_, _, _| {},
+            move |bounds, _, window, cx| {
+                let o = bounds.origin;
+                // The art borders' pictures are made for the window's scale
+                // (an export sets its own, its pictures made ahead for it).
+                if !print && crate::art_border::set_device_scale(window.scale_factor()) {
+                    window.refresh();
+                }
+                // Art borders' pictures on their way (the web version): draw
+                // again when they may have come.
+                #[cfg(target_family = "wasm")]
+                if crate::render::browser_raster::pending() {
+                    window.request_animation_frame();
+                }
+                if crate::art_border::pending() {
+                    window.request_animation_frame();
+                }
+                let Some(page) = pagination.pages.get(index) else { return };
+                let visible = window.content_mask().bounds;
+                // The light fills drawn so far (a highlight, a light shading): the text drawn on one keeps its own colour on the dark page (K0099).
+                let mut light_fills: Vec<(f32, f32, f32, f32)> = Vec::new();
+                for (i, item) in page.items.iter().enumerate() {
+                    if hide_body && i < page.body_items_count {
+                        continue;
+                    }
+                    let faint = dim_body && i < page.body_items_count;
+                    match item {
+                        Item::Rect { x, y, w, h, color } => {
+                            if dark && *h >= 3.0 && *w >= 3.0 && is_light_fill(dark_color(*color, dark)) && color.a > 0.99 {
+                                light_fills.push((*x, *y, *w, *h));
+                            }
+                            let color = &dark_color(*color, dark);
+                            let color = &fade(*color, faint);
+                            // At least a device pixel, so thin rules show.
+                            let min = 1.0 / window.scale_factor();
+                            let r = Bounds::new(point(o.x + px(x * k), o.y + px(y * k)), size(px((w * k).max(min)), px((h * k).max(min))));
+                            if r.intersects(&visible) {
+                                window.paint_quad(fill(r, *color));
+                            }
+                        }
+                        Item::Text { x, y, text, offsets, font, size: font_size, color } => {
+                            let color = &if on_light_fill(&light_fills, *x, *y, *font_size) { *color } else { dark_color(*color, dark) };
+                            let color = &fade(*color, faint);
+                            let size_px = font_size * k;
+                            let top = o.y + px(y * k - size_px);
+                            if top > visible.origin.y + visible.size.height || top + px(size_px * 2.0) < visible.origin.y {
+                                continue;
+                            }
+                            let is_vert = font.features.tag_value_list().iter().any(|(tag, value)| tag == "vert" && *value == 1);
+                            let ts_gen = (std::sync::Arc::as_ptr(window.text_system()) as usize as u64)
+                                ^ crate::render::shape_view::fonts_generation().wrapping_mul(0xA24B_AED4_963E_E407);
+                            let mut prev_char = None;
+                            for ((i, c), dx) in text.char_indices().zip(offsets.iter()) {
+                                // The selectors and joined characters of a cluster are drawn with its first character (as one glyph: an
+                                // IVS's variant form, an emoji sequence).
+                                let joined = crate::render::rich_text::joins_previous(prev_char, c) && !crate::render::rich_text::mark_stands_alone(prev_char, c);
+                                prev_char = Some(c);
+                                if joined {
+                                    continue;
+                                }
+                                let s = &text[i..crate::render::rich_text::cluster_end(text, i)];
+                                // A blank cluster has no ink: the screen skips it, a PDF being written draws it as the character it is (Word's PDF has every
+                                // space, U+3000 too, as a glyph: it is what a search and a copy of the text find), unless it is a control character.
+                                if s.trim().is_empty() && (!crate::render::glyph_text::recording() || s.chars().all(char::is_control)) {
+                                    continue;
+                                }
+                                let run = TextRun { len: s.len(), font: font.clone(), color: *color, background_color: None, underline: None, strikethrough: None };
+                                let shaped = shape_cluster_cached(window, ts_gen, s, font, size_px, &run);
+                                if is_vert
+                                    && let Some(run)=shaped.runs.first()
+                                    && crate::render::vertical_text::paint_glyph(window,point(o.x+px((x+dx)*k),o.y+px(y*k)),run.font_id,c,size_px,*color)
+                                {
+                                    continue;
+                                }
+                                // The browser draws the text the bundled fonts lack, and its `vert` glyphs cannot be asked for: the browser sets the
+                                // character in vertical text itself and the picture is drawn (#130; `browser_raster`). The orientation is this
+                                // module's table (`vertical_text`): the vertical glyph or upright for UAX #50 Tu and Tr, turned for the others
+                                // that `upright` says are turned; Word's one difference, ； (U+FF1B), keeps its horizontal glyph upright.
+                                #[cfg(target_family = "wasm")]
+                                if is_vert
+                                    && c != '\u{FF1B}'
+                                    && let sideways = (!crate::render::vertical_text::vertical_glyph(c) && !crate::render::vertical_text::upright(c))
+                                    && (sideways || crate::render::vertical_text::vertical_glyph(c))
+                                    && !s.chars().all(|c| c.is_ascii())
+                                {
+                                    let rgba = color.to_rgb();
+                                    let css_color = format!("rgba({},{},{},{})", (rgba.r * 255.0).round(), (rgba.g * 255.0).round(), (rgba.b * 255.0).round(), rgba.a);
+                                    let css = crate::render::browser_raster::css_font(font, size_px);
+                                    if let Some((picture, ascent)) = crate::render::browser_raster::vertical_glyph(&css, s, size_px, &css_color, sideways, window.scale_factor()) {
+                                        let cell = point(o.x + px((x + dx) * k), o.y + px(y * k - ascent));
+                                        let area = Bounds::new(cell - point(px(size_px / 2.0), px(size_px / 2.0)), size(px(size_px * 2.0), px(size_px * 2.0)));
+                                        let _ = window.paint_image(area, area, Corners::default(), picture, 0, false);
+                                        continue;
+                                    }
+                                }
+                                if matches!(c, '☐' | '☑' | '☒') && f32::from(shaped.width) < size_px * 0.85 {
+                                    let box_run = TextRun { len: "□".len(), font: font.clone(), color: *color, background_color: None, underline: None, strikethrough: None };
+                                    let box_shaped = window.text_system().shape_line(SharedString::from("□"), px(size_px), &[box_run], None);
+                                    if f32::from(box_shaped.width) >= size_px * 0.9 {
+                                        let ascent = f32::from(box_shaped.ascent);
+                                        let origin = point(o.x + px((x + dx) * k), o.y + px(y * k - ascent));
+                                        box_shaped.paint(origin, box_shaped.ascent + box_shaped.descent, TextAlign::Left, None, window, cx).ok();
+                                        if c != '☐' {
+                                            let mark_str = if c == '☑' { "✓" } else { "×" };
+                                            let mark_run = TextRun { len: mark_str.len(), font: font.clone(), color: *color, background_color: None, underline: None, strikethrough: None };
+                                            let mark_size = size_px * 0.75;
+                                            let mark_shaped = window.text_system().shape_line(SharedString::from(mark_str), px(mark_size), &[mark_run], None);
+                                            let mx = o.x + px((x + dx) * k + (size_px - f32::from(mark_shaped.width)) * 0.5);
+                                            let my = o.y + px(y * k - f32::from(mark_shaped.ascent) - size_px * 0.08);
+                                            mark_shaped.paint(point(mx, my), mark_shaped.ascent + mark_shaped.descent, TextAlign::Left, None, window, cx).ok();
+                                        }
+                                        continue;
+                                    }
+                                }
+                                // The line box's top: the baseline less the ascent.
+                                let ascent = f32::from(shaped.ascent);
+                                let mut origin = point(o.x + px((x + dx) * k), o.y + px(y * k - ascent));
+                                // A combining mark alone in its cell, in a font whose mark has no advance (an OpenType font's, which hangs it left of its base): its ink is
+                                // centred in the half em the cell is, where Word's ＭＳ 明朝 has it (its own spacing glyph).
+                                if crate::render::rich_text::mark_stands_alone(None, c)
+                                    && f32::from(shaped.width) < size_px * 0.1
+                                    && let Some(face) = shaped.runs.first().map(|r| r.font_id)
+                                    && let Ok(ink) = window.text_system().typographic_bounds(face, px(size_px), c)
+                                {
+                                    origin.x += px(size_px / 4.0) - (ink.origin.x + ink.size.width / 2.0);
+                                }
+                                // A PDF being written copies this glyph as the character it was asked for, not as the character the font's cmap gives its glyph id
+                                // (a stand-in for a proportional typeface draws オ, （ and １ with the glyphs of ｵ, ( and 1, `palt` and `pwid`): the glyph is
+                                // painted where `paint` puts it and the character noted for it (`glyph_text`).
+                                if crate::render::glyph_text::recording()
+                                    && s.chars().count() == 1
+                                    && font.features.tag_value_list().iter().any(|(tag, value)| tag == "palt" && *value == 1)
+                                    && shaped.runs.iter().all(|r| r.glyphs.iter().all(|g| !g.is_emoji))
+                                {
+                                    for r in &shaped.runs {
+                                        for g in &r.glyphs {
+                                            let at = point(origin.x + g.position.x, origin.y + shaped.ascent + g.position.y);
+                                            crate::render::glyph_text::note(r.font_id, g.id, at, c);
+                                            let _ = window.paint_glyph(at, r.font_id, g.id, px(size_px), *color);
+                                        }
+                                    }
+                                } else {
+                                    shaped.paint(origin, shaped.ascent + shaped.descent, TextAlign::Left, None, window, cx).ok();
+                                }
+                            }
+                        }
+                        Item::Turned { x, y, text, font, size: font_size, color, turns, xscale } => {
+                            // Each glyph moved where turning the line about its
+                            // start takes it, and turned about itself there.
+                            let run = TextRun { len: text.len(), font: font.clone(), color: *color, background_color: None, underline: None, strikethrough: None };
+                            let shaped = window.text_system().shape_line(text.clone(), px(font_size * k), &[run], None);
+                            let angle = f32::from(*turns) * std::f32::consts::FRAC_PI_2;
+                            let (sin, cos) = angle.sin_cos();
+                            let start = point(o.x + px(x * k), o.y + px(y * k));
+                            let scale = window.scale_factor();
+                            for r in &shaped.runs {
+                                for glyph in &r.glyphs {
+                                    let (dx, dy) = (f32::from(glyph.position.x), f32::from(glyph.position.y));
+                                    let turned = point(start.x + px(dx * cos - dy * sin), start.y + px(dx * sin + dy * cos));
+                                    let pivot = point(ScaledPixels(f32::from(turned.x) * scale), ScaledPixels(f32::from(turned.y) * scale));
+                                    let transformation = TransformationMatrix::unit()
+                                        .translate(pivot)
+                                        .rotate(Radians(angle))
+                                        .scale(size(*xscale, 1.0))
+                                        .translate(point(ScaledPixels(-pivot.x.0), ScaledPixels(-pivot.y.0)));
+                                    if let Some(c) = text.get(glyph.index..).and_then(|t| t.chars().next()) {
+                                        crate::render::glyph_text::note(r.font_id, glyph.id, turned, c);
+                                    }
+                                    let _ = window.paint_glyph_transformed(turned, r.font_id, glyph.id, px(font_size * k), *color, transformation);
+                                }
+                            }
+                        }
+                        Item::Scaled { x, y, text, font, size: font_size, color, xscale } => {
+                            // The glyph squeezed about where it starts.
+                            let color = &if on_light_fill(&light_fills, *x, *y, *font_size) { *color } else { dark_color(*color, dark) };
+                            let color = &fade(*color, faint);
+                            let run = TextRun { len: text.len(), font: font.clone(), color: *color, background_color: None, underline: None, strikethrough: None };
+                            let shaped = window.text_system().shape_line(text.clone(), px(font_size * k), &[run], None);
+                            let start = point(o.x + px(x * k), o.y + px(y * k));
+                            let scale = window.scale_factor();
+                            let pivot = point(ScaledPixels(f32::from(start.x) * scale), ScaledPixels(f32::from(start.y) * scale));
+                            for r in &shaped.runs {
+                                for glyph in &r.glyphs {
+                                    let at = point(start.x + glyph.position.x, start.y + glyph.position.y);
+                                    let transformation = TransformationMatrix::unit()
+                                        .translate(pivot)
+                                        .scale(size(*xscale, 1.0))
+                                        .translate(point(ScaledPixels(-pivot.x.0), ScaledPixels(-pivot.y.0)));
+                                    if let Some(c) = text.get(glyph.index..).and_then(|t| t.chars().next()) {
+                                        crate::render::glyph_text::note(r.font_id, glyph.id, at, c);
+                                    }
+                                    let _ = window.paint_glyph_transformed(at, r.font_id, glyph.id, px(font_size * k), *color, transformation);
+                                }
+                            }
+                        }
+                        Item::Stroke { x, y, x2, y2, w, color } => {
+                            let color = &dark_color(*color, dark);
+                            let color = &fade(*color, faint);
+                            let mut path = PathBuilder::stroke(px((w * k).max(1.0 / window.scale_factor())));
+                            path.move_to(point(o.x + px(x * k), o.y + px(y * k)));
+                            path.line_to(point(o.x + px(x2 * k), o.y + px(y2 * k)));
+                            if let Ok(path) = path.build() {
+                                window.paint_path(path, *color);
+                            }
+                        }
+                        Item::Picture { .. } | Item::Art { .. } | Item::Shape { .. } | Item::Line { .. } | Item::Shading { .. } | Item::CommentBubble { .. } => {}
+                    }
+                }
+                if !print {
+                    paint_text_boundaries(window, o, k, page.text_area, page.width, dark, hf_mode);
+                }
+            },
+        )
+        .absolute()
+        .size_full(),
+    )
+    .children(front_pictures)
+}
+
+/// How long the arms of a text boundary mark are (points).
+const BOUNDARY_ARM: f32 = 9.0;
+
+/// The marks of the text boundaries (Word's 文字列の範囲: thin grey corners just outside the body's four corners, the arms
+/// away from the text: ┘ top left, └ top right, ┐ bottom left, ┌ bottom right), and in the header or footer mode the blue
+/// lines under the header area and over the footer area, the paper's width. `area` is left, top, right, bottom (points).
+fn paint_text_boundaries(window: &mut Window, o: Point<Pixels>, k: f32, area: [f32; 4], paper_width: f32, dark: bool, hf_mode: bool) {
+    let [left, top, right, bottom] = area;
+    let dpr = window.scale_factor().max(1.0);
+    let thin = px(1.0 / dpr);
+    // Snap 1-physical-pixel strokes to pixel centers so crop marks align sharply
+    // with `<w:pgMar>` boundaries and ruler zero-points at 100%, 125%, and 150% Windows DPI.
+    let snap = |coord: f32| px(((coord * dpr).round() + 0.5) / dpr);
+    let ox = f32::from(o.x);
+    let oy = f32::from(o.y);
+    let mut stroke = |window: &mut Window, (x1, y1): (f32, f32), (x2, y2): (f32, f32), color: Hsla| {
+        let mut path = PathBuilder::stroke(thin);
+        path.move_to(point(snap(ox + x1 * k), snap(oy + y1 * k)));
+        path.line_to(point(snap(ox + x2 * k), snap(oy + y2 * k)));
+        if let Ok(path) = path.build() {
+            window.paint_path(path, color);
+        }
+    };
+    let grey: Hsla = if dark { rgb(0x8c8c8c).into() } else { rgb(0xa6a6a6).into() };
+    for (x, y, dx, dy) in [(left, top, -1.0, -1.0), (right, top, 1.0, -1.0), (left, bottom, -1.0, 1.0), (right, bottom, 1.0, 1.0)] {
+        stroke(window, (x, y), (x + dx * BOUNDARY_ARM, y), grey);
+        stroke(window, (x, y), (x, y + dy * BOUNDARY_ARM), grey);
+    }
+    if hf_mode {
+        let blue: Hsla = rgb(if dark { 0x6fa8ff } else { 0x2b579a }).into();
+        stroke(window, (0.0, top), (paper_width, top), blue);
+        stroke(window, (0.0, bottom), (paper_width, bottom), blue);
+    }
+}
+
+/// Cache shaped single-cluster lines across frames so scrolling, mouse moves, and caret
+/// blinks do not re-shape every visible character cluster on every paint.
+fn shape_cluster_cached(
+    window: &Window,
+    ts_gen: u64,
+    text: &str,
+    font: &Font,
+    size_px: f32,
+    run: &TextRun,
+) -> ShapedLine {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    ts_gen.hash(&mut hasher);
+    text.hash(&mut hasher);
+    font.hash(&mut hasher);
+    size_px.to_bits().hash(&mut hasher);
+    let key = hasher.finish();
+    thread_local! {
+        static CLUSTER_SHAPES: std::cell::RefCell<std::collections::HashMap<u64, std::rc::Rc<ShapedLine>>> =
+            std::cell::RefCell::new(std::collections::HashMap::new());
+    }
+    if let Some(cached) = CLUSTER_SHAPES.with(|c| {
+        c.borrow()
+            .get(&key)
+            .filter(|l| l.text.as_ref() == text)
+            .cloned()
+    }) {
+        return cached.restyled(std::slice::from_ref(run));
+    }
+    let shaped = window
+        .text_system()
+        .shape_line(SharedString::from(text.to_string()), px(size_px), std::slice::from_ref(run), None);
+    let rc = std::rc::Rc::new(shaped);
+    CLUSTER_SHAPES.with(|c| {
+        let mut map = c.borrow_mut();
+        if map.len() >= 32_768 {
+            map.clear();
+        }
+        map.insert(key, rc.clone());
+    });
+    rc.restyled(std::slice::from_ref(run))
+}
+
+/// The colour of a body item while the header or footer is edited: faint.
+fn fade(color: Hsla, faint: bool) -> Hsla {
+    if faint { Hsla { a: color.a * 0.35, ..color } } else { color }
+}
+
+/// The paper of a page shown dark.
+const DARK_PAPER: u32 = crate::caret_backdrop::DARK_PAPER.0;
+
+/// A colour as it is on a dark page: black (what the text and the lines are by default) is a light grey, a lighter colour stays.
+fn dark_color(color: Hsla, dark: bool) -> Hsla {
+    if dark && color.l < 0.15 && color.a > 0.0 {
+        Hsla { h: color.h, s: 0.0, l: 0.95, a: color.a }
+    } else {
+        color
+    }
+}
+
+/// A fill light enough for black text on it: by its luminance, not HSL lightness (pure yellow, a highlight, has l = 0.5 but is bright).
+fn is_light_fill(c: Hsla) -> bool {
+    let r: Rgba = c.into();
+    0.299 * r.r + 0.587 * r.g + 0.114 * r.b > 0.5
+}
+
+/// Whether the text at (`x`, `y` baseline) of `size` stands on one of the `fills` (rectangles x, y, w, h): its own colour is kept there, black on a highlight.
+fn on_light_fill(fills: &[(f32, f32, f32, f32)], x: f32, y: f32, size: f32) -> bool {
+    let (px, py) = (x + size * 0.25, y - size * 0.3);
+    fills.iter().any(|(fx, fy, fw, fh)| px >= *fx && px <= fx + fw && py >= *fy && py <= fy + fh)
+}
+
+/// A colour is black enough for `dark_color` to lighten it.
+fn is_dark_text(c: ibis_doc_model::Rgb) -> bool {
+    let h: Hsla = rgb(c.0).into();
+    h.l < 0.15
+}
+
+/// The shape `shape` with the black of its text made light, for the dark page (the text box whose fill is none or dark; a run with a highlight keeps its colour), `None` if there is nothing to change.
+fn dark_text_of_shape(shape: &ibis_doc_model::Shape) -> Option<ibis_doc_model::Shape> {
+    use ibis_doc_model::{Fill, ShapeKind};
+    let on_dark = match &shape.kind {
+        ShapeKind::TextBox(_) => true,
+        ShapeKind::Auto(a) => match &a.fill {
+            Fill::None => true,
+            fill => fill.backdrop_rgb().is_some_and(|c| Hsla::from(rgb(c.0)).l < 0.5),
+        },
+        _ => false,
+    };
+    if !on_dark {
+        return None;
+    }
+    let light = ibis_doc_model::Rgb(0xf2f2f2);
+    let mut out = shape.clone();
+    let body = out.text_body_mut()?;
+    let body_color = body.style.color;
+    let mut changed = false;
+    for run in body.paragraphs.iter_mut().flat_map(|p| p.runs.iter_mut()) {
+        let own = run.style.color.unwrap_or(body_color);
+        if is_dark_text(own) && run.style.highlight.is_none() {
+            run.style.color = Some(light);
+            run.style.color_theme = None;
+            changed = true;
+        } else if run.style.color.is_none() && run.style.highlight.is_some() && is_dark_text(body_color) {
+            run.style.color = Some(body_color);
+            changed = true;
+        }
+    }
+    if is_dark_text(body_color) {
+        body.style.color = light;
+        changed = true;
+    }
+    changed.then_some(out)
+}
+
+/// A fill (a shading) as it is drawn on a dark page: `dark_color` takes every rectangle, so a very dark fill is drawn light (the caret over it follows what is drawn: GitHub #245).
+pub(crate) fn fill_as_drawn(fill: ibis_doc_model::Rgb, dark: bool) -> ibis_doc_model::Rgb {
+    let drawn: Rgba = dark_color(rgb(fill.0).into(), dark).into();
+    let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    ibis_doc_model::Rgb::from_rgb(byte(drawn.r), byte(drawn.g), byte(drawn.b))
+}
+
+#[cfg(test)]
+mod dark_tests {
+    use super::dark_color;
+    use gpui_kit::hsla;
+
+    #[test]
+    fn a_dark_page_lightens_black_and_leaves_the_rest() {
+        let black = hsla(0.0, 0.0, 0.0, 1.0);
+        assert!(dark_color(black, true).l > 0.9, "black text is light on a dark page");
+        assert_eq!(dark_color(black, false), black, "the light page is as it was");
+        let red = hsla(0.0, 1.0, 0.4, 1.0);
+        assert_eq!(dark_color(red, true), red, "a colour stays");
+        let white = hsla(0.0, 0.0, 1.0, 1.0);
+        assert_eq!(dark_color(white, true), white);
+    }
+
+    fn text_box(fill: ibis_doc_model::Fill, highlight: Option<ibis_doc_model::Rgb>) -> ibis_doc_model::Shape {
+        use ibis_doc_model::*;
+        let mut body = TextBody::plain("ab", TextStyle::default());
+        body.paragraphs[0].runs[0].style.highlight = highlight;
+        Shape::new(ShapeId(1), EmuRect::new(0, 0, 100, 100), ShapeKind::Auto(AutoShape::text_box(fill, body)))
+    }
+
+    fn color_of(shape: &ibis_doc_model::Shape) -> Option<ibis_doc_model::Rgb> {
+        let body = shape.text_body()?;
+        Some(body.paragraphs[0].runs[0].style.color.unwrap_or(body.style.color))
+    }
+
+    // K0099: on the dark page the black text of a text box with no fill turns light, as the body's does; over a light fill or a highlight it stays black.
+    #[test]
+    fn the_text_of_a_text_box_turns_light_unless_it_stands_on_a_light_fill() {
+        use ibis_doc_model::{Color, Fill, Rgb};
+        let none = super::dark_text_of_shape(&text_box(Fill::None, None)).expect("changed");
+        assert_eq!(color_of(&none), Some(Rgb(0xf2f2f2)), "no fill: the page's dark shows");
+        let dark = super::dark_text_of_shape(&text_box(Fill::Solid(Color::opaque(Rgb(0x000040))), None)).expect("changed");
+        assert_eq!(color_of(&dark), Some(Rgb(0xf2f2f2)), "a dark fill");
+        assert!(super::dark_text_of_shape(&text_box(Fill::Solid(Color::opaque(Rgb(0xffff99))), None)).is_none(), "a light fill keeps the black");
+        let marked = super::dark_text_of_shape(&text_box(Fill::None, Some(Rgb(0xffff00)))).expect("the body's colour changes");
+        assert_eq!(color_of(&marked), Some(Rgb(0x000000)), "a highlighted run keeps its black");
+    }
+
+    #[test]
+    fn a_yellow_highlight_is_a_light_fill() {
+        assert!(super::is_light_fill(super::rgb(0xffff00).into()), "pure yellow has HSL l = 0.5 but is light");
+        assert!(super::is_light_fill(super::rgb(0xffff99).into()));
+        assert!(!super::is_light_fill(super::rgb(0x000040).into()));
+        assert!(!super::is_light_fill(super::rgb(0x0000ff).into()));
+    }
+
+    #[test]
+    fn text_on_a_light_fill_keeps_its_colour() {
+        assert!(super::on_light_fill(&[(10.0, 10.0, 50.0, 12.0)], 12.0, 20.0, 10.0));
+        assert!(!super::on_light_fill(&[(10.0, 10.0, 50.0, 12.0)], 12.0, 60.0, 10.0));
+        assert!(!super::on_light_fill(&[], 12.0, 20.0, 10.0));
+    }
+}

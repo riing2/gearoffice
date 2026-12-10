@@ -1,0 +1,31 @@
+[package]
+name = "ibis-office-pdf"
+description = "PDF viewer and editor front end for GearOffice (GPUI rendering bridge over ibis-pdf)."
+license = "AGPL-3.0-only"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+ibis-pdf = { path = "../ibis-pdf", features = ["interpret"] }
+ibis-ofd = { workspace = true, optional = true }
+ibis-xps.workspace = true
+ibis-office-base.workspace = true
+ibis-office-shell.workspace = true
+ibis-office-docx.workspace = true
+ibis-doc-model.workspace = true
+ibis-formats.workspace = true
+gpui-kit.workspace = true
+image = { version = "0.25", default-features = false, features = ["png"] }
+base64 = "0.22"
+miniz_oxide = "0.8"
+ttf-parser = "0.25"
+ibis-xdw = { workspace = true, optional = true }
+
+[features]
+default = []
+legacy-ofd = ["dep:ibis-ofd", "ibis-office-shell/legacy-ofd"]
+legacy-xdw = ["dep:ibis-xdw", "ibis-office-shell/legacy-xdw"]
+
+[dev-dependencies]
+ibis-ooxml.workspace = true

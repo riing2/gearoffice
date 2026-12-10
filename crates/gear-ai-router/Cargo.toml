@@ -1,0 +1,12 @@
+[package]
+name = "gear-ai-router"
+description = "Automatic GearAI Document Router with strict lazy OnceLock initialization per engine and tab/document-ID/revision runtime binding isolation."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+gear-ai-transport.workspace = true
+gear-ai-writer.workspace = true
+gear-ai-spreadsheet.workspace = true
+serde = { version = "1", features = ["derive"] }

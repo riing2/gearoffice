@@ -1,0 +1,18 @@
+[submodule "forks/gpui-base"]
+	path = forks/gpui-base
+	url = https://github.com/ibisjp/gpui-base.git
+[submodule "forks/gpui-pre-apple"]
+	path = forks/gpui-pre-apple
+	url = https://github.com/ibisjp/gpui-pre-apple.git
+[submodule "forks/gpui-pre-macos"]
+	path = forks/gpui-pre-macos
+	url = https://github.com/ibisjp/gpui-pre-macos.git
+[submodule "forks/gpui-pre-web"]
+	path = forks/gpui-pre-web
+	url = https://github.com/ibisjp/gpui-pre-web.git
+[submodule "forks/gpui-pre-linux"]
+	path = forks/gpui-pre-linux
+	url = https://github.com/ibisjp/gpui-pre-linux.git
+[submodule "forks/gpui-pre-wgpu"]
+	path = forks/gpui-pre-wgpu
+	url = https://github.com/ibisjp/gpui-pre-wgpu.git

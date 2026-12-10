@@ -1,0 +1,1524 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+menu.file	Tệp
+menu.edit	Chỉnh sửa
+menu.view	Xem
+menu.insert	Chèn
+menu.format	Định dạng
+menu.data	Dữ liệu
+menu.slide	Trang chiếu
+menu.arrange	Sắp xếp
+menu.tools	Công cụ
+menu.help	Trợ giúp
+slideshow.from-start	Trình chiếu từ đầu
+slideshow.from-current	Trình chiếu từ trang hiện tại
+slideshow.presenter	Dạng xem diễn giả
+slideshow.settings	Thiết lập trình chiếu…
+slideshow.custom-shows	Trình chiếu tùy chỉnh
+slideshow.rehearse-timings	Tập thời gian trình chiếu
+slideshow.rehearsal.prompt	Tổng thời gian trình chiếu là {time}. Bạn có muốn lưu thời gian mới của từng trang để dùng khi trình chiếu không?
+slideshow.rehearsal.yes	Có
+slideshow.rehearsal.no	Không
+slideshow.rehearsal.repeat	Lặp lại
+slideshow.rehearsal.pause	Tạm dừng
+slideshow.rehearsal.resume	Tiếp tục
+file.recent.none	Chưa có tệp gần đây
+view.sidebar	Hiện ngăn bên
+view.menus	Ẩn thanh menu
+view.zoom-100	100%
+tools.dictionary	Từ điển
+tools.word-count	Đếm từ…
+compare.law-command	Tạo bản đối chiếu văn bản pháp luật…
+compare.pick-baseline	Chọn văn bản pháp luật hiện hành (XML, Lawtext hoặc Markdown)
+compare.failed	Không thể đối chiếu tài liệu
+compare.different-laws	Hai văn bản có số hiệu khác nhau.
+compare.current	Hiện tại
+compare.amended	Đã sửa đổi
+compare.open-result	Mở dưới dạng tài liệu
+compare.swap	Đổi chỗ hai phiên bản
+compare.law-preview	Tạo bản đối chiếu văn bản pháp luật
+compare.law-result	Đối chiếu văn bản pháp luật
+compare.no-law-body	Tài liệu hiện tại không có điều khoản chính, điều khoản bổ sung hoặc bảng phụ lục để đối chiếu.
+tools.accessibility	Trợ năng
+tools.settings	Cài đặt…
+help.search	Tìm trong menu
+help.help	Trợ giúp
+help.shortcuts	Phím tắt
+help.source-code	Mã nguồn (AGPL)…
+help.about	Giới thiệu ibisOffice
+file.new.document	Tài liệu
+file.new.workbook	Bảng tính
+file.new.presentation	Bản trình bày
+file.open	Mở…
+file.save	Lưu
+file.save-as	Lưu thành…
+file.copy	Tạo bản sao…
+file.export.pdf	PDF (.pdf)
+file.export.png	Ảnh PNG (.png)
+file.export.gif	Ảnh GIF động (.gif)
+file.export.svg	Ảnh SVG (.svg)
+file.export.odp	Bản trình bày OpenDocument (.odp)
+file.export.thmx	Chủ đề Office (.thmx)
+file.print	In…
+file.info	Thông tin tệp
+file.language	Ngôn ngữ
+file.page-setup	Thiết lập trang…
+file.close	Đóng
+file.back	Quay lại
+file.quit	Thoát
+edit.undo	Hoàn tác
+edit.redo	Làm lại
+edit.cut	Cắt
+edit.copy	Sao chép
+edit.paste	Dán
+edit.paste-plain	Dán dưới dạng văn bản thuần
+edit.paste-match	Dán và khớp định dạng
+edit.copy-format	Sao chép định dạng
+edit.paste-format	Dán định dạng
+edit.select-all	Chọn tất cả
+edit.delete	Xóa
+edit.duplicate	Nhân đôi
+edit.find-replace	Tìm và thay thế…
+edit.replace-fonts	Thay thế phông chữ…
+view.slideshow	Trình chiếu
+view.zoom-in	Phóng to
+view.zoom-out	Thu nhỏ
+view.zoom-400	400%
+view.zoom-200	200%
+view.zoom-66	66%
+view.zoom-50	50%
+view.zoom-33	33%
+view.zoom-fit	Vừa cửa sổ
+view.zoom-dialog	Thu phóng…
+view.zoom-menu	Mức thu phóng
+view.zoom-custom	Tùy chỉnh
+view.window	Cửa sổ
+window.new-window	Cửa sổ mới
+window.arrange-all	Sắp xếp tất cả
+window.cascade	Xếp tầng
+window.split	Chia
+zoom.dialog.title	Thu phóng
+zoom.dialog.percent	Phần trăm
+zoom.dialog.fit	Vừa cửa sổ
+zoom.dialog.presets	Mẫu có sẵn
+view.fullscreen	Toàn màn hình
+insert.text-box	Hộp văn bản
+insert.video	Video…
+insert.audio	Âm thanh…
+insert.equation	Phương trình
+insert.symbol	Ký hiệu…
+insert.link	Liên kết
+insert.comment	Chú thích
+review.new-comment	Chú thích mới
+review.comments	Chú thích
+format.options	Tùy chọn định dạng
+format.clear	Xóa định dạng
+tools.spelling	Chính tả
+file.start-window	Cửa sổ bắt đầu
+file.new	Mới
+file.recent	Mở tệp gần đây
+file.export	Xuất
+view.zoom	Thu phóng
+insert.image	Ảnh
+insert.shape	Hình dạng
+insert.table	Bảng
+insert.chart	Biểu đồ
+insert.smartart	SmartArt
+format.text	Văn bản
+format.align	Căn chỉnh và thụt lề
+format.spacing	Giãn dòng và đoạn văn
+format.lists	Dấu đầu dòng và đánh số
+format.borders	Đường viền và nét
+settings.title	Cài đặt
+settings.general	Chung
+settings.language	Ngôn ngữ
+settings.language.system	Theo cài đặt hệ thống
+settings.language.note	Ngôn ngữ của menu, thanh công cụ và các ngăn. Thay đổi có hiệu lực ngay.
+app.quit	Thoát khỏi ibisOffice
+app.file.new	Tài liệu mới
+app.file.open	Mở…
+app.file.save	Lưu
+app.file.save-as	Lưu thành…
+app.file.close	Đóng
+_shell.top	Trên
+_shell.right	Phải
+_shell.bottom	Dưới
+_shell.left	Trái
+_shell.black	Đen
+_shell.red	Đỏ
+_shell.blue	Màu xanh
+_shell.green	Màu xanh lá cây
+_shell.reply	Trả lời
+_shell.resolved	(Đã giải quyết)
+pptx.comments.reopen	Mở lại
+_shell.resolve	Giải quyết
+_shell.find-what	Tìm cái gì
+_shell.replace-with	Thay thế bằng
+_shell.previous	Trước đó
+_shell.next	Tiếp theo
+_shell.find-and-replace	Tìm và thay thế
+_shell.font	Phông chữ
+_shell.remove-link	Xóa liên kết
+_shell.thick	Dày
+_shell.double	Gấp đôi
+_shell.dotted	Chấm
+_shell.dashed	Nét đứt
+_shell.dash-dot	Dấu gạch ngang
+_shell.dash-dot-dot	Dấu chấm-Dấu gạch ngang
+_shell.wave	Sóng
+_shell.light-blue	Xanh nhạt
+_shell.light-green	Xanh nhạt
+_shell.light-yellow	Vàng nhạt
+_shell.gray	Xám
+_shell.at-least	Ít nhất
+_shell.size	Cỡ
+_shell.bold	Đậm
+_shell.center	Giữa
+_shell.auto	Tự động
+_shell.normal	Chuẩn
+_shell.title	Tiêu đề
+_shell.dark-red	Đỏ sẫm
+_shell.orange	Màu cam
+_shell.yellow	Màu vàng
+_shell.dark-blue	Xanh đậm
+_shell.purple	Màu tím
+_shell.light-blue-2	Xanh nhạt
+_shell.white	Trắng
+_shell.header	Đầu trang
+_shell.footer	Chân trang
+_shell.styles	Kiểu
+_shell.bold-b	In đậm (⌘B)
+_shell.italic-i	Nghiêng (⌘I)
+_shell.underline-u	Gạch chân (⌘U)
+_shell.font-color	Màu chữ
+_shell.insert-picture	Chèn ảnh
+_shell.distributed	Đã phân phối
+_shell.bullets	Đạn
+_shell.numbering	Đánh số
+_shell.decrease-indent	Giảm thụt lề
+_shell.increase-indent	Tăng thụt lề
+_shell.vertical-alignment	Căn chỉnh theo chiều dọc
+_shell.align-left	Căn trái
+_shell.center-2	Giữa
+_shell.align-right	Căn phải
+_shell.justify	Căn đều hai bên
+_shell.picture-fill-for-shape	Hình ảnh tô màu cho hình dạng
+_shell.horizontal	Ngang
+_shell.vertical	Dọc
+_shell.rotate-right-90	Xoay phải 90°
+_shell.rotate-left-90	Xoay trái 90°
+_shell.text-zoom-100	Thu phóng văn bản 100%
+_shell.text-zoom-80	Thu phóng văn bản 80%
+_shell.text-zoom-50	Thu phóng văn bản 50%
+_shell.crop-10-from-left	Cắt 10% từ bên trái
+_shell.crop-10-from-right	Cắt 10% từ bên phải
+_shell.crop-10-from-top	Cắt 10% từ trên xuống
+_shell.crop-10-from-bottom	Cắt 10% từ dưới lên
+_shell.crop-10-from-all-sides	Cắt 10% từ mọi phía
+_shell.align-center	Căn giữa
+_shell.no-outer-shadow	Không có bóng bên ngoài
+_shell.right-4-pt	Đúng · 4 điểm
+_shell.bottom-right-4-pt	Dưới cùng bên phải · 4 điểm
+_shell.bottom-right-blur-4-pt	Dưới cùng bên phải · Làm mờ 4 pt
+_shell.no-glow	Không phát sáng
+_shell.blue-5-pt	Xanh lam · 5 điểm
+_shell.blue-10-pt	Xanh lam · 10 điểm
+_shell.yellow-10-pt	Vàng · 10 điểm
+_shell.blue-to-white-0	Xanh sang trắng · 0°
+_shell.blue-to-white-90	Xanh sang trắng · 90°
+_shell.blue-to-white-180	Xanh sang trắng · 180°
+_shell.blue-to-white-270	Xanh sang trắng · 270°
+_shell.center-blue-to-white-radial	Từ giữa xanh đến trắng · Xuyên tâm
+_shell.center-blue-to-white-rectangular	Trung tâm từ xanh đến trắng · Hình chữ nhật
+_shell.center-blue-to-white-path	Từ giữa xanh sang trắng · Đường dẫn
+_shell.2-rows-2-columns	2 hàng × 2 cột
+_shell.3-rows-3-columns	3 hàng × 3 cột
+_shell.3-rows-4-columns	3 hàng × 4 cột
+_shell.4-rows-4-columns	4 hàng × 4 cột
+_shell.5-rows-5-columns	5 hàng × 5 cột
+_shell.6-rows-4-columns	6 hàng × 4 cột
+_shell.cut	Cắt
+_shell.fade	Mờ dần
+_shell.push	Đẩy
+_shell.wipe	Xóa
+_shell.split	Chia
+_shell.cover	Bìa
+_shell.uncover	Khám phá
+_shell.random-bars	Thanh ngẫu nhiên
+_shell.dissolve	Hòa tan
+_shell.swirl	Xoáy
+_shell.ripple	Gợn sóng
+_shell.glitter	Long lanh
+_shell.wheel	Bánh xe
+_shell.duration-0-5-s	Thời lượng 0,5 giây
+_shell.duration-1-s	Thời lượng 1 giây
+_shell.duration-2-s	Thời lượng 2 giây
+_shell.do-not-advance-automatically	Không tự động thăng cấp
+_shell.advance-after-0-s	Tiến lên sau 0 giây
+_shell.advance-after-1-s	Tiến lên sau 1 giây
+_shell.advance-after-5-s	Tiến lên sau 5 giây
+_shell.advance-after-10-s	Tiến lên sau 10 giây
+_shell.border-color	Màu viền
+_shell.flat	Bằng phẳng
+_shell.round	Tròn
+_shell.single	Đơn
+_shell.thick-thin	Dày-Mỏng
+_shell.thin-thick	Mỏng-Dày
+_shell.triangle	Tam giác
+_shell.open-arrow	Mũi tên mở
+_shell.sharp-arrow	Mũi tên nhọn
+_shell.diamond	Kim cương
+_shell.width	Chiều rộng
+_shell.length	Chiều dài
+_shell.small	Nhỏ
+_shell.medium	Trung bình
+_shell.large	Lớn
+_shell.select-esc	Chọn (Esc)
+_shell.background	Nền
+_shell.layout	Bố trí
+_shell.theme	Chủ đề
+_shell.transitions	Chuyển tiếp
+_shell.line	Đường thẳng
+_shell.size-rotation	Kích thước & Xoay
+_shell.height	Chiều cao
+_shell.position	Vị trí
+_shell.custom	Tùy chỉnh
+_shell.rectangle	Hình chữ nhật
+_shell.rounded-rectangle	Hình chữ nhật tròn
+_shell.oval	Hình bầu dục
+_shell.isosceles-triangle	Tam giác cân
+_shell.right-triangle	Tam giác vuông
+_shell.pentagon	Lầu Năm Góc
+_shell.hexagon	Hình lục giác
+_shell.right-arrow	Mũi tên phải
+_shell.left-arrow	Mũi tên trái
+_shell.up-arrow	Mũi tên lên
+_shell.down-arrow	Mũi tên xuống
+_shell.5-point-star	Sao 5 điểm
+_shell.speech-bubble-rectangle	Bong bóng lời thoại (Hình chữ nhật)
+_shell.cloud	Đám mây
+_shell.heart	Trái tim
+_shell.dark-gray	Xám đậm
+_shell.accent-1-blue	Dấu 1 (Xanh dương)
+_shell.press-esc-to-finish-editing	Nhấn Esc để hoàn tất chỉnh sửa
+_shell.name	Tên
+_shell.chart-not-supported	Biểu đồ (không được hỗ trợ)
+_shell.table-not-supported	Bảng (không được hỗ trợ)
+_shell.emf-picture-not-supported	Hình ảnh EMF (không được hỗ trợ)
+_shell.wmf-picture-not-supported	Hình ảnh WMF (không được hỗ trợ)
+_shell.picture-not-supported	Hình ảnh (không được hỗ trợ)
+_shell.open	Mở
+_shell.hide-comments	Ẩn bình luận
+_shell.hide-ink-panel	Đóng bảng mực
+_shell.hide-sidebar	Ẩn thanh bên
+_shell.undo-z	Hoàn tác (⌘Z)
+_shell.redo-z	Làm lại (⇧⌘Z)
+_shell.play-from-current-slide	Phát từ slide hiện tại (⌘↩)
+_shell.choose-how-to-start	Chọn cách bắt đầu
+_shell.more	Thêm
+_shell.show-menu-f	Hiển thị Menu (⌃⇧F)
+_shell.hide-menu-f	Ẩn Menu (⌃⇧F)
+_shell.decrease-font-size	Giảm cỡ chữ
+_shell.increase-font-size	Tăng cỡ chữ
+_shell.search-menus	Menu tìm kiếm (⌥/)
+_shell.new-slide-m	Trang trình bày mới (⌘M)
+_shell.spelling-and-grammar	Chính tả và ngữ pháp
+_shell.fill-color	Tô màu
+_shell.accounting-number-format	Định dạng số kế toán
+_shell.percent-style	Kiểu phần trăm
+_shell.decrease-decimal	Giảm số thập phân
+_shell.increase-decimal	Tăng số thập phân
+_shell.more-number-formats	Nhiều định dạng số hơn
+_shell.horizontal-alignment	Căn chỉnh theo chiều ngang
+_shell.wrap-text	Bọc chữ
+_shell.text-rotation	Xoay văn bản
+_shell.insert-link	Chèn liên kết
+_shell.insert-chart	Chèn biểu đồ
+_shell.functions	Hàm
+_shell.chart-editor	Trình chỉnh sửa biểu đồ
+_shell.macros-in-this-file-will-not-run-they-are-preser	Macro trong tệp này sẽ không chạy (chúng được giữ nguyên khi bạn lưu)
+_shell.loading	Đang tải...
+_shell.document-1-docx	Tài liệu1.docx
+_shell.presentation-1-pptx	Trình bày1.pptx
+_shell.this-file-cannot-be-saved-yet	Chưa thể lưu tệp này
+_shell.copy-saved	Đã lưu bản sao
+_shell.saving-is-not-yet-available-in-the-browser-versi	Phiên bản trình duyệt chưa có tính năng lưu
+_shell.could-not-create-the-pdf	Không thể tạo tệp PDF
+_shell.exporting-to-pdf	Đang xuất sang PDF…
+_shell.exporting-is-not-yet-available-in-the-browser-ve	Phiên bản trình duyệt chưa có tính năng xuất
+_shell.preparing-to-print	Đang chuẩn bị in…
+_shell.print-dialog-opened	Đã mở hộp thoại in
+_shell.printing-is-not-yet-available-in-this-environmen	Tính năng in chưa khả dụng trong môi trường này
+_shell.saving-new-documents-is-not-yet-supported	Chưa hỗ trợ lưu tài liệu mới
+_shell.saved	Đã lưu
+_shell.click-or-drag-on-the-slide-to-place-a-text-box	Nhấp hoặc kéo trên slide để đặt hộp văn bản
+_shell.zoom-levels	Mức thu phóng
+_shell.custom-2	Tùy chỉnh
+_shell.fit-to-screen	Vừa vặn với màn hình
+_shell.range	Phạm vi
+_shell.paper-size	Khổ giấy
+_shell.margins	Lề
+_shell.items-comma-separated	Các mục (được phân tách bằng dấu phẩy)
+_shell.list-in-selection	Danh sách (đang lựa chọn)
+_shell.clear-validation	Xóa xác thực
+_shell.file	Tệp
+_shell.view	Xem
+_shell.insert	Chèn
+_shell.format	Định dạng
+_shell.slide	Trang chiếu
+_shell.arrange	Sắp xếp
+_shell.tools	Công cụ
+_shell.help	Trợ giúp
+_shell.no-borders	Không viền
+_shell.diagonal-border-for-selected-cells	Đường viền chéo cho các ô được chọn ↘
+_shell.diagonal-border-for-selected-cells-2	Đường viền chéo cho các ô được chọn ↗
+_shell.apply-border-to-edge-of-selected-cells	Áp dụng đường viền cho cạnh của các ô đã chọn
+_shell.borders-for-selected-cells	Đường viền cho các ô đã chọn
+_shell.line-weight-for-selected-cells	Độ dày dòng cho các ô đã chọn
+_shell.line-color-for-selected-cells	Màu đường kẻ cho các ô đã chọn
+_shell.none	Không
+_shell.apply-border-to-edge	Áp dụng đường viền cho cạnh
+_shell.paragraph-shading	Tô bóng đoạn văn
+_shell.border-style	Kiểu viền
+_shell.border-weight	Độ dày đường viền
+_shell.border-color-2	Màu viền
+_shell.modify-style	Sửa đổi kiểu…
+_shell.latin-and-asian-fonts	Phông chữ Latinh và Châu Á…
+_shell.more-colors	Nhiều màu sắc hơn…
+_shell.paragraph-details	Chi tiết đoạn văn…
+_shell.add-space-before-paragraph-12-pt	Thêm dấu cách trước đoạn văn (12 pt)
+_shell.remove-space-after-paragraph	Xóa dấu cách sau đoạn văn
+_shell.align-top	Căn chỉnh trên cùng
+_shell.align-center-vertically	Căn giữa theo chiều dọc
+_shell.align-bottom	Căn chỉnh đáy
+_shell.apply-copied-character-formatting	Áp dụng định dạng ký tự được sao chép
+_shell.picture-size	Kích thước hình ảnh…
+_shell.lock-aspect-ratio	Tỷ lệ khung hình khóa
+_shell.all-caps	Tất cả chữ hoa
+_shell.small-caps	Mũ nhỏ
+_shell.baseline	Đường cơ sở
+_shell.details	Chi tiết…
+_shell.update-table-of-contents	Cập nhật mục lục
+_shell.no-captions-found	Không tìm thấy chú thích
+_shell.caption-figure	Chú thích (Hình)
+_shell.caption-table	Chú thích (Bảng)
+_shell.update-fields	Cập nhật trường
+_shell.convert-footnotes-to-endnotes	Chuyển chú thích cuối trang thành chú thích cuối trang
+_shell.convert-endnotes-to-footnotes	Chuyển chú thích cuối trang thành chú thích cuối trang
+_shell.update-automatically	Cập nhật tự động
+_shell.track-changes	Theo dõi thay đổi
+_shell.show-markup-off-shows-final-document	Hiển thị đánh dấu (Tắt hiển thị tài liệu cuối cùng)
+_shell.accept-selected-change	Chấp nhận thay đổi đã chọn
+_shell.reject-selected-change	Từ chối thay đổi đã chọn
+_shell.accept-all-changes	Chấp nhận mọi thay đổi
+_shell.reject-all-changes	Từ chối mọi thay đổi
+_shell.show-comments	Hiển thị bình luận
+_shell.show-ink-panel	Bảng mực mở
+_shell.section-break-next-page	Ngắt phần (Trang tiếp theo)
+_shell.section-break-continuous	Ngắt phần (Liên tục)
+_shell.section-break-odd-page	Ngắt phần (Trang lẻ)
+_shell.section-break-even-page	Ngắt phần (Trang chẵn)
+_shell.from-file	Từ tệp…
+_shell.merge-with-right-cell	Hợp nhất với ô bên phải
+_shell.split-cells-by-grid-column	Chia ô theo cột lưới
+_shell.repeat-header-rows	Lặp lại hàng tiêu đề
+_shell.don-t-allow-row-to-break-across-pages	Không cho phép hàng ngắt giữa các trang
+_shell.column-width-and-row-height	Chiều rộng cột và chiều cao hàng…
+_shell.number-headings-1-1-1-1-1-1	Tiêu đề số (1/1.1/1.1.1)
+_shell.margins-normal	Lề: Chuẩn
+_shell.margins-narrow	Lề: Hẹp
+_shell.margins-wide	Lề: Rộng
+_shell.different-first-page	Trang đầu tiên khác
+_shell.different-odd-even-pages	Các trang chẵn và lẻ khác nhau
+_shell.restart-page-numbering-at-1	Khởi động lại đánh số trang ở mức 1
+_shell.character-scaling	Chia tỷ lệ ký tự
+_shell.character-spacing	Khoảng cách ký tự
+_shell.levels-shown-in-table-of-contents	Các cấp độ được hiển thị trong Mục lục
+_shell.cross-reference	Tham khảo chéo
+_shell.date-time	Ngày & Giờ
+_shell.restart-numbering	Khởi động lại đánh số
+_shell.line-and-page-breaks	Ngắt dòng và ngắt trang
+_shell.page-setup	Thiết lập trang
+_shell.wrap-text-in-shape	Ngắt dòng văn bản theo hình dạng
+_shell.no-internal-margins	Không có lề trong
+_shell.default-internal-margins	Lề trong mặc định
+_shell.internal-margins-and-text-scale	Lề trong và Tỷ lệ văn bản…
+_shell.copy-paragraph-format	Sao chép định dạng đoạn văn
+_shell.paste-paragraph-format	Dán định dạng đoạn văn
+_shell.copy-text-format	Sao chép định dạng văn bản
+_shell.paste-text-format	Dán định dạng văn bản
+_shell.crop-mode	Cắt xén
+_shell.crop-settings	Cài đặt cắt xén…
+_shell.upload-from-computer	Tải lên từ máy tính
+_shell.line-2	Đường thẳng
+_shell.arrow	Mũi tên
+_shell.apply	Áp dụng
+_shell.cancel	Hủy
+_shell.delete-first-stop	Xóa điểm dừng đầu tiên
+_shell.delete-last-stop	Xóa điểm dừng cuối cùng
+_shell.automatically	Tự động
+_shell.on-click	Khi nhấp chuột
+_shell.black-1-pt	Đen, 1 điểm
+_shell.no-outline	Không có đường viền
+_shell.size-position	Kích thước & Vị trí…
+_shell.line-and-paragraph-spacing-options	Tùy chọn khoảng cách dòng và đoạn…
+_shell.default	Mặc định
+_shell.multiple	Nhiều
+_shell.match-case	Hộp đựng diêm
+_shell.find-previous	Tìm trước đó
+_shell.replace	Thay thế
+_shell.replace-all	Thay thế tất cả
+_shell.align-center-2	Căn giữa
+_shell.align-middle	Căn giữa
+_shell.distribute-horizontally	Phân phối theo chiều ngang
+_shell.distribute-vertically	Phân phối theo chiều dọc
+_shell.character-spacing-tight	Khoảng cách ký tự: Chặt chẽ
+_shell.character-spacing-normal	Khoảng cách ký tự: Bình thường
+_shell.character-spacing-loose	Khoảng cách ký tự: Lỏng lẻo
+_shell.linear-gradient-options	Tùy chọn chuyển màu tuyến tính…
+_shell.background-linear-gradient-options	Tùy chọn chuyển màu tuyến tính nền…
+_shell.path-gradient-options	Tùy chọn chuyển màu đường dẫn…
+_shell.background-path-gradient-options	Tùy chọn chuyển màu đường dẫn nền…
+_shell.pattern-options	Tùy chọn mẫu…
+_shell.background-pattern-options	Tùy chọn mẫu nền…
+_shell.glow-options	Tùy chọn phát sáng…
+_shell.shadow-options	Tùy chọn bóng…
+_shell.reset-picture-color-effects	Đặt lại hiệu ứng màu sắc hình ảnh
+_shell.reset-placeholder-position	Đặt lại vị trí giữ chỗ
+_shell.add-section	Thêm phần…
+_shell.rename	Đổi tên…
+_shell.collapse-expand	Thu gọn/Mở rộng
+_shell.move-section-up	Di chuyển phần lên
+_shell.move-section-down	Di chuyển phần xuống
+_shell.remove-section	Xóa phần
+_shell.custom-slide-size	Kích thước trang chiếu tùy chỉnh…
+_shell.reset-to-theme	Đặt lại về chủ đề
+_shell.merge-cells-cells-selected-with-shift-click	Hợp nhất các ô (Các ô được chọn bằng Shift+Click)
+_shell.split-cells	Tách ô
+_shell.on-mouse-click	Khi nhấp chuột
+_shell.timing-options	Tùy chọn thời gian…
+_shell.apply-to-all-slides	Áp dụng cho tất cả các slide
+_shell.section-input	Phần đầu vào
+_shell.slide-size-input	Nhập kích thước slide
+_shell.internal-margins-input	Nhập lề trong
+_shell.size-position-input	Nhập kích thước và vị trí
+_shell.crop-input	Cắt đầu vào
+_shell.glow-input	Đầu vào phát sáng
+_shell.shadow-input	Đầu vào bóng
+_shell.timing-input	Đầu vào định thời
+_shell.text-outline	Viền văn bản
+_shell.paragraph-spacing-input	Nhập khoảng cách đoạn văn
+_shell.font-size-alignment	Căn chỉnh cỡ chữ
+_shell.find-and-replace-actions	Hành động tìm và thay thế
+_shell.copy-paste-formatting	Sao chép/Dán định dạng
+_shell.text-box	Hộp văn bản
+_shell.outer-shadow	Bóng bên ngoài
+_shell.glow	Phát sáng
+_shell.slide-size-keep-shape-size	Kích thước slide (Giữ kích thước hình dạng)
+_shell.new-slide-with-layout	Slide mới có bố cục
+_shell.cap-type	Loại nắp
+_shell.compound-type	Loại hợp chất
+_shell.sort-range	Phạm vi sắp xếp
+_shell.play-from-start	Trình chiếu từ đầu
+_shell.play-from-current-slide-2	Trình chiếu từ trang hiện tại
+_shell.presenter-view	Dạng xem diễn giả
+_shell.show-sidebar	Hiện ngăn bên
+_shell.hide-menus	Ẩn thanh menu
+_shell.new-slide	Trang trình bày mới
+_shell.dictionary	Từ điển
+_shell.accessibility	Trợ năng
+_shell.settings	Cài đặt…
+_shell.search-menus-2	Tìm trong menu
+_shell.keyboard-shortcuts	Phím tắt
+_shell.about-ibisoffice	Giới thiệu ibisOffice
+_shell.document	Tài liệu
+_shell.spreadsheet	Bảng tính
+_shell.presentation	Bản trình bày
+_shell.open-2	Mở…
+_shell.save	Lưu
+_shell.save-as	Lưu thành…
+_shell.make-a-copy	Tạo bản sao…
+_shell.pdf-pdf	PDF (.pdf)
+_shell.png-image-png	Ảnh PNG (.png)
+_shell.svg-image-svg	Ảnh SVG (.svg)
+_shell.print	In…
+_shell.file-info	Thông tin tệp
+_shell.language	Ngôn ngữ
+_shell.page-setup-2	Thiết lập trang…
+_shell.close	Đóng
+_shell.minimize	Thu nhỏ
+_shell.maximize	Tối đa hóa
+_shell.restore	Khôi phục
+_shell.undo	Hoàn tác
+_shell.redo	Làm lại
+_shell.copy	Sao chép
+_shell.paste-as-plain-text	Dán dưới dạng văn bản thuần
+_shell.delete	Xóa
+_shell.duplicate	Nhân đôi
+_shell.find-and-replace-2	Tìm và thay thế…
+_shell.delete-cells	Xóa ô…
+_shell.rename-sheet	Đổi tên trang tính…
+_shell.duplicate-sheet	Trang tính trùng lặp
+_shell.hide-sheet	Ẩn trang tính
+_shell.delete-sheet	Xóa trang tính
+_shell.slide-show	Trình chiếu
+_shell.motion	Chuyển động
+_shell.grid-view	Chế độ xem lưới
+_shell.show-speaker-notes	Hiển thị ghi chú của người phát biểu
+_shell.freeze	Đóng băng
+_shell.show-gridlines	Hiển thị đường lưới
+_shell.show-formula-bar	Hiển thị thanh công thức
+_shell.print-layout	Bố cục in
+_shell.zoom-in	Phóng to
+_shell.zoom-out	Thu nhỏ
+_shell.fit-to-window	Vừa cửa sổ
+_shell.full-screen	Toàn màn hình
+_shell.insert-row-above	Chèn hàng lên trên
+_shell.insert-row-below	Chèn hàng bên dưới
+_shell.insert-column-left	Chèn cột sang trái
+_shell.insert-column-right	Chèn cột bên phải
+_shell.insert-cells	Chèn ô…
+_shell.new-sheet	Trang tính mới
+_shell.table	Bảng…
+_shell.header-footer	Đầu trang & Chân trang
+_shell.table-of-contents	Mục lục
+_shell.video	Video…
+_shell.audio	Âm thanh…
+_shell.symbol	Ký hiệu…
+_shell.link	Liên kết
+_shell.comment	Chú thích
+_shell.format-options	Tùy chọn định dạng
+_shell.clear-formatting	Xóa định dạng
+_shell.create-filter	Tạo bộ lọc
+_shell.protect-sheet-and-ranges	Bảng bảo vệ và dãy
+_shell.named-ranges	Dãy được đặt tên
+_shell.data-validation	Xác thực dữ liệu
+_shell.split-text-to-columns	Tách văn bản thành cột
+_shell.duplicate-slide	Trang trình bày trùng lặp
+_shell.delete-slide	Xóa slide
+_shell.hide-slide	Ẩn slide
+_shell.change-transition	Thay đổi chuyển đổi
+_shell.change-background	Thay đổi nền
+_shell.change-theme	Thay đổi chủ đề
+_shell.edit-theme	Chỉnh sửa chủ đề
+_shell.bring-to-front	Đưa lên trước
+_shell.bring-forward	Đưa về phía trước
+_shell.send-backward	Gửi ngược
+_shell.send-to-back	Đưa ra sau
+_shell.rotate-right-90-2	Xoay phải 90°
+_shell.rotate-left-90-2	Xoay trái 90°
+_shell.flip-horizontal	Lật ngang
+_shell.flip-vertical	Lật dọc
+_shell.group	Nhóm
+_shell.ungroup	Bỏ nhóm
+_shell.spelling	Chính tả
+_shell.new	Mới
+_shell.open-recent	Mở tệp gần đây
+_shell.export	Xuất
+_shell.zoom	Thu phóng
+_shell.shape	Hình dạng
+_shell.chart	Biểu đồ
+_shell.text	Văn bản
+_shell.line-paragraph-spacing	Giãn dòng và đoạn văn
+_shell.bullets-numbering	Dấu đầu dòng và đánh số
+_shell.borders-lines	Đường viền và nét
+_shell.apply-layout	Áp dụng bố cục
+_shell.distribute	Phân phối
+_shell.center-on-page	Căn giữa trang
+_shell.rotate	Xoay
+_shell.cell-styles	Kiểu ô
+_shell.clear-contents	Xóa nội dung
+_shell.no-fill	Không tô
+_shell.custom-3	Tùy chỉnh…
+_shell.merge-center	Hợp nhất & Trung tâm
+_shell.merge-across	Hợp nhất xuyên suốt
+_shell.merge-cells	Trộn ô
+_shell.unmerge-cells	Hủy hợp nhất các ô
+_shell.shrink-to-fit	Co lại để vừa vặn
+_shell.unhide-sheet	Hiện trang tính
+_shell.move-sheet-left	Di chuyển trang tính sang trái
+_shell.move-sheet-right	Di chuyển trang tính sang phải
+_shell.split-2	Chia
+_shell.sort-options	Tùy chọn sắp xếp…
+_shell.remove-duplicates	Xóa các bản sao…
+_shell.go-to-special	Chuyển đến phần Đặc biệt…
+_shell.text-to-columns	Chuyển văn bản thành cột…
+_shell.sort-range-descending	Phạm vi sắp xếp (Giảm dần)
+_shell.csv-csv-current-sheet	CSV (.csv, Trang tính hiện tại)
+_shell.insert-cells-shift-cells-right	Chèn Ô (Shift Cells Right)
+_shell.delete-cells-shift-cells-left	Xóa ô (Dịch chuyển ô sang trái)
+_shell.hide-detail	Ẩn chi tiết
+_shell.show-detail	Hiển thị chi tiết
+_shell.skip-blanks	Bỏ qua khoảng trống
+_shell.tab-color	Màu tab
+_shell.calculation-compatibility-version	Phiên bản tương thích tính toán
+_shell.paste-special	Dán Đặc biệt
+_shell.general	Chung
+_shell.use-system-setting	Theo cài đặt hệ thống
+_shell.the-language-of-the-menus-toolbars-and-panes-it	Ngôn ngữ của menu, thanh công cụ và các ngăn. Thay đổi có hiệu lực ngay.
+_shell.quit-ibisoffice	Thoát khỏi ibisOffice
+_shell.new-document	Tài liệu mới
+_shell.legend	Huyền thoại
+file.cannot-write	Không thể ghi vào {path}: {error}
+file.save-failed	Không thể lưu: {error}
+file.export-failed	Không thể xuất: {error}
+file.new-failed	Không thể tạo tệp mới: {error}
+file.copy-name	Bản sao {name}.{ext}
+file.copy-failed	Không thể lưu bản sao: {error}
+file.pdf-exit	Không thể tạo PDF (mã thoát {status})
+file.pdf-failed	Không thể xuất sang PDF: {error}
+file.pdf-done	Đã xuất sang PDF: {path}
+file.png-exit	Không thể tạo PNG (mã thoát {status})
+file.png-failed	Không thể xuất sang PNG: {error}
+file.png-done	Đã xuất sang PNG: {path}
+file.odp-failed	Không thể xuất sang Bản trình bày OpenDocument: {error}
+file.odp-done	Đã xuất sang bản trình bày OpenDocument: {path}
+file.gif-failed	Không thể xuất sang GIF: {error}
+file.gif-done	Đã xuất sang GIF: {path}
+file.ppsx-done	Đã xuất sang trình chiếu: {path}
+file.potx-done	Đã xuất sang mẫu: {path}
+file.thmx-done	Chủ đề đã xuất: {path}
+file.xltx-done	Đã xuất sang mẫu Excel: {path}
+file.new-from-template-done	Tạo tài liệu mới từ mẫu
+file.print-failed	Không thể in: {error}
+file.print-exit	Không thể in bằng Xem trước (mã thoát {status})
+file.pick-failed	Không thể chọn tệp: {error}
+file.opening	Đang mở {name}…
+file.open-failed	Không thể mở {name}: {error}
+file.read-crashed	Không thể đọc được nội dung của tệp này (lỗi nội bộ)
+align.left	Căn trái
+align.center	Căn giữa
+align.right	Căn phải
+align.justify	Căn đều hai bên
+status.hint.textbox	Nhấp hoặc kéo trên slide để đặt hộp văn bản
+status.hint.esc	Nhấn Esc để hoàn tất chỉnh sửa
+status.hint.shape	Nhấp hoặc kéo để đặt hình (Esc để hủy)
+_shell.chart-styles	Kiểu biểu đồ
+file.protect	Bảo vệ bằng mật khẩu…
+_shell.password	Mật khẩu
+_shell.enter-password	Nhập mật khẩu
+_shell.protect-with-password	Bảo vệ bằng mật khẩu
+_shell.confirm-password	Xác nhận mật khẩu
+_shell.the-password-is-not-correct	Mật khẩu không chính xác
+_shell.enter-a-password	Nhập mật khẩu
+_shell.the-passwords-do-not-match	Mật khẩu không khớp
+_shell.remove-password	&Xóa mật khẩu
+OK	Đồng ý
+_shell.a-forgotten-password-cannot-be-recovered	Không thể khôi phục mật khẩu bị quên.
+_shell.password-required-to-open-the-file	Cần có mật khẩu để mở tệp
+_shell.this-file-is-protected-with-a-password	Tệp này được bảo vệ bằng mật khẩu
+_shell.passwords-cannot-be-set-in-this-environment	Không thể đặt mật khẩu trong môi trường này
+_shell.the-password-is-applied-when-you-save-the-file	Mật khẩu được áp dụng khi bạn lưu file
+_shell.saved-with-the-password	Đã lưu bằng mật khẩu
+_shell.saved-without-a-password	Đã lưu mà không cần mật khẩu
+_shell.not-available-in-the-browser-version-yet	Chưa có trên phiên bản trình duyệt
+shell.read-stopped	Đã dừng tải
+start.new	Mới
+start.select	Chọn
+start.open	Mở…
+start.recent	Tệp gần đây
+start.recent-none	Chưa có tệp gần đây
+start.request	Chúng tôi cần sự giúp đỡ của bạn
+start.request-body	ibisOffice là bộ ứng dụng văn phòng miễn phí.Mục tiêu của nó là hoàn toàn chính xác với các tệp Word, Excel và PowerPoint, cả về bố cục những gì nó vẽ và khả năng tương thích của cấu trúc tệp.
+start.request-report	Nếu bạn tìm thấy lỗi hoặc có yêu cầu, chúng tôi sẽ rất biết ơn nếu bạn có thể báo cáo lỗi đó trên {link}.
+start.request-link	Sự cố GitHub
+_shell.stem-slide-slide-index-png	{stem}-Slide{slide_index}.png
+_app.cannot-write-the-pdf-error	Không thể ghi PDF: {error}
+_render.period-point-moving-average	Đường trung bình động điểm {period}
+_shell.opened-the-print-dialog	Đã mở hộp thoại in
+_shell.saved-with-password	Đã lưu bằng mật khẩu
+_shell.saved-without-password	Lưu không cần mật khẩu
+_shell.show-menus-f	Hiển thị Menu (⌃⇧F)
+_shell.hide-menus-f	Ẩn Menu (⌃⇧F)
+_shell.currency-symbols	Ký hiệu tiền tệ
+_shell.arrows	Mũi tên
+_shell.normal-text	Văn bản thông thường
+_shell.style	Phong cách
+_render.chart-unsupported	Biểu đồ (Không được hỗ trợ)
+_render.table-unsupported	Bảng (Không được hỗ trợ)
+_render.emf-image-unsupported	Hình ảnh EMF (Không được hỗ trợ)
+_render.wmf-image-unsupported	Hình ảnh WMF (Không được hỗ trợ)
+_render.image-unsupported	Hình ảnh (Không được hỗ trợ)
+_shell.password-required-to-open-the-file-2	Cần có mật khẩu để mở tệp
+_shell.this-file-is-protected-by-a-password	Tệp này được bảo vệ bằng mật khẩu
+_shell.could-not-create-the-png	Không thể tạo PNG.
+_shell.close-slide-master-view-and-notes-formatting-bef	Đóng Slide Master View và ghi chú định dạng trước khi lưu.
+_shell.could-not-create-the-gif	Không thể tạo GIF.
+_shell.exporting-png	Đang xuất PNG…
+_shell.exporting-gif	Đang xuất GIF…
+shell.autorecover.settings-title	Cài đặt Tự động Phục hồi
+shell.autorecover.enable	Lưu thông tin AutoRecover thường xuyên
+shell.autorecover.minutes	Tiết kiệm mỗi (phút, 1-120)
+shell.autorecover.keep	Giữ phiên bản AutoRecovered cuối cùng khi đóng mà không lưu
+shell.autorecover.location	Vị trí tệp Tự động Phục hồi
+shell.autorecover.reset-location	Đặt lại về vị trí mặc định
+shell.autorecover.disable-file	Tắt AutoRecover cho file này
+shell.autorecover.save-now	Lưu ngay
+shell.autorecover.save	Lưu cài đặt
+shell.autorecover.saved	Đã lưu cài đặt
+shell.autorecover.error-interval	Nhập khoảng thời gian từ 1 đến 120 phút
+shell.autorecover.error-path	Không thể tạo thư mục
+shell.autorecover.now-done	Đã lưu thông tin Tự động Phục hồi
+shell.autorecover.now-failed	Không thể lưu
+shell.autorecover.wasm	Không có sẵn trong phiên bản trình duyệt
+shell.autorecover.banner	Tệp này được mở từ AutoRecover.Lưu nó dưới một cái tên
+shell.autorecover.save-as	Lưu dưới dạng
+shell.autorecover.discard	Loại bỏ
+shell.autorecover.recover-title	Khôi phục các tệp chưa được lưu
+shell.autorecover.refresh	Làm mới
+shell.autorecover.empty	Không có tệp nào để khôi phục
+shell.autorecover.open	Mở
+shell.autorecover.deleted	Đã xóa
+shell.autorecover.open-failed	Không thể mở
+shell.autorecover.opened	Đã mở tệp AutoRecover.Lưu nó dưới một cái tên
+shell.autorecover.recovered-name	[Đã phục hồi] {file_name}
+file.without-macros-done	Đã xuất không có macro: {path}
+settings.save	Lưu
+settings.trust	Trung tâm tin cậy
+settings.qat	Thanh công cụ truy cập nhanh
+settings.cmyk	Hồ sơ CMYK
+settings.save.autorecover	Lưu thông tin AutoRecover mỗi lần
+settings.save.interval	Khoảng thời gian
+settings.save.minutes	phút
+settings.save.keep-unsaved	Giữ phiên bản tự động lưu cuối cùng nếu tôi đóng mà không lưu
+settings.save.backup	Luôn tạo bản sao lưu khi lưu qua sổ làm việc
+settings.save.note	Vị trí Tự động Phục hồi cũng như định dạng và vị trí sao lưu nằm trong menu Tệp: Cài đặt Tự động Phục hồi và Cài đặt Lưu.
+settings.save.web	Trong trình duyệt, trình duyệt sẽ giữ lại những gì bạn lưu.
+settings.trust.links-warning	Hiển thị thanh cảnh báo khi tôi mở sổ làm việc liên kết đến các sổ làm việc khác
+settings.trust.links-note	Giá trị của các liên kết vẫn được lưu lần cuối.Cập nhật chúng bằng thanh hoặc với Dữ liệu > Liên kết Sổ làm việc.
+settings.trust.macros	Macro
+settings.trust.macros-note	Macro VBA không chạy.Một tệp có macro (.xlsm và tương tự) được lưu cùng với các macro của nó.
+settings.qat.note	Chọn các lệnh để đặt vào dòng tiêu đề phía trên thanh công cụ, bên cạnh các lệnh undo và redo.Tương tự cho ba định dạng;lệnh mà tài liệu không có sẽ không được hiển thị trong đó.
+settings.qat.order	Các lệnh đã chọn (Thứ tự)
+settings.qat.add	Thêm
+settings.qat.remove	Loại bỏ
+settings.qat.empty	Chọn lệnh bằng Add.
+settings.qat.reset	Đặt lại về mặc định
+autocorrect.spell-ignore-upper	Bỏ qua chữ hoa
+autocorrect.spell-ignore-numbers	Bỏ qua các từ có số
+autocorrect.spell-ignore-internet	Bỏ qua địa chỉ Internet và tệp
+autocorrect.spell-language	Ngôn ngữ soát lỗi
+autocorrect.lang.auto	Tự động
+autocorrect.lang.ja-JP	Tiếng Nhật
+autocorrect.lang.en-US	Tiếng Anh (Mỹ)
+autocorrect.lang.en-GB	Tiếng Anh (Anh)
+autocorrect.lang.fr-FR	Tiếng Pháp
+autocorrect.lang.de-DE	Tiếng Đức
+autocorrect.lang.es-ES	Tiếng Tây Ban Nha
+autocorrect.lang.it-IT	Tiếng Ý
+autocorrect.lang.ko-KR	한국어
+autocorrect.lang.zh-CN	Tiếng Trung (Giản thể)
+autocorrect.smart-quotes	Thay thế dấu ngoặc kép thẳng bằng dấu ngoặc kép thông minh
+autocorrect.auto-lists	Xếp các đoạn văn bắt đầu bằng * hoặc 1. thành danh sách
+autocorrect.auto-borders	Biến một đoạn --- hoặc === thành đường viền bằng Enter
+_shell.hide-notes-pane	Ẩn ghi chú
+_shell.show-notes-pane	Hiển thị ghi chú
+shell.linux-desktop.ask	Thêm ibisOffice vào danh sách ứng dụng của bạn?
+shell.linux-desktop.ask.detail	Sau đó, bạn có thể khởi động nó từ danh sách ứng dụng và nó xuất hiện trong phần "Mở bằng ứng dụng khác" cho tài liệu, sổ làm việc và bản trình bày (.docx, .xlsx, .pptx và các ứng dụng khác).Nếu không có nó, dock có thể không hiển thị biểu tượng cho ibisOffice.Chỉ thư mục chính của bạn mới được thay đổi và bạn có thể thực hiện việc này sau từ Trợ giúp > Thêm vào Danh sách Ứng dụng.
+shell.linux-desktop.yes	Thêm
+shell.linux-desktop.no	Không thêm
+_shell.comma-style	Kiểu dấu phẩy
+_shell.font-recent	Phông chữ gần đây
+_shell.font-system	Phông chữ hệ thống
+_shell.font-used	Được sử dụng trong tệp này
+_shell.font-all	Tất cả
+grammar.repeated-word	Từ lặp lại
+grammar.repeated-punctuation	Dấu câu lặp đi lặp lại
+grammar.missing-space	Thiếu dung lượng
+grammar.multiple-spaces	Nhiều khoảng trắng
+grammar.capitalization	Viết hoa
+editor.csv.loading-first	Đang tải CSV... (đã tải 100.000 hàng)
+editor.csv.loaded	Đã tải CSV (hàng {rows})
+editor.csv.loading	Đang tải CSV... (Đã tải hàng {rows})
+shell.embed.download	Tải về
+shell.embed.close	Đóng
+settings.view.scrollbars-always	Luôn hiển thị thanh cuộn
+file.save-format.docx	Tài liệu Word (.docx)
+file.save-format.dotx	Mẫu Word (.dotx)
+file.save-format.odt	Văn bản tài liệu mở (.odt)
+file.save-format.md	Tài liệu đánh dấu (.md)
+file.save-format.lawtext	Quy chế văn bản luật (.lawtext)
+file.save-format.lawxml	XML Luật Tiêu chuẩn Nhật Bản (.xml)
+file.save-format.xlsx	Sổ làm việc Excel (.xlsx)
+file.save-format.xltx	Mẫu Excel (.xltx)
+file.save-format.xls	Excel 97-2003 Sổ làm việc (.xls)
+file.save-format.ods	Bảng tính OpenDocument (.ods)
+file.save-format.csv	CSV UTF-8 (.csv)
+file.save-format.tsv	Văn bản (được phân cách bằng tab) (.tsv)
+file.save-format.pptx	Bản trình bày PowerPoint (.pptx)
+file.save-format.ppsx	PowerPoint Hiển thị (.ppsx)
+file.save-format.potx	Mẫu PowerPoint (.potx)
+file.save-format.odp	Bản trình bày OpenDocument (.odp)
+file.print-opened-pdf	Đã mở PDF trong ứng dụng mặc định
+menu.window	Cửa sổ
+window.open-in-word	Mở bằng Word
+window.open-in-excel	Mở trong Excel
+window.open-in-powerpoint	Mở trong PowerPoint
+window.open-in-office.confirm-title	Xác nhận
+window.open-in-office.specify-path	Vui lòng chỉ định đường dẫn đến {app}.
+_shell.find	Tìm
+ui.custom	Tùy chỉnh
+ui.caption-label	Nhãn
+ui.merge-row	Chỉnh sửa người nhận
+ui.add	Thêm
+ui.tab-duplicate	Điểm dừng tab đã tồn tại ở vị trí này.Chọn một vị trí khác.
+ui.merge-add-column	Thêm cột (trường hợp nhất)
+ui.merge-csv	Tải tệp CSV
+ui.merge-manual	Nhập thủ công
+ui.merge-recipient	Người nhận
+field.browse	Duyệt…
+field.minutes	tối thiểu
+autocorrect.entry-title	Chỉnh sửa thay thế
+autocorrect.entry-required	Nhập nội dung cần thay thế.
+autocorrect.entry-duplicate	Sự thay thế này đã tồn tại.Chỉnh sửa quy tắc hiện có.
+hyperlink.menu	Siêu liên kết
+hyperlink.open	Liên kết mở
+hyperlink.edit	Chỉnh sửa liên kết…
+hyperlink.remove	Xóa liên kết
+autocorrect.tab.settings	Cài đặt
+autocorrect.tab.dictionary	Từ điển thay thế
+theme.custom-editor	Chỉnh sửa màu tùy chỉnh
+theme.palette-list	Cách phối màu
+math.editor.title	Phương trình
+math.editor.hint	Nhập phương trình ở dạng UnicodeMath hoặc LaTeX
+ink.panel.title	Vẽ (Mực)
+ink.panel.tools	Công cụ vẽ
+ink.panel.width	Chiều rộng
+ink.panel.color	Màu
+ink.panel.effects	Hiệu ứng mực
+theme.custom-scheme	Màu tùy chỉnh
+ink.panel.mouse	Vẽ bằng chuột
+shell.action.ok	Đồng ý
+shell.action.yes	Có
+shell.action.no	Không
+start.recent.remove	Xóa khỏi danh sách
+shell.row.actions	Thêm hành động
+color.palette.more	Nhiều màu sắc hơn...
+color.dialog.title	Bộ chọn màu
+color.dialog.invalid	Nhập màu thập lục phân gồm sáu chữ số.
+shell.start-window	Cửa sổ bắt đầu
+shell.file-changed.message	Tệp đã bị ứng dụng khác thay đổi.Bạn có muốn tải lại nó không?
+shell.file-changed.yes	Có
+shell.file-changed.no	Không
+shell.file-changed.discard	Loại bỏ các thay đổi của tôi và tải lại
+shell.file-changed.save-as	Lưu dưới dạng và mở
+shell.save-failed.title	Không thể lưu
+shell.comments.post	Đăng bài
+shell.comments.post-tip-mac	Đăng (⌘Enter)
+shell.comments.post-tip-other	Đăng bài (Ctrl+Enter)
+shell.comments.save-tip-mac	Lưu (⌘Enter)
+shell.comments.save-tip-other	Lưu (Ctrl+Enter)
+shell.comments.cancel	Hủy
+shell.comments.reply	Trả lời
+shell.comments.edit	Chỉnh sửa
+shell.comments.resolve	Giải quyết
+shell.comments.reopen	Mở lại
+shell.comments.delete	Xóa
+shell.comments.resolved	Đã giải quyết
+shell.comments.reply-prompt	Trả lời
+shell.comments.edit-prompt	Chỉnh sửa nhận xét
+shell.comments.empty	Không có bình luận nào
+shell.comments.delete-title	Xóa bình luận
+shell.comments.delete-message	Xóa bình luận này?Tất cả các câu trả lời cũng bị xóa.
+shell.comments.new-cell	Nhận xét về ô {cell}
+shell.comments.new-selection	Nhận xét về lựa chọn
+shell.comments.new-shape	Nhận xét về hình đã chọn
+shell.comments.new-slide	Bình luận trên slide
+shell.comments.hint-select-text	Chọn văn bản, sau đó Insert > Comment
+shell.comments.hint-insert	Chèn > Nhận xét thêm nhận xét mới
+shell.comments.no-selection	Không có gì được chọn.Trước tiên, hãy chọn một từ hoặc câu, sau đó thêm nhận xét.
+shell.comments.title	Chú thích
+shell.comments.placeholder	Nhập bình luận
+shell.comments.save-hint-mac	+Nhập để lưu
+shell.comments.save-hint-other	Ctrl+Enter để lưu
+shell.menu-search.history	Lịch sử
+shell.menu-search.commands	Lệnh
+file.modify-locked-no-overwrite	File này cần có mật khẩu để sửa đổi nên không thể ghi đè được.Sử dụng Lưu dưới dạng
+start.update	Cập nhật ibisOffice
+start.version	ver.{version}
+shell.open-failed.title	Không thể mở tệp
+shell.file-name-menu.tooltip	Menu tên tệp
+shell.file-name-menu.copy-name	Sao chép tên tệp
+shell.file-name-menu.copy-path	Sao chép đường dẫn tệp
+shell.file-name-menu.rename	Đổi tên tệp…
+shell.file-name-menu.name-copied	Đã sao chép tên tệp
+shell.file-name-menu.path-copied	Sao chép đường dẫn file
+shell.file-name-menu.path-copy-failed	Không thể sao chép (không có quyền đối với bảng tạm)
+shell.file-name-menu.renamed	Đã đổi tên tệp
+shell.rename-file.title	Đổi tên tệp
+shell.rename-file.name	Tên tệp
+shell.rename-file.extension-note	Không thể thay đổi phần mở rộng "{extension}"
+shell.rename-file.apply	Đổi tên
+shell.rename-file.error-title	Không thể đổi tên tệp
+shell.rename-file.error-empty	Nhập tên tệp
+shell.rename-file.error-char	Tên tệp không thể chứa ký tự này: {char}
+shell.rename-file.error-end	Tên tệp không thể kết thúc bằng dấu chấm hoặc dấu cách
+shell.rename-file.error-reserved	"{name}" là tên hệ thống dành riêng
+shell.rename-file.error-long	Tên tệp quá dài (tối đa 255 byte, có phần mở rộng)
+shell.rename-file.error-missing	Không tìm thấy tệp.Nó có thể đã được di chuyển hoặc xóa: {path}
+shell.rename-file.error-exists	Đã tồn tại một tệp có cùng tên (nó không bị ghi đè): {name}
+shell.rename-file.error-permission	Bạn không có quyền đổi tên tệp này: {path}
+shell.rename-file.error-readonly	Tệp nằm ở vị trí chỉ đọc và không thể đổi tên: {path}
+shell.rename-file.error-in-use	Một ứng dụng khác đang sử dụng tệp nên không thể đổi tên tệp: {path}
+shell.rename-file.error-other	Không thể đổi tên tệp: {error}
+menu.design	Thiết kế
+menu.layout	Bố trí
+menu.references	Tài liệu tham khảo
+menu.mailings	Gửi thư
+menu.review	Xem lại
+menu.page-layout	Bố cục trang
+menu.formulas	Công thức
+menu.transitions	Chuyển tiếp
+menu.animations	Hoạt hình
+menu.slide-show	Trình chiếu
+menu.window.sidebar	Thanh bên
+menu.group.add-text	Thêm văn bản
+menu.group.advanced-filter	Bộ lọc nâng cao
+menu.group.arrange-windows	Sắp xếp Windows
+menu.group.autosum	Tự động tính tổng
+menu.group.breaks	Nghỉ giải lao
+menu.group.changes	Thay đổi
+menu.group.compare	So sánh
+menu.group.content-controls	Kiểm soát nội dung
+menu.group.control-actions	Tác vụ điều khiển
+menu.group.controls	Điều khiển
+menu.group.asian-layout	Bố cục Châu Á
+menu.group.copy	Sao chép
+menu.group.delete-cells	Xóa ô
+menu.group.display-for-review	Hiển thị để đánh giá
+menu.group.document-options	Tùy chọn tài liệu
+menu.group.finish-merge	Hoàn tất & Hợp nhất
+menu.group.function-library	Thư viện hàm
+menu.group.gridlines	Đường lưới
+menu.group.headings	Tiêu đề
+menu.group.insert-cells	Chèn ô
+menu.group.insert-citation	Chèn trích dẫn
+menu.group.legacy-forms	Biểu mẫu kế thừa
+menu.group.margins	Lề
+menu.group.text-direction	Hướng văn bản
+menu.group.master-views	Chế độ xem chính
+menu.group.media	Phương tiện
+menu.group.orientation	Hướng giấy
+menu.group.page-breaks	Nghỉ giải lao
+menu.group.pages	Trang
+menu.group.paste-special	Dán Đặc biệt
+menu.group.presentation-options	Tùy chọn trình bày
+menu.group.protect	Bảo vệ
+menu.group.protect-document	Bảo vệ tài liệu
+menu.group.protect-presentation	Bảo vệ bản trình bày
+menu.group.rows-columns	Hàng và Cột
+menu.group.select	Chọn
+menu.group.sheets	Trang tính
+menu.group.outline-settings	Cài đặt phác thảo
+menu.group.show-detail	Hiển thị/Ẩn chi tiết
+menu.group.size	Cỡ
+menu.group.slides	Trang chiếu
+menu.group.smartart	SmartArt
+menu.group.snap	Chụp nhanh
+menu.group.table-of-authorities	Bảng quyền hạn
+menu.group.what-if	Phân tích điều gì xảy ra nếu
+menu.group.workbook-options	Tùy chọn sổ làm việc
+menu.group.add-chart-element	Thêm thành phần biểu đồ
+menu.group.adjust	Điều chỉnh
+menu.group.align	Căn chỉnh
+menu.group.axes	Trục
+menu.group.borders	Đường viền
+menu.group.calculations	Tính toán
+menu.group.change-shape	Thay đổi hình dạng
+menu.group.chart-elements	Các thành phần biểu đồ
+menu.group.convert	Chuyển đổi
+menu.group.crop	Cắt xén
+menu.group.edit-data	Chỉnh sửa dữ liệu
+menu.group.export	Xuất
+menu.group.group	Nhóm
+menu.group.position	Vị trí
+menu.group.refresh	Làm mới
+menu.group.rotate	Xoay
+menu.group.same-size	Tạo cùng kích thước
+menu.group.show	Hiển thị
+menu.group.symbols	Ký hiệu
+menu.group.wordart-styles	Kiểu WordArt
+menu.context.table-design	Thiết kế bảng
+menu.context.table-layout	Bố cục bảng
+menu.context.shape-format	Định dạng hình dạng
+menu.context.picture-format	Định dạng hình ảnh
+menu.context.chart-design	Thiết kế biểu đồ
+menu.context.chart-format	Định dạng biểu đồ
+menu.context.equation	Phương trình
+menu.context.header-footer	Đầu trang & Chân trang
+menu.context.outline	Phác thảo
+menu.context.pivot-analyze	Phân tích PivotTable
+menu.context.pivot-design	Thiết kế PivotTable
+menu.context.sparkline	Sparkline
+menu.context.slicer	Máy thái thịt
+menu.context.smartart-design	Thiết kế nghệ thuật thông minh
+menu.context.smartart-format	Định dạng SmartArt
+menu.context.video-format	Định dạng video
+menu.context.video-playback	Phát lại video
+menu.context.slide-master	Trang chiếu cái
+menu.context.empty	Chưa có mục nào cho menu này
+menu.context.gone	Menu đã bị đóng vì mục tiêu của nó không còn nữa
+menu.overflow	Thêm menu
+window.list	Danh sách cửa sổ…
+window.next	Cửa sổ tiếp theo
+window.previous	Cửa sổ trước
+window.current	Cửa sổ hiện tại
+window.more	Thêm Windows ({n})…
+sidebar.navigation	Ngăn điều hướng
+sidebar.thumbnails	Hình thu nhỏ và đường viền trang trình bày
+sidebar.notes	Ngăn ghi chú
+sidebar.format	Định dạng
+sidebar.cell-format	Định dạng ô
+sidebar.picture	Cài đặt hình ảnh
+sidebar.text-box	Cài đặt hộp văn bản
+sidebar.chart	Biểu đồ định dạng
+sidebar.frame	Định dạng hình dạng
+sidebar.table-design	Thiết kế bảng
+sidebar.pivot-fields	Trường PivotTable
+sidebar.tabs	Tab và Người dẫn đầu
+sidebar.3d-model	Cài đặt mô hình 3D
+sidebar.smartart-text	Ngăn văn bản SmartArt
+sidebar.master	Trang chiếu cái
+sidebar.notes-format	Định dạng ghi chú
+sidebar.master-doc	Tài liệu chính
+sidebar.header-footer	Đầu trang và chân trang
+sidebar.comments	Chú thích
+sidebar.form-fill	Nhập biểu mẫu
+sidebar.find	Tìm và thay thế
+sidebar.selection	Ngăn lựa chọn
+sidebar.reading-order	Ngăn thứ tự đọc
+sidebar.animation	Ngăn hoạt hình
+sidebar.quick-parts	Bộ phận nhanh
+sidebar.merge	Trộn thư
+sidebar.names	Trình quản lý tên
+sidebar.watch	Cửa sổ quan sát
+sidebar.xml-source	Nguồn XML
+sidebar.record-preview	Xem trước bản ghi
+sidebar.spelling	Chính tả và ngữ pháp
+sidebar.thesaurus	Từ điển đồng nghĩa
+sidebar.word-count	Đếm từ
+sidebar.accessibility	Trình kiểm tra khả năng truy cập
+sidebar.machine-readability	Cơ quan kỹ thuật số: Kiểm tra khả năng đọc của máy
+sidebar.filter	Lọc
+sidebar.screen-reader	Điều hướng trình đọc màn hình
+sidebar.read-aloud	Đọc to
+sidebar.ink	Mực
+sidebar.customize-toolbar	Tùy chỉnh Thanh công cụ
+sidebar.sort	Sắp xếp
+sidebar.edit-basics	Chỉnh sửa cơ bản
+sidebar.heading.left	Khung bên trái
+sidebar.heading.bottom	Khung dưới cùng
+sidebar.heading.right	Khung bên phải
+sidebar.reason.picture	Chọn ảnh để sử dụng
+sidebar.reason.shape	Chọn hộp văn bản hoặc hình dạng để sử dụng
+sidebar.reason.frame	Chọn hình dạng hoặc hình ảnh để sử dụng
+sidebar.reason.chart	Chọn biểu đồ để sử dụng
+sidebar.reason.sheet-table	Chọn một ô trong bảng để sử dụng
+sidebar.reason.pivot	Chọn một ô trong PivotTable để sử dụng nó
+sidebar.reason.outline	Có sẵn ở chế độ xem Phác thảo
+sidebar.reason.smartart	Chọn đồ họa SmartArt để sử dụng
+sidebar.reason.master	Có sẵn ở chế độ xem Chính
+sidebar.reason.automatic	Tự mở khi bạn chọn
+sidebar.reason.unavailable	Hiện không có sẵn
+menu.search.where-toolbar	Trang chủ ▸ Thanh công cụ
+menu.search.where-other	Tìm kiếm lệnh
+menu.group.text	Văn bản
+menu.draw	Vẽ
+draw.select	Chọn
+draw.lasso	Chọn Lasso
+draw.pen	Bút
+draw.pen.black	Bút (Đen, 0,5 mm)
+draw.pen.pencil	Bút chì
+draw.pen.highlighter	Bút tô sáng
+draw.pen.add	Thêm bút…
+draw.eraser	Tẩy
+draw.ruler	Thước kẻ
+draw.to-shape	Chuyển đổi mực thành hình dạng
+draw.to-math	Chuyển mực thành toán
+draw.canvas	Vẽ Canvas
+draw.replay	Phát lại mực
+draw.hide-ink	Ẩn mực
+draw.ink-panel	Bảng mực mở…
+draw.reason.not-yet	Chưa có sẵn
+draw.reason.ink	Chọn mực để sử dụng
+draw.reason.document-only	Chỉ khả dụng trong màn hình tài liệu
+window.tile-side-by-side	Xếp chồng lên nhau
+window.tile-stacked	Ngói từ trên xuống dưới
+window.bring-all-front	Đưa tất cả lên phía trước
+window.close-all	Đóng tất cả tài liệu
+shell.infobar.cmyk.title	CMYK
+shell.infobar.cmyk.hint.message	Để hiển thị các màu gần in, hãy chọn cấu hình (ICC).Một chuyển đổi đơn giản hiện đang được sử dụng.
+shell.infobar.cmyk.missing.message	Tệp này sử dụng {name}.Nó không được tìm thấy.
+shell.infobar.cmyk.choose	Chọn hồ sơ
+shell.infobar.cmyk.choose-short	Chọn
+shell.infobar.cmyk.source	Mở trang tải xuống
+shell.infobar.cmyk.later	Sau này
+shell.infobar.cmyk.simple	Tiếp tục chuyển đổi đơn giản
+shell.cmyk.profile.title	Hồ sơ CMYK
+shell.cmyk.profile.simple	Chuyển đổi đơn giản (không có hồ sơ)
+shell.cmyk.profile.choose-file	Chọn tệp…
+shell.cmyk.profile.not-cmyk	Tệp bạn chọn không phải là cấu hình CMYK ICC.
+shell.cmyk.profile.in-use	Đang sử dụng: {name}
+shell.cmyk.profile.steps	Tải xuống hồ sơ (tệp ICC) từ trang tải xuống, sau đó chọn tệp đó bằng “Chọn tệp…”.Hồ sơ đã có trên máy tính này xuất hiện trong danh sách bên dưới.
+shell.cmyk.profile.reset	Đặt lại về mặc định
+shell.cmyk.profile.found	Đã tìm thấy (các) cấu hình {count} CMYK trên máy tính này (đã tìm kiếm: {places}).
+shell.cmyk.profile.none-found	Không tìm thấy cấu hình CMYK trên máy tính này (đã tìm kiếm: {places}).Hãy chọn một tập tin thay thế.
+shell.cmyk.profile.web-note	Trình duyệt không thể tìm kiếm hồ sơ trên máy tính này.Tệp bạn chọn được lưu trong trình duyệt này.
+shell.action.cancel	Hủy
+shell.ibis-ext.title	Tính năng ibisOffice
+shell.ibis-ext.message	Tính năng này không có trong Microsoft Office.Bạn có muốn bật nó lên không?
+view.print-colors	Hiển thị màu in
+shell.print.cmyk-heading	Màu sắc (CMYK)
+shell.print.cmyk-mode	Chế độ CMYK (gam màu in)
+shell.print.cmyk-note	Màn hình hiển thị màu sắc khi in.Trình điều khiển máy in thực hiện chuyển đổi sang CMYK.
+shell.print.save-settings	Lưu cài đặt
+shell.find.previous-tip	Trước đó
+shell.find.next-tip	Tiếp theo
+shell.find.all-tip	Tìm tất cả
+shell.find.with-key	{name} ({key})
+settings.spreadsheet	Bảng tính
+settings.spreadsheet.formula-bar-font	Font thanh công thức cho chữ cái và chữ số
+settings.spreadsheet.formula-bar-font-note	Phông chữ dành cho các chữ cái và chữ số trong thanh công thức, ví dụ: phông chữ có dấu chấm từ dấu phẩy.Các ký tự mà phông chữ đã chọn bị thiếu, chẳng hạn như tiếng Nhật, sẽ được hiển thị bằng phông chữ thông thường.
+settings.spreadsheet.formula-bar-font-default	Mặc định (phông chữ ứng dụng)
+settings.spreadsheet.csv	Khi mở tệp CSV, TSV và văn bản
+settings.spreadsheet.csv-font	Phông chữ hiển thị
+settings.spreadsheet.csv-font-default	Mặc định (Yu Gothic)
+settings.spreadsheet.csv-font-size	Cỡ chữ
+settings.spreadsheet.csv-font-size-unit	pt
+settings.spreadsheet.csv-note	Phông chữ và kích thước của các ô được hiển thị khi tệp CSV (csv, tsv, txt) được mở.Các tập tin đã mở không thay đổi.
+shell.font-setup.title	Cài đặt
+shell.font-setup.heading	Tải xuống phông chữ
+shell.font-setup.col.name	Tên phông chữ
+shell.font-setup.col.size	Cỡ
+shell.font-setup.col.license	Giấy phép
+shell.font-setup.license-file	Tệp giấy phép
+shell.font-setup.select-all	Chọn tất cả
+shell.font-setup.install	Cài đặt
+shell.font-setup.skip	Không cài đặt
+shell.font-setup.cancel	Hủy
+shell.font-setup.loading	Đang tải danh sách phông chữ.
+shell.font-setup.empty	Không có phông chữ nào để tải xuống (tất cả đều được cài đặt).
+shell.font-setup.list-failed	Không thể tải danh sách phông chữ.Kiểm tra kết nối mạng của bạn.({error})
+shell.font-setup.progress	Đang tải xuống {name} ({index}/{count}, {received} / {total})
+shell.font-setup.failed	Không thể cài đặt {name} ({count} không thành công).{error}
+shell.font-setup.cancelled	Đã hủy.
+shell.font-setup.done	Đã cài đặt.Các phông chữ hiện có trong danh sách phông chữ.
+shell.panel-message.title	Tin nhắn
+shell.host.saving	Đang lưu…
+shell.host.text-save-values-only	Đã lưu.Tệp CSV hoặc TSV chỉ chứa các giá trị của trang tính được hiển thị (các trang tính và định dạng khác không được lưu).
+shell.host.exported	Đã xuất
+shell.host.error-title	Không thể lưu
+shell.host.error-save-as	Không thể lưu.Vui lòng sử dụng Lưu dưới dạng.
+shell.host.error-network	Không thể giao tiếp với máy chủ.Vui lòng thử lưu lại khi kết nối trở lại.
+shell.host.error-network-status	Không thể giao tiếp với máy chủ.Vui lòng thử lưu lại khi kết nối trở lại.
+shell.host.error-unauthorized	Đăng nhập của bạn đã hết hạn.Vui lòng đăng nhập lại và sau đó lưu.
+shell.host.error-exists	Đã tồn tại một tệp có cùng tên.Xin vui lòng thay đổi tên.
+shell.host.error-too-large	Tệp quá lớn để lưu.
+shell.host.error-other	Không thể lưu.
+shell.host-file.title-open	Mở
+shell.host-file.title-save-as	Lưu dưới dạng
+shell.host-file.title-copy	Lưu bản sao
+shell.host-file.title-export	Xuất
+shell.host-file.more	Hiển thị thêm…
+shell.host-file.deferred	Hiển thị phần còn lại
+shell.host-file.deferred-loading	Đang tìm nạp...
+shell.host-file.deferred-empty	Không có thư mục nào khác được kết hợp.
+shell.host-file.loading	Đang tải…
+shell.host-file.empty	Không có tập tin
+shell.host-file.col.folders	Thư mục
+shell.host-file.col.name	Tên
+shell.host-file.col.updated	Ngày sửa đổi
+shell.host-file.col.size	Cỡ
+shell.host-file.file-name	Tên tệp
+shell.host-file.file-type	Loại tệp
+shell.host-file.type-docx	Tài liệu Word (*.docx)
+shell.host-file.type-xlsx	Sổ làm việc Excel (*.xlsx)
+shell.host-file.type-pptx	Bản trình bày PowerPoint (*.pptx)
+shell.host-file.open	Mở
+shell.host-file.opening	Khai mạc…
+shell.host-file.save	Lưu
+shell.host-file.export	Xuất
+shell.host-file.open-local	Mở từ bộ nhớ cục bộ
+shell.host-file.save-local	Lưu vào cục bộ (tải xuống)
+shell.host-file.error-empty	Nhập tên tệp
+shell.host-file.error-char	Tên file có ký tự không dùng được: {char}
+shell.host-file.error-end	Tên tệp không thể bắt đầu bằng dấu cách hoặc kết thúc bằng dấu chấm
+shell.host-file.error-long	Tên tệp quá dài
+shell.host-file.error-list	Không thể lấy danh sách
+shell.host-file.error-open-title	Không thể mở
+shell.host-file.error-open	Không thể mở tệp.
+shell.host-file.error-no-permission	Không thể lưu vào thư mục này (không có quyền ghi)
+shell.host-file.overwrite-title	Xác nhận ghi đè
+shell.host-file.overwrite	{name} đã tồn tại.Bạn có muốn thay thế nó?
+shell.file-name-menu.get-path	Nhận đường dẫn
+shell.host-file.error-rename	Không thể đổi tên tệp.
+shell.host-file.error-path-title	Không thể nhận được đường dẫn
+shell.host-file.error-path	Không thể nhận được đường dẫn.
+shell.infobar.host.readonly.title	Chỉ đọc
+shell.infobar.host.readonly.message	Tài liệu này ở chế độ chỉ đọc.
+shell.infobar.host.save-as	Lưu dưới dạng
+shell.infobar.host.notice.title	Thông báo
+shell.infobar.host.notice.message	Thông báo từ chủ nhà.
+shell.infobar.host.notice.error	Lỗi
+shell.infobar.host.notice.warn	Cảnh báo
+shell.infobar.host.notice.info	Thông báo
+shell.web-pdf.making	Tạo tệp PDF…
+shell.web-pdf.exported	Đã xuất sang PDF
+shell.web-pdf.print-opened	Tệp PDF đã được mở trong tab mới.In nó từ trình duyệt
+shell.web-pdf.pictures-skipped	Trong phiên bản trình duyệt, cài đặt in cho màu sắc, khung, tài liệu phát tay, ghi chú và đường viền không áp dụng cho tệp PDF.Các trang đã được tạo ra như hiện tại
+shell.web-pdf.missing-glyphs	Không thể lấy dữ liệu phông chữ, vì vậy các ký tự {count} bị thiếu trong tệp PDF
+shell.host.export-not-allowed	Xuất ở định dạng này bị tắt.
+shell.infobar.signature.title	Chữ ký số
+shell.infobar.signature.message	Tài liệu này có chữ ký số.Chỉnh sửa và lưu nó sẽ loại bỏ chúng.
+shell.infobar.signature.inspect	Kiểm tra chữ ký…
+shell.signature.confirm.title	Chữ ký số
+shell.signature.confirm.save	Tài liệu này có chữ ký số.Việc lưu sẽ xóa chữ ký số.Bạn có muốn tiếp tục không?
+shell.signature.confirm.export	Tài liệu này có chữ ký số.Tệp bạn xuất hoặc lưu ở định dạng khác sẽ không mang chúng.Bạn có muốn tiếp tục không?
+shell.signature.report.title	Kiểm tra chữ ký số
+shell.signature.report.none	Tệp này không có chữ ký số.
+shell.signature.report.broken	Chữ ký số được lưu trữ không chính xác ({reason}).
+shell.signature.report.head	Chữ ký {n} ({part}): {result}
+shell.signature.report.signer	Người ký (tên ghi trên chứng chỉ): {name}
+shell.signature.report.value	Giá trị chữ ký: {state}
+shell.signature.report.trust	Chứng chỉ: {state}
+shell.signature.trust.checking	đang kiểm tra...
+shell.signature.trust.trusted	đáng tin cậy (đã được kiểm tra với cửa hàng ủy thác của hệ điều hành; không có vấn đề gì với chuỗi, thu hồi hoặc thời hạn hiệu lực)
+shell.signature.trust.revocation-unknown	chuỗi được tin cậy nhưng không thể kiểm tra việc thu hồi
+shell.signature.trust.expired	ngoài thời hạn hiệu lực (hết hạn hoặc chưa hợp lệ)
+shell.signature.trust.partial-chain	không thể liên hệ được với nhà phát hành (thiếu chứng chỉ trung gian)
+shell.signature.trust.untrusted-root	không đáng tin cậy (nhà phát hành không phải là root mà hệ điều hành tin cậy)
+shell.signature.trust.revoked	đã bị thu hồi
+shell.signature.trust.not-checked	không thể kiểm tra độ tin cậy trong môi trường này
+shell.signature.trust.failed	kiểm tra không thành công
+shell.signature.report.digests	Tóm tắt các phần đã ký: {matched} của {total} trùng khớp
+shell.signature.report.detail	- {what}: {state}
+shell.signature.report.more	- và {count} khác
+shell.signature.report.notice	Nội dung đã được kiểm tra: giá trị chữ ký, bản tóm tắt của các phần mà chữ ký bao gồm và độ tin cậy của chứng chỉ ký (chuỗi, thời hạn thu hồi và hiệu lực, được đánh giá bởi cửa hàng tin cậy của hệ điều hành).Dấu thời gian và liệu chữ ký có bao trùm toàn bộ tài liệu hay không đã không được kiểm tra, vì vậy đây không phải là nhận định rằng chữ ký là hợp lệ.Để kiểm tra tài liệu sau khi chỉnh sửa, hãy lưu nó và mở lại tệp đã lưu.
+shell.signature.result.consistent	giá trị chữ ký và thông báo trùng khớp
+shell.signature.result.mismatch	có gì đó không khớp (tệp có thể đã bị thay đổi sau khi được ký)
+shell.signature.result.unsupported	thuật toán hoặc biến đổi không được hỗ trợ, do đó không thể kiểm tra một số phần
+shell.signature.result.uninspectable	không thể kiểm tra một số bộ phận
+shell.signature.result.malformed	chữ ký không đúng định dạng ({reason})
+shell.signature.check.match	diêm
+shell.signature.check.mismatch	không khớp
+shell.signature.check.part-missing	phần bị thiếu
+shell.signature.check.unsupported	không được hỗ trợ ({what})
+shell.signature.check.uninspectable	không thể kiểm tra được ({reason})
+shell.signature.reason.external	nó trỏ ra ngoài file;nó không được tìm nạp
+shell.signature.reason.no-key	chữ ký không có chứng chỉ hoặc khóa
+shell.signature.reason.bad-key	không thể đọc được chứng chỉ
+shell.signature.reason.target-missing	mục tiêu không tồn tại
+shell.signature.reason.not-xml	nó không phải là XML
+shell.signature.malformed.relationships	không thể đọc được phần mối quan hệ
+shell.signature.malformed.origin-missing	có phần chữ ký nhưng không liên quan đến nguồn gốc chữ ký
+shell.signature.malformed.origin-part-missing	thiếu phần gốc chữ ký
+shell.signature.malformed.signature-part-missing	thiếu phần chữ ký
+shell.signature.malformed.unreadable	không đọc được phần chữ ký
+shell.signature.malformed.xml	chữ ký không phải là XML đúng định dạng
+shell.signature.malformed.not-signature	gốc không phải là thành phần Chữ ký
+shell.signature.malformed.no-signed-info	Thiếu SignedInfo
+shell.signature.malformed.no-signature-value	Thiếu giá trị chữ ký
+shell.signature.malformed.no-reference	không có tài liệu tham khảo
+shell.signature.malformed.bad-reference	Tham chiếu không có DigestMethod hoặc DigestValue
+shell.signature.malformed.bad-base64	giá trị chữ ký hoặc thông báo không phải là base64
+shell.infobar.signature.message-viewer	Tệp này có chữ ký số.Nó được hiển thị như hiện tại và không thay đổi ở đây.
+shell.signature.report.pdf-signer	Người ký (tên ghi ở trường chữ ký): {name}
+shell.signature.report.pdf-reason	Lý do: {reason}
+shell.signature.report.pdf-format	Định dạng chữ ký: {name}
+shell.signature.report.pdf-notice	Chỉ so sánh cấu trúc: liệu phạm vi byte mà chữ ký bao phủ có phù hợp với tệp hay không và liệu tệp có được thêm vào sau khi được ký hay không.Giá trị chữ ký (chữ ký của chứng chỉ), độ tin cậy và thu hồi của chứng chỉ cũng như dấu thời gian không được kiểm tra nên đây không phải là nhận định rằng chữ ký là hợp lệ.
+shell.signature.report.xps-count	Tệp này có (các) chữ ký số {count}.Giá trị và thông báo của chúng không được so sánh.
+shell.signature.result.pdf-whole	phạm vi đã ký bao gồm toàn bộ tệp
+shell.signature.result.pdf-later	tệp đã được thêm vào sau khi được ký (bản sửa đổi {revision}, (các) đối tượng {count} đã thay đổi)
+shell.signature.result.pdf-invalid	phạm vi đã ký không đúng định dạng hoặc không vừa với tệp
+shell.signature.report.ofd-algorithms	Thuật toán: chữ ký {sig}, tóm tắt {check}
+toolbar.scene.doc.none	Không
+toolbar.scene.doc.table	Bảng
+toolbar.scene.doc.image	Ảnh
+toolbar.scene.sheet.cell	Ô
+toolbar.scene.slide.none	Không
+toolbar.scene.slide.shape	Hình dạng
+toolbar.scene.slide.image	Ảnh
+toolbar.scene.slide.video	Video
+toolbar.scene.slide.line	Đường thẳng
+toolbar.scene.slide.table	Bảng
+settings.document	Tài liệu
+settings.presentation	Bản trình bày
+settings.toolbar	Thanh công cụ
+settings.toolbar.note	Chọn và sắp xếp lại các nút trên thanh công cụ của loại tệp này cho từng ngữ cảnh.
+settings.toolbar.customize	Tùy chỉnh Thanh công cụ
+settings.toolbar.default	Mặc định
+settings.toolbar.customized	Tùy chỉnh
+toolbar.customize.context	Bối cảnh
+toolbar.customize.font-size	Cỡ chữ
+toolbar.customize.commands	Lệnh
+toolbar.customize.search	Lệnh tìm kiếm
+toolbar.customize.count	Đã tìm thấy {n}
+toolbar.customize.order	Thứ tự thanh công cụ
+toolbar.customize.add-separator	Thêm dấu phân cách
+toolbar.customize.separator	Dấu phân cách
+toolbar.customize.reset	Đặt lại
+toolbar.customize.reset-scene	Đặt lại bối cảnh này
+toolbar.customize.reset-all	Đặt lại tất cả bối cảnh
+toolbar.customize.undo	Hoàn tác
+toolbar.customize.redo	Làm lại
+toolbar.customize.add	Thêm
+toolbar.customize.remove	Loại bỏ
+toolbar.customize.added	Đã thêm
+toolbar.customize.hide-added	Ẩn các lệnh đã thêm
+toolbar.customize.preview	Xem trước
+toolbar.customize.changed	Đã sửa đổi
+toolbar.customize.empty	Thêm lệnh từ danh sách bên trái.
+toolbar.customize.no-hit	Không có lệnh nào khớp với "{q}".
+toolbar.customize.menu-button	Được đặt làm nút menu (▼) để mở menu con
+toolbar.customize.toolbar-buttons	Nút thanh công cụ
+toolbar.customize.unknown-default	Thứ tự mặc định của ngữ cảnh này được xác định khi tài liệu ở trạng thái đó được mở.
+toolbar.customize.popular	Các lệnh chung
+toolbar.customize.set.align-h	Căn chỉnh theo chiều ngang (trái, giữa, phải và ▼)
+toolbar.customize.set.align-v	Căn chỉnh theo chiều dọc (trên, giữa, dưới và ▼)
+toolbar.customize.all-scenes	Thêm vào tất cả ngữ cảnh
+settings.qat.customize	Tùy chỉnh Thanh công cụ truy cập nhanh
+review.accessibility-check	Kiểm tra khả năng truy cập…
+review.compatibility-check	Kiểm tra tính tương thích…
+review.pii-check	Kiểm tra thông tin cá nhân còn sót lại…
+pii.clean	Không tìm thấy thông tin cá nhân còn sót lại (trang hoặc trang ẩn, ghi chú, nhận xét, số trông giống như Mã số cá nhân hoặc ID bệnh nhân).
+pii.found	{count} những nơi cần xem xét.
+pii.more	{count} thêm
+insert.medical-image	Hình ảnh y tế (DICOM)…
+dicom.insert.title	Ẩn danh và chèn hình ảnh y tế (DICOM)
+dicom.insert.not-dicom	Tệp đã chọn không phải là tệp DICOM.
+dicom.insert.no-image	Không thể lấy hình ảnh ra khỏi tệp DICOM này.\n{reason}
+dicom.insert.read-failed	Không thể đọc được tệp: {error}
+dicom.insert.burned-in	Hình ảnh này được đánh dấu (BurnedInAnnotation) là có tên, ID hoặc ngày của bệnh nhân được ghi vào các pixel của nó.Kéo qua các phần của hình ảnh ở bên trái để bôi đen chúng trước khi bạn chèn nó.
+dicom.insert.hint	Kéo qua hình ảnh để thêm vùng cần bôi đen.Kéo một khu vực để di chuyển nó.
+dicom.insert.ranges	Các khu vực cần bôi đen
+dicom.insert.none	Chưa có khu vực nào.
+dicom.insert.range-label	Diện tích {no} còn lại {x} trên cùng {y} {width} × {height}
+dicom.insert.add	Thêm khu vực
+dicom.insert.delete	Xóa vùng đã chọn
+dicom.insert.x	Trái
+dicom.insert.y	Trên
+dicom.insert.width	Chiều rộng
+dicom.insert.height	Chiều cao
+dicom.insert.strip-dates	Xóa ngày (ngày nghiên cứu, loạt phim, ngày mua lại và nội dung)
+dicom.insert.extra-tags	Cần xóa nhiều thẻ hơn
+dicom.insert.extra-tags-hint	Ví dụ: 0008,1040 0008,0070 (phân tách bằng dấu cách hoặc ;. Tên, ID, ngày sinh, tổ chức, v.v. của bệnh nhân luôn bị xóa.)
+dicom.insert.bad-tags	Không được đọc dưới dạng thẻ (chưa xóa): {tags}
+dicom.insert.size	Kích thước hình ảnh: {width} × {height} pixel
+dicom.insert.note	Dành cho các buổi nói chuyện hội nghị, báo cáo trường hợp và tài liệu nghiên cứu.Không phải để chẩn đoán.Các vùng bị bôi đen sẽ biến mất khỏi pixel;các pixel gốc không được giữ trong tài liệu.
+dicom.insert.apply	Chèn
+dicom.insert.inserted	Đã chèn hình ảnh y tế ẩn danh (các vùng bị bôi đen của {count}).
+edit.go-to	Đi tới…
+page.paper-a3	A3 (297 x 420 mm)
+page.paper-a4	A4 (210 x 297 mm)
+page.paper-b5	B5 (182 x 257 mm)
+arrange.send-to-back	Đưa ra sau
+arrange.send-backward	Gửi ngược
+arrange.bring-forward	Đưa về phía trước
+arrange.bring-to-front	Đưa lên trước
+insert.signature-line	Dòng chữ ký…
+table.banded-columns	Cột có dải
+table.first-column	Cột đầu tiên
+table.header-row	Hàng tiêu đề
+table.last-column	Cột cuối cùng
+table.total-row	Tổng hàng
+table.banded-rows	Hàng có dải
+view.side-by-side	Xem cạnh nhau
+arrange.align-bottom	Căn chỉnh đáy
+arrange.align-center	Căn giữa
+arrange.align-left	Căn trái
+arrange.align-middle	Căn giữa
+arrange.align-right	Căn phải
+arrange.align-top	Căn chỉnh trên cùng
+shell.pdf.signatures	Chữ ký: {count}
+shell.pdf.signatures-mismatch	Chữ ký: {count} (đã thay đổi hoặc không khớp)
+shell.pdf.signatures-verified	Chữ ký: {count} (được xác minh bằng SM3 và SM2)
+shell.pdf.signatures-digests	Chữ ký: {count} (khớp với thông báo SM3)
+window.open-pdf-in-preview	Mở trong bản xem trước
+window.open-pdf-in-edge	Mở trong Microsoft Edge
+shell.pdf.page-number	Số trang
+shell.pdf.page-of	/{total}
+shell.pdf.go	Đi
+file.new-document	Tài liệu mới
+file.new-workbook	Bảng tính mới
+file.new-presentation	Bản trình bày mới
+file.close-window	Đóng cửa sổ
+window.minimize	Thu nhỏ
+app.services	Dịch vụ
+app.hide	Ẩn ibisOffice
+file.copy-download	Lưu bản sao (Tải xuống)
+shell.action.close	Đóng
+pii.remove	Xóa…
+pii.remove.what	Cần loại bỏ: {slides} slide ẩn, {sheets} ẩn sheet, {notes} ghi chú, {comments} bình luận.
+pii.remove.confirm	Chúng bị xóa khỏi tài liệu.Bạn có thể hoàn tác nó.Tiếp tục?
+xdw.read-only	Tài liệu DocuWorks ở dạng chỉ đọc.
+xdw.preview	Xem trước DocuWorks · Chỉ đọc
+xdw.page-error	Không thể hiển thị trang DocuWorks này.
+settings.document.marks	Dấu định dạng
+settings.document.marks-note	Chọn dấu định dạng mà cửa sổ tài liệu luôn hiển thị.Nút ¶ hiển thị tất cả chúng, những cái không được chọn ở đây.
+settings.spreadsheet.sheet-list	Danh sách trang tính
+settings.spreadsheet.sheet-list-search-min	Hiển thị hộp tìm kiếm từ nhiều trang tính này
+settings.spreadsheet.sheet-list-search-min-unit	tờ
+settings.spreadsheet.sheet-list-note	Khi danh sách sheet có hộp tìm kiếm: với nhiều sheet này trở lên (1 luôn hiển thị).Tìm kiếm không phân biệt các chữ cái và chữ số có độ rộng đầy đủ và nửa chiều rộng hoặc chữ hoa và chữ thường.
+settings.spreadsheet.grid	Lưới
+settings.spreadsheet.limited-grid	Lưới giới hạn
+settings.spreadsheet.limited-grid-note	Chỉ hiển thị phạm vi được sử dụng và một số hàng và cột ngoài phạm vi đó.Lưới phát triển khi vùng chọn đến gần cạnh của nó.Tắt hiển thị toàn bộ lưới như trước đây.
+shell.back-to-start.label	Quay lại bắt đầu
+shell.keyboard-toolbar.hide	Ẩn bàn phím
+shell.keyboard-toolbar.undo	Hoàn tác
+shell.keyboard-toolbar.caret-left	Di chuyển con trỏ sang trái
+shell.keyboard-toolbar.caret-right	Di chuyển con trỏ sang phải
+shell.keyboard-toolbar.bold	Đậm
+shell.keyboard-toolbar.bullets	Đạn
+shell.keyboard-toolbar.previous-cell	Ô trước
+shell.keyboard-toolbar.next-cell	Ô tiếp theo
+shell.keyboard-toolbar.lower-level	Hạ cấp
+shell.keyboard-toolbar.raise-level	Quảng bá
+shell.keyboard-toolbar.commit-down	Nhập và di chuyển xuống
+shell.keyboard-toolbar.commit-right	Nhập và di chuyển sang phải
+shell.keyboard-toolbar.open-paren	Dấu ngoặc đơn mở
+shell.keyboard-toolbar.close-paren	Đóng dấu ngoặc đơn
+shell.keyboard-toolbar.range-colon	Phạm vi dấu hai chấm
+shell.keyboard-toolbar.insert-function	Chức năng chèn
+shell.keyboard-toolbar.toggle-reference	Chuyển đổi tham chiếu tuyệt đối và tương đối
+shell.keyboard-toolbar.previous-field	Trường trước đó
+shell.keyboard-toolbar.next-field	Trường tiếp theo
+shell.keyboard-toolbar.find-previous	Tìm trước đó
+shell.keyboard-toolbar.find-next	Tìm tiếp theo
+view.jtd-read-only-notice	Ichitaro: Xem trước chỉ đọc với văn bản dọc, hồng ngọc và bảng hạn chế.Đường viền của bảng là gần đúng;định dạng và hình ảnh được bỏ qua.
+view.jtd-gallery-heading	Một số hình ảnh nhúng không được đặt đúng vị trí (trang gốc, vị trí, kích thước và thứ tự không được sao chép; kết xuất chỉ mang tính gần đúng).
+view.jtd-gallery-item	Mục được nhúng {index}
+view.jtd-gallery-count	Hiển thị {displayed} của {candidates} các ứng cử viên hình ảnh được kiểm tra.Nội dung nhúng khác có thể không được bao gồm.
+view.jtd-gallery-notice	Một số hình ảnh nhúng được hiển thị dưới dạng danh sách không có vị trí, không phải dưới dạng tài liệu gốc.
+view.jtd-gallery-unavailable	Không tìm thấy văn bản nội dung hoặc hình ảnh nhúng nào có thể hiển thị.
+file.jtd-gallery-export-disabled	Chế độ xem tham chiếu này không phải là tài liệu gốc và không thể chuyển đổi thành tài liệu (DOCX).
+view.show-jtd-thumbnail	Hiển thị hình thu nhỏ Ichitaro đã lưu
+view.hide-jtd-thumbnail	Quay lại bản xem trước trước đó
+view.jtd-thumbnail-loading	Đang tải hình thu nhỏ đã lưu…
+view.jtd-thumbnail-unavailable	Không tìm thấy hình thu nhỏ đã lưu có thể hiển thị.Chế độ xem hiện tại không thay đổi.
+view.jtd-thumbnail-heading	Hình thu nhỏ đã lưu (nó có thể đã lỗi thời và không phải là bản dựng lại của tài liệu hiện tại).
+view.jtd-thumbnail-notice	Hình thu nhỏ đã lưu này có thể đã lỗi thời hoặc chỉ hiển thị một phần của tài liệu.
+view.show-jtd-images	Hiển thị hình ảnh nhúng của Ichitaro
+view.show-jtd-body	Quay lại bản xem trước cơ thể Ichitaro
+view.jtd-gallery-loading	Đang tải hình ảnh được nhúng…
+view.jtd-no-embedded-images	Không tìm thấy hình ảnh nhúng có thể hiển thị.Bản xem trước cơ thể không thay đổi.
+view.jtd-omitted-sheets	(Các) trang bổ sung {count} không được hiển thị hoặc chuyển đổi.
+view.jtd-omitted-objects	(Các) bộ lưu trữ đối tượng nhúng {count} không được hiển thị hoặc chuyển đổi.
+file.jtd-read-only	Tài liệu Ichitaro ở chế độ chỉ đọc
+file.edit-as-docx	Chuyển đổi sang tài liệu (DOCX) và chỉnh sửa
+file.edit-as-docx-done	Đã chuyển đổi thành tài liệu (DOCX).Định dạng, hình ảnh và một số dòng bảng không được hỗ trợ bị bỏ qua.Lưu riêng biệt với tệp Ichitaro gốc.
+file.jtd-source-protected	Không hỗ trợ lưu dưới dạng tệp Ichitaro.Lưu riêng biệt với tập tin gốc.
+file.export.docx	Tài liệu (DOCX) (xem trước; bỏ qua một phần dòng)
+file.docx-done	Đã chuyển đổi thành tài liệu (DOCX).Các dòng bảng một phần, định dạng và hình ảnh không được hỗ trợ sẽ bị bỏ qua.
+file.export.html	HTML (xem trước; bỏ qua một phần dòng)
+file.html-done	Đã chuyển đổi sang HTML.Các dòng bảng một phần, định dạng và hình ảnh không được hỗ trợ sẽ bị bỏ qua.
+settings.appearance	Giao diện
+settings.appearance.light	Sáng
+settings.appearance.dark	Tối
+settings.appearance.system	Sử dụng cài đặt hệ thống
+gear.workspace.title	Công việc của bạn ở một nơi
+gear.workspace.body	Tạo tài liệu, sắp xếp bảng tính và xây dựng bài thuyết trình.Mở tập tin của bạn và bắt đầu.
+shell.ai.tooltip	Trò chuyện AI GearOffice
+view.ai-chat	Trò chuyện AI GearOffice
+_shell.loading-detail-sheets	{format} · {count} trang tính · {size}
+_shell.loading-detail-slides	{format} · {count} trang chiếu · {size}
+_shell.loading-detail-pages	{format} · {count} trang · {size}
+_shell.loading-detail	{format} · {size}

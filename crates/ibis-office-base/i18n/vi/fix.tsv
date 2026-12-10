@@ -1,0 +1,587 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+fix.dedupe-edit.my-data-has-headers	Dữ liệu của tôi có tiêu đề: Bật
+fix.dedupe-edit.my-data-has-headers-off	Dữ liệu của tôi có tiêu đề: Tắt
+fix.dedupe-edit.columns-compare	Các cột để so sánh
+fix.dedupe-edit.unselect-all	Bỏ chọn tất cả
+fix.dedupe-edit.remove-duplicates	Xóa các bản sao
+fix.goto-special.select	Chọn
+fix.goto-special.constants	Hằng số
+fix.goto-special.blanks	Khoảng trống
+fix.goto-special.current-region	Khu vực hiện tại
+fix.goto-special.last-cell	Ô cuối cùng
+fix.goto-special.visible-cells-only	Chỉ các ô hiển thị
+fix.goto-special.text	Văn bản
+fix.goto-special.logicals	Logic
+fix.goto-special.errors	Lỗi
+fix.goto-special.go-special	Chuyển đến phần Đặc biệt
+fix.text-columns.enter-break-positions-character	Nhập vị trí ngắt dưới dạng số ký tự từ 1 trở lên, phân tách bằng dấu phẩy (ví dụ: 3, 8).
+fix.text-columns.enter-break-positions-e-g	Nhập vị trí ngắt (ví dụ: 3, 8).
+fix.text-columns.select-least-one-delimiter	Chọn ít nhất một dấu phân cách.
+fix.text-columns.other-1-character	Khác (1 ký tự)
+fix.text-columns.only-one-column-can-converted	Mỗi lần chỉ có thể chuyển đổi một cột.
+fix.text-columns.enter-destination-cell-e-g	Nhập ô đích (ví dụ B1).
+fix.text-columns.there-no-data-split	Không có dữ liệu để phân chia.
+fix.text-columns.there-already-data-here-replace	Đã có dữ liệu ở đây.Để thay thế nó, nhấp lại vào Split.
+fix.text-columns.delimiters	Dấu phân cách
+fix.text-columns.fixed-width	Chiều rộng cố định
+fix.text-columns.break-positions-characters-start	Vị trí ngắt (ký tự từ đầu)
+fix.text-columns.tab	Tab
+fix.text-columns.semicolon	Dấu chấm phẩy
+fix.text-columns.comma	Dấu phẩy
+fix.text-columns.space	Không gian
+fix.text-columns.treat-consecutive-delimiters-one	Coi các dấu phân cách liên tiếp là một
+fix.text-columns.destination	Điểm đến
+fix.text-columns.preview	Xem trước
+fix.text-columns.replace	Thay thế
+fix.text-columns.split	Chia
+fix.text-columns.text-columns	Chuyển văn bản thành cột
+fix.validation.value-does-not-match-data	Giá trị này không khớp với các hạn chế xác thực dữ liệu được xác định cho ô này.
+fix.validation.input-message-optional	Thông báo đầu vào (tùy chọn)
+fix.pivot-options.data	Dữ liệu
+fix.goto.footnote	Cước chú
+fix.goto.endnote	Chú thích cuối
+fix.help-panels.start	Bắt đầu tại
+fix.dedupe-edit.select-all	Chọn tất cả
+fix.validation.clear-all	Xóa tất cả
+fix.pivot.settings	Cài đặt
+dedupe.done	Đã tìm thấy và xóa các giá trị trùng lặp {gone};Các giá trị duy nhất của {left} vẫn còn.
+dedupe.column-heading	Cột {column} ({heading})
+dedupe.column	Cột {column}
+text-columns.done	Tách các hàng {rows}.
+text-columns.source	Các ô cần phân chia: {cells}
+text-columns.quote	Vòng loại văn bản: {quote}
+text-columns.format	Định dạng dữ liệu cột: {format}
+goto-special.done	Đã chọn các ô {count}.
+edit.refused	Điều này không thể thực hiện được ({error}).
+flash-fill.done	Flash Fill: lấp đầy các ô {count}.
+fix.misc.flash-fill-couldn-t-recognize	Flash Fill không thể nhận dạng mẫu.Nhập một ví dụ vào cột và thử lại.
+fix.validation.any-value	Bất kỳ giá trị nào
+fix.validation.whole-number	Số nguyên
+fix.validation.decimal	Thập phân
+fix.validation.list	Danh sách
+fix.validation.text-length	Độ dài văn bản
+fix.validation.between	giữa
+fix.validation.not-between	không ở giữa
+fix.validation.equal	bằng
+fix.validation.not-equal	không bằng
+fix.validation.greater-than	lớn hơn
+fix.validation.less-than	ít hơn
+fix.validation.greater-than-equal	lớn hơn hoặc bằng
+fix.validation.less-than-equal	nhỏ hơn hoặc bằng
+fix.validation.stop	Dừng lại
+fix.validation.warning	Cảnh báo
+fix.validation.information	Thông tin
+fix.validation.allow	Cho phép
+fix.validation.source	Nguồn
+fix.validation.ignore-blank	Bỏ qua chỗ trống
+fix.validation.cell-dropdown	Trình đơn thả xuống trong ô
+fix.validation.input-message	Tin nhắn đầu vào
+fix.validation.error-alert	Cảnh báo lỗi
+fix.validation.show-input-message-when-cell	Hiển thị thông báo đầu vào khi ô được chọn
+fix.validation.show-error-alert-after-invalid	Hiển thị cảnh báo lỗi sau khi nhập dữ liệu không hợp lệ
+fix.validation.value-range-formula-list-comma	Giá trị, phạm vi hoặc công thức (danh sách: được phân tách bằng dấu phẩy)
+fix.validation.second-value-between	Giá trị thứ hai (ở giữa)
+fix.validation.enter-source	Nhập nguồn.
+fix.validation.enter-formula	Nhập công thức.
+fix.validation.validation-rule-set	Quy tắc xác thực được đặt.
+fix.validation.validation-rules-cleared	Các quy tắc xác thực đã bị xóa.
+xlsx.protect-sheet	Tấm bảo vệ…
+xlsx.unprotect-sheet	Tấm không bảo vệ…
+xlsx.lock-cells	Khóa ô
+xlsx.hide-formulas	Ẩn công thức
+fix.protection.cell-chart-you-re-trying	Ô hoặc biểu đồ bạn đang cố thay đổi nằm trên một trang tính được bảo vệ.Để thực hiện thay đổi, hãy bỏ bảo vệ trang tính.Bạn có thể được yêu cầu nhập mật khẩu.
+fix.protection.select-locked-cells	Chọn ô bị khóa
+fix.protection.select-unlocked-cells	Chọn ô đã mở khóa
+fix.protection.format-cells	Định dạng ô
+fix.protection.format-columns	Định dạng cột
+fix.protection.format-rows	Định dạng hàng
+fix.protection.insert-columns	Chèn cột
+fix.protection.insert-rows	Chèn hàng
+fix.protection.insert-hyperlinks	Chèn siêu liên kết
+fix.protection.delete-columns	Xóa cột
+fix.protection.delete-rows	Xóa hàng
+fix.protection.use-autofilter	Sử dụng Bộ lọc Tự động
+fix.protection.use-pivottable-pivotchart	Sử dụng PivotTable & PivotChart
+fix.protection.edit-objects	Chỉnh sửa đối tượng
+fix.protection.edit-scenarios	Chỉnh sửa kịch bản
+fix.protection.password-optional	Mật khẩu (tùy chọn)
+fix.protection.reenter-password	Nhập lại mật khẩu
+fix.protection.protect-worksheet-contents-locked	Bảo vệ bảng tính và nội dung của các ô bị khóa
+fix.protection.allow-all-users-worksheet	Cho phép tất cả người dùng của bảng tính này
+fix.protection.unprotect-sheet	Tấm không bảo vệ
+fix.protection.protect-sheet	Tấm bảo vệ
+fix.protection.unprotect	Không bảo vệ
+fix.protection.protect-sheet-2	Tấm bảo vệ
+fix.protection.confirmation-password-not	Mật khẩu xác nhận không giống nhau.
+fix.protection.password-you-supplied-not-correct	Mật khẩu bạn cung cấp không chính xác.
+xlsx.series	Dòng…
+fix.series.series	Dòng
+fix.series.type	Loại
+fix.series.date-unit	Đơn vị ngày
+fix.series.day	Ngày
+fix.series.weekday	Ngày trong tuần
+fix.series.month	Tháng
+fix.series.year	Năm
+fix.series.step-value	Giá trị bước
+fix.series.stop-value	Giá trị dừng
+fix.series.enter-step-value	Nhập giá trị bước.
+fix.series.enter-number-date-stop-value	Nhập số hoặc ngày làm giá trị dừng.
+fix.series.enter-stop-value-fill-one	Nhập giá trị dừng để điền từ một ô.
+fix.series.enter-number-date-first-cell	Nhập số hoặc ngày vào ô đầu tiên.
+page-setup.bad	Nhập số từ 0 trở lên (mm) cho {field}.
+fix.help-panels.left-inside	Trái (trong)
+fix.help-panels.right-outside	Phải (ngoài)
+fix.help-panels.gutter	Lề đóng gáy
+fix.help-panels.gutter-position	Vị trí lề đóng gáy
+fix.help-panels.mirror-margins	Lề gương
+fix.help-panels.header-footer-edge	Đầu trang và chân trang (từ cạnh)
+fix.help-panels.top	Trên
+fix.help-panels.center	Giữa
+fix.help-panels.bottom	Dưới
+fix.help-panels.margins-too-large-paper	Lề quá lớn so với giấy.
+fix.help-panels.page-setup-changed	Thiết lập trang đã thay đổi.
+fix.help-panels.footnote-endnote	Chú thích cuối trang và chú thích
+fix.help-panels.location	Vị trí
+fix.help-panels.bottom-page	Cuối trang
+fix.help-panels.below-text	Văn bản bên dưới
+fix.help-panels.end-section	Kết thúc phần
+fix.help-panels.end-document	Kết thúc tài liệu
+fix.help-panels.number-format	Định dạng số
+fix.help-panels.numbering	Đánh số
+fix.help-panels.continuous	Liên tục
+fix.help-panels.restart-each-section	Khởi động lại từng phần
+fix.help-panels.restart-each-page	Khởi động lại từng trang
+fix.help-panels.enter-whole-number-1-more	Nhập số nguyên từ 1 trở lên cho Start at.
+fix.help-panels.footnote-endnote-settings-changed	Cài đặt chú thích cuối trang và chú thích cuối trang đã được thay đổi.
+docx.list.format	Định dạng số
+docx.list.suffix	Theo dõi số bằng
+docx.list.suffix-tab	Ký tự tab
+docx.list.suffix-space	Không gian
+docx.list.suffix-none	Không có gì
+docx.bookmark	Đánh dấu…
+fix.help-panels.bookmark	Dấu trang
+fix.help-panels.bookmark-name	Tên dấu trang
+fix.common.add	Thêm
+fix.help-panels.hidden-bookmarks	Dấu trang ẩn
+fix.help-panels.bookmark-name-must-begin-letter	Tên dấu trang phải bắt đầu bằng một chữ cái và chỉ chứa các chữ cái, số và _ (tối đa 40 ký tự).
+fix.help-panels.bookmark-added	Dấu trang đã được thêm.
+fix.help-panels.bookmark-deleted	Dấu trang đã bị xóa.
+fix.list-formats.japanese-counting	Đếm tiếng Nhật
+fix.list-formats.iroha	Iroha
+docx.watermark	Hình mờ…
+fix.help-panels.watermark	Hình mờ
+fix.help-panels.remove-watermark	Xóa hình mờ
+fix.help-panels.semitransparent	Bán trong suốt
+fix.help-panels.diagonal	Đường chéo
+fix.print.horizontal	Ngang
+fix.help-panels.confidential	CONFIDENTIAL
+fix.help-panels.do-not-copy	KHÔNG SAO CHÉP
+fix.help-panels.asap	ASAP
+fix.help-panels.draft	DRAFT
+fix.help-panels.sample	SAMPLE
+fix.help-panels.urgent	URGENT
+fix.help-panels.silver	Bạc
+docx.style.new	Phong cách mới…
+fix.style-new.new-style	Phong cách mới
+fix.style-new.paragraph	Đoạn văn
+fix.style-new.style-based	Phong cách dựa trên
+fix.style-new.style-following-paragraph	Kiểu cho đoạn văn sau
+fix.style-new.change-base	Thay đổi cơ sở
+fix.style-new.style-name-based	Phong cách “{name}” dựa trên
+fix.style-new.enter-name-style	Nhập tên cho kiểu.
+fix.style-new.style-name-already-exists	Kiểu có tên đó đã tồn tại.
+fix.style-new.there-no-style-named-name	Không có kiểu nào có tên “{name}”.
+fix.misc.style-name-created	Kiểu “{name}” được tạo.
+fix.style-new.style-can-t-base-based	Phong cách đó không thể là cơ sở được (nó dựa trên phong cách này).
+fix.style-new.base-style-changed	Kiểu cơ sở được thay đổi.
+docx.cstyle	Kiểu nhân vật
+docx.cstyle.clear	Phong cách ký tự rõ ràng
+app.settings	Cài đặt…
+fix.right-tabs.chart-editor	Trình chỉnh sửa biểu đồ
+fix.right-tabs.format	Định dạng
+fix.file-actions.opened-preview-press-p-print	Đã mở trong bản xem trước.Nhấn ⌘P để in.
+app.file.print	In…
+fix.symbols.punctuation-symbols	Dấu câu và ký hiệu
+fix.symbols.mathematical-operators	Toán tử toán học
+fix.symbols.greek	Tiếng Hy Lạp
+fix.symbols.box-drawing-shapes	Vẽ và tạo hình hộp
+fix.symbols.circled-numbers-units	Số và đơn vị được khoanh tròn
+fix.symbols.symbols-special-characters	Ký hiệu và ký tự đặc biệt
+about.version	Phiên bản {version}
+about.license	Chỉ được cung cấp theo AGPL-3.0 hoặc giấy phép thương mại.
+about.update-available	Đã có phiên bản mới.
+fix.picture-panel.rotate-flip	Xoay và lật
+fix.picture-panel.rotate-left-90	Xoay trái 90°
+fix.picture-panel.rotate-right-90	Xoay phải 90°
+fix.picture-panel.flip-horizontal	Lật ngang
+fix.picture-panel.flip-vertical	Lật dọc
+fix.picture-panel.crop	Cắt xén
+fix.picture-panel.apply-crop	Áp dụng cắt xén
+fix.picture-panel.enter-crop-number-0-up	Nhập phần cắt dưới dạng số từ 0 đến dưới 100 (%).
+fix.picture-panel.top-plus-bottom-left-plus	Trên cộng dưới, trái cộng phải, mỗi cái đều phải dưới 100%.
+fix.toolbar.don-t-add-space-between	Không thêm khoảng trắng giữa các đoạn văn có cùng kiểu
+fix.toolbar.none-0-pt	Không có (0 điểm)
+fix.toolbar.1-pt-above	1 điểm trở lên
+fix.toolbar.10-pt-above	10 điểm trở lên
+fix.toolbar.12-pt-above-default	12 pt trở lên (mặc định)
+fix.toolbar.14-pt-above	14 điểm trở lên
+fix.toolbar.16-pt-above	16 điểm trở lên
+fix.toolbar.18-pt-above	18 điểm trở lên
+fix.toolbar.clear-setting	Xóa cài đặt
+xlsx.print-options	Tùy chọn in
+xlsx.print.gridlines	Đường lưới
+xlsx.print.headings	Tiêu đề
+xlsx.print.black-white	Đen trắng
+xlsx.print.draft	Bản nháp
+fix.print.columns-repeat-left	Các cột lặp lại ở bên trái
+fix.print.use-selected-columns	Sử dụng các cột đã chọn
+fix.print.columns-repeat-left-cols-printed	Các cột lặp lại ở bên trái: {cols} (được in bên trái mỗi trang)
+fix.print.columns-repeat-left-none	Các cột lặp lại ở bên trái: không có
+fix.print.postcard	Bưu thiếp
+fix.print.center-page	Căn giữa trang
+fix.print.vertical	Dọc
+pptx.insert-chart.pie-of-pie	Bánh nướng
+pptx.insert-chart.bar-of-pie	Thanh bánh
+fix.chart-edit.pie-chart-type	Loại biểu đồ dạng tròn
+fix.chart-edit.pie-pie	Bánh nướng
+fix.chart-edit.bar-pie	Thanh bánh
+fix.chart-edit.split-series	Chia chuỗi theo
+fix.chart-edit.percent	%
+fix.chart-edit.split-position-value	Chia vị trí/giá trị
+fix.chart-edit.second-plot-size	Kích thước ô thứ hai
+fix.chart-edit.enter-number-split-position-value	Nhập số cho vị trí/giá trị phân chia.
+fix.chart-edit.enter-integer-between-5-200	Nhập số nguyên từ 5 đến 200 cho kích thước ô thứ hai.
+pptx.insert-chart.stock-hlc	Chứng khoán (Cao-Thấp-Đóng)
+pptx.insert-chart.stock-ohlc	Chứng khoán (Mở-Cao-Thấp-Đóng)
+pptx.insert-chart.stock-vhlc	Chứng khoán (Khối lượng-Cao-Thấp-Đóng)
+pptx.insert-chart.stock-vohlc	Kho (Khối lượng-Mở-Cao-Thấp-Đóng)
+fix.chart-edit.stock-chart-options	Tùy chọn biểu đồ chứng khoán
+fix.chart-edit.high-low-lines	Đường cao-thấp
+fix.chart-edit.up-down-bars	Thanh Lên/Xuống
+fix.chart-edit.drop-lines	Đường thả
+xlsx.chart-series	Dòng
+xlsx.chart-series-add	+ Thêm dòng sản phẩm
+xlsx.chart-series-last-error	Không thể xóa loạt bài cuối cùng.
+xlsx.chart-series-reorder-error	Không thể sắp xếp lại chuỗi cho biểu đồ này.
+xlsx.chart-series-add-error	Không thể thêm chuỗi vào biểu đồ này.
+xlsx.chart-series-delete-error	Không thể xóa chuỗi cho biểu đồ này.
+xlsx.arrange-all	Sắp xếp tất cả...
+xlsx.arrange-windows	Sắp xếp Windows
+xlsx.arrange-tiled	Được lát gạch
+xlsx.arrange-horizontal	Ngang
+xlsx.arrange-vertical	Dọc
+xlsx.arrange-cascade	Xếp tầng
+xlsx.arrange-active-only	Windows của sổ làm việc đang hoạt động
+fix.arrange-windows.arrange-windows	Sắp xếp Windows
+fix.arrange-windows.arrange	Sắp xếp
+fix.arrange-windows.tiled	Được lát gạch
+fix.arrange-windows.horizontal	Ngang
+fix.arrange-windows.vertical	Dọc
+fix.arrange-windows.cascade	Xếp tầng
+fix.arrange-windows.windows-active-workbook	Windows của sổ làm việc đang hoạt động
+xlsx.new-window	Cửa sổ mới
+fix.misc.new-window	Cửa sổ mới
+fix.editor.do-you-want-save-changes	Bạn có muốn lưu thay đổi không?
+fix.editor.don-t-save	Không lưu
+xlsx.sync-scrolling	Cuộn đồng bộ
+xlsx.reset-window-position	Đặt lại vị trí cửa sổ
+fix.misc.view-side-side	Xem cạnh nhau
+fix.misc.synchronous-scrolling	Cuộn đồng bộ
+fix.misc.reset-window-position	Đặt lại vị trí cửa sổ
+xlsx.compatibility.title	Trình kiểm tra tính tương thích
+xlsx.compatibility.desc	Quét sổ làm việc để tìm các tính năng không được các phiên bản trước của Excel (97-2003) hỗ trợ và tóm tắt các vấn đề.
+xlsx.compatibility.passed	Không tìm thấy vấn đề tương thích
+xlsx.compatibility.passed-sub	Sổ làm việc này không chứa các tính năng gây mất chức năng đáng kể trong Excel 97-2003.
+xlsx.compatibility.significant	Mất chức năng đáng kể
+xlsx.compatibility.minor	Mất độ trung thực nhẹ
+xlsx.compatibility.recheck	Kiểm tra lại
+xlsx.compatibility.recheck-done	Đánh giá lại khả năng tương thích.
+fix.misc.check-compatibility	Kiểm tra tính tương thích…
+fix.misc.compatibility-checker	Trình kiểm tra tính tương thích
+fix.misc.significant-loss-functionality	Mất chức năng đáng kể
+fix.misc.minor-loss-fidelity	Mất độ trung thực nhẹ
+fix.misc.recheck	Kiểm tra lại
+xlsx.autorecover-settings	Cài đặt Tự động Phục hồi…
+xlsx.autorecover.settings-title	Cài đặt Tự động Phục hồi
+xlsx.autorecover.section-general	Cài đặt chung
+xlsx.autorecover.enabled-label	Lưu thông tin AutoRecover mỗi lần
+xlsx.autorecover.interval-label	Khoảng thời gian
+xlsx.autorecover.interval-minutes-unit	phút
+xlsx.autorecover.keep-unsaved-label	Giữ phiên bản AutoRecovered cuối cùng nếu tôi đóng mà không lưu
+xlsx.autorecover.section-location	Vị trí tệp
+xlsx.autorecover.location-label	Vị trí tệp Tự động Phục hồi
+xlsx.autorecover.reset-location	Đặt lại về mặc định
+xlsx.autorecover.section-workbook	Sổ làm việc hiện tại
+xlsx.autorecover.disable-workbook-label	Chỉ tắt Tự động Phục hồi cho sổ làm việc này
+xlsx.autorecover.save-now-btn	Lưu dữ liệu Tự động phục hồi ngay
+xlsx.autorecover.save-btn	Lưu cài đặt
+xlsx.autorecover.saved-msg	Đã lưu cài đặt.
+xlsx.autorecover.error-interval	Vui lòng chỉ định khoảng thời gian từ 1 đến 120 phút.
+xlsx.autorecover.error-path	Không thể tạo thư mục đích
+xlsx.autorecover.now-done	Đã lưu ảnh chụp nhanh Tự động Phục hồi
+xlsx.autorecover.now-failed	Không thể lưu ảnh chụp nhanh Tự động Phục hồi
+xlsx.autorecover.banner-text	[Tự động phục hồi] Sổ làm việc này đã được khôi phục sau khi đóng bất ngờ.Lưu nó để giữ những thay đổi của bạn.
+xlsx.autorecover.save-as	Lưu dưới dạng
+xlsx.autorecover.discard	Loại bỏ
+xlsx.autorecover.wasm-save-unsupported	Ảnh chụp nhanh Tự động Phục hồi không được hỗ trợ trong phiên bản trình duyệt
+xlsx.recover-unsaved	Khôi phục sổ làm việc chưa được lưu…
+xlsx.recover.title	Khôi phục sổ làm việc chưa lưu
+xlsx.recover.panel-desc	Danh sách sao lưu tự động sổ làm việc bị đóng mà không lưu.
+xlsx.recover.empty-title	Không có sổ làm việc nào chưa được lưu để khôi phục
+xlsx.recover.empty-desc	Các tệp bị đóng mà không lưu hoặc sau khi chấm dứt bất ngờ sẽ xuất hiện ở đây.
+xlsx.recover.date-label	Ngày
+xlsx.recover.size-label	Cỡ
+xlsx.recover.opened-status	Đã mở sổ làm việc được khôi phục
+xlsx.recover.open-failed	Không mở được tệp
+xlsx.recover.deleted-msg	Đã xóa tệp đã khôi phục.
+xlsx.recover.all-deleted-msg	Đã xóa tất cả các tệp được khôi phục.
+xlsx.recover.clear-all	Xóa tất cả
+xlsx.recover.rescan	Quét lại
+xlsx.recover.wasm-unsupported	Khôi phục sổ làm việc chưa được lưu không được hỗ trợ trong phiên bản trình duyệt
+xlsx.backup-save-settings	Sao lưu và lưu cài đặt…
+xlsx.backupsave.panel-title	Sao lưu và lưu cài đặt
+xlsx.backupsave.section-default-loc	Vị trí lưu mặc định
+xlsx.backupsave.default-loc-desc	Chỉ định thư mục mặc định khi lưu sổ làm việc mới.
+xlsx.backupsave.reset-default-loc	Đặt lại về mặc định
+xlsx.backupsave.section-backup	Tạo bản sao lưu
+xlsx.backupsave.always-backup-label	Luôn tạo bản sao lưu khi lưu
+xlsx.backupsave.backup-format-label	Định dạng sao lưu
+xlsx.backupsave.format-xlk	Tương thích Excel (.xlk)
+xlsx.backupsave.format-xlsx	Sổ làm việc Excel (.xlsx)
+xlsx.backupsave.backup-location-label	Vị trí
+xlsx.backupsave.loc-same-folder	Giống file gốc
+xlsx.backupsave.loc-custom-folder	Thư mục chuyên dụng
+xlsx.backupsave.custom-folder-label	Thư mục đích sao lưu
+xlsx.backupsave.section-workbook	Cài đặt sổ làm việc hiện tại
+xlsx.backupsave.wb-backup-label	Luôn tạo bản sao lưu cho sổ làm việc này
+xlsx.backupsave.backup-now-btn	Tạo bản sao lưu ngay
+xlsx.backupsave.error-default-path	Không thể tạo thư mục lưu mặc định
+xlsx.backupsave.error-backup-path	Không thể tạo thư mục đích sao lưu
+xlsx.backupsave.save-failed	Không lưu được cài đặt
+xlsx.backupsave.saved-msg	Đã lưu cài đặt.
+xlsx.backupsave.wasm-unsupported	Phiên bản trình duyệt không hỗ trợ cài đặt sao lưu
+xlsx.backupsave.backup-now-done	Đã tạo bản sao lưu
+xlsx.backupsave.backup-now-failed	Không tạo được bản sao lưu
+xlsx.backupsave.need-save-first	Sổ làm việc chưa được lưu.Hãy lưu sổ làm việc trước.
+xlsx.backupsave.save-settings-btn	Lưu cài đặt
+xlsx.open-and-repair	Sửa chữa sổ làm việc bị hư hỏng…
+xlsx.repair.title	Sửa chữa sổ làm việc bị hỏng
+xlsx.repair.desc	Sửa chữa sổ làm việc Excel bị hỏng hoặc trích xuất các công thức và giá trị.
+xlsx.repair.file-label	Sổ làm việc để sửa chữa
+xlsx.repair.browse-btn	Duyệt…
+xlsx.repair.prompt-file	Chọn bảng tính để sửa chữa
+xlsx.repair.mode-label	Tùy chọn sửa chữa
+xlsx.repair.mode-repair	Sửa chữa (Khuyến nghị)
+xlsx.repair.mode-repair-desc	Khôi phục càng nhiều dữ liệu, định dạng và công thức càng tốt.
+xlsx.repair.mode-formulas	Trích xuất dữ liệu: Khôi phục công thức
+xlsx.repair.mode-formulas-desc	Trích xuất công thức và giá trị, loại bỏ kiểu và đối tượng.
+xlsx.repair.mode-values	Trích xuất dữ liệu: Chuyển đổi thành giá trị
+xlsx.repair.mode-values-desc	Chuyển đổi công thức thành giá trị tính toán tĩnh và trích xuất an toàn.
+xlsx.repair.execute-btn	Sửa chữa và mở
+xlsx.repair.close-btn	Đóng
+xlsx.repair.error-no-file	Không có tệp nào được chỉ định.
+xlsx.repair.error-not-found	Không tìm thấy tệp được chỉ định.
+xlsx.repair.error-read	Không đọc được tệp
+xlsx.repair.error-failed	Không thể sửa sổ làm việc
+xlsx.repair.success-msg	Sổ làm việc được sửa thành công.
+xlsx.repair.banner-default	[Đã sửa chữa] Sổ làm việc này đã được sửa chữa do hỏng hóc.Vui lòng xem lại kết quả và lưu thành một tập tin mới.
+xlsx.repair.banner-tag	Đã sửa chữa
+xlsx.repair.banner-advice	Vui lòng xem lại kết quả và lưu dưới dạng tệp mới.
+xlsx.repair.show-report-btn	Hiển thị báo cáo
+xlsx.repair.banner-close	Loại bỏ
+xlsx.insert.wordart	WordArt
+xlsx.insert.wordart-styles	Kiểu WordArt
+xlsx.text.warp	Biến đổi
+xlsx.text.wordart-styles	Kiểu WordArt
+xlsx.wordart.style1	Tô màu: Đen, Văn bản 1
+xlsx.wordart.style2	Tô màu: Xanh lam, Dấu 1, Bóng
+xlsx.wordart.style3	Tô màu: Cam, Dấu 2, Viền ngoài
+xlsx.wordart.style4	Tô màu: Trắng, Viền: Đen
+xlsx.wordart.style5	Tô màu: Vàng, Bóng
+xlsx.wordart.style6	Tô màu: Xanh lam, Viền ngoài: Trắng, Bóng
+xlsx.text.warp.none	Không biến đổi
+xlsx.text.warp.arch-up	Vòm lên
+xlsx.text.warp.arch-down	Vòm xuống
+xlsx.text.warp.circle	Vòng tròn
+xlsx.text.warp.button	Nút
+xlsx.text.warp.curve-up	Đường cong lên
+xlsx.text.warp.curve-down	Đường cong xuống
+xlsx.text.warp.wave1	Sóng 1
+xlsx.text.warp.wave2	Sóng 2
+xlsx.text.warp.double-wave1	Sóng đôi 1
+xlsx.text.warp.inflate	Thổi phồng
+xlsx.text.warp.deflate	Xì hơi
+xlsx.text.warp.stop	Dừng lại
+xlsx.text.warp.triangle	Tam giác
+xlsx.text.warp.triangle-inverted	Tam giác ngược
+xlsx.text.warp.chevron	Chevron
+xlsx.text.warp.chevron-inverted	Chữ V đảo ngược
+xlsx.text.warp.fade-right	Làm mờ bên phải
+xlsx.text.warp.fade-left	Phai sang trái
+xlsx.text.warp.fade-up	Làm mờ dần
+xlsx.text.warp.fade-down	Giảm dần
+xlsx.chart.save-template	Lưu dưới dạng mẫu…
+xlsx.chart-save-template	Lưu dưới dạng mẫu…
+xlsx.chart.apply-template	Áp dụng mẫu…
+xlsx.chart-apply-template	Áp dụng mẫu…
+fix.chart-template.chart-template	Mẫu biểu đồ
+fix.chart-template.apply-template	Áp dụng mẫu
+fix.chart-template.save-template	Lưu làm mẫu
+fix.chart-template.template-name	Tên mẫu
+fix.chart-template.saved-templates	Mẫu đã lưu
+fix.chart-template.no-saved-templates-found	Không tìm thấy mẫu đã lưu.
+fix.chart-template.apply-file	Áp dụng từ Tệp…
+fix.chart-template.select-chart-template	Chọn mẫu biểu đồ
+fix.chart-template.invalid-template-name	Tên mẫu không hợp lệ.
+fix.chart-template.please-select-template-apply	Vui lòng chọn mẫu để áp dụng.
+fix.chart-edit.surface-type	Loại bề mặt
+fix.chart-edit.3-d-surface	Bề mặt 3-D
+fix.chart-edit.3-d-wireframe	Khung dây 3-D
+fix.chart-edit.contour	Đường viền
+fix.chart-edit.wireframe-contour	Đường viền khung dây
+pptx.insert-chart.surface-3d	Bề mặt 3-D
+pptx.insert-chart.surface-3d-wireframe	Bề mặt khung dây 3-D
+pptx.insert-chart.contour	Đường viền
+pptx.insert-chart.contour-wireframe	Đường viền khung dây
+xlsx.insert-pivot-chart	Biểu đồ Pivot…
+xlsx.pivot-chart	PivotChart
+xlsx.pivot-chart-source	PivotTable được kết nối
+xlsx.pivot-chart-open-fields	Trường PivotTable…
+xlsx.pivot-chart-inserted	Đã chèn PivotChart
+xlsx.toggle-phonetic	Hiện/Ẩn Furigana
+xlsx.phonetic-edit	Chỉnh sửa Furigana…
+fix.phonetic.edit-furigana	Chỉnh sửa Furigana
+fix.phonetic.furigana	Furigana
+fix.phonetic.cell	Ô
+fix.font-name.yu-mincho	Yu Mincho
+fix.font-name.yu-gothic	Yu Gothic
+fix.font-name.ms-mincho	MS Mincho
+fix.font-name.ms-gothic	MS Gothic
+fix.font-name.biz-udp-mincho	BIZ UDPMincho
+fix.font-name.biz-udp-gothic	BIZ UDPGothic
+help.update-log	Hiển thị nhật ký cập nhật
+fix.update.found	Đã có phiên bản mới của ibisOffice.Bạn có muốn cập nhật không?
+fix.update.found.detail	Phiên bản {version} (bạn có {current}).ibisOffice sẽ thoát và mở lại để cập nhật.
+fix.update.yes	Có
+fix.update.open-site	Mở trang tải xuống
+fix.update.no	Không
+fix.update.failed	Không thể cập nhật ibisOffice.
+fix.update.failed.detail	Vui lòng tải xuống và cài đặt lại từ trang tải xuống: {url}
+fix.update.translocated.detail	Di chuyển ibisOffice.app vào thư mục Ứng dụng rồi mở lại và nó có thể tự động cập nhật.
+fix.update.setting	Kiểm tra cập nhật khi khởi động
+fix.update.setting.note	Nếu có phiên bản mới hơn, ibisOffice sẽ tải xuống và hỏi có cập nhật hay không.
+fix.update.log-path	Nhật ký cập nhật: {log}
+fix.formula-bar.expand	Mở rộng thanh công thức
+fix.formula-bar.collapse	Thu gọn thanh công thức
+xlsx.chart-type	Loại biểu đồ
+fix.validation.continue	Tiếp tục?
+fix.validation.cancel	Hủy
+fix.move.overwrite	Bạn có muốn thay thế nội dung của các ô đích không?
+fix.move.ok	Đồng ý
+fix.menu.search-placeholder	Tìm kiếm
+fix.menu.not-found	Không tìm thấy
+help.check-update	Kiểm tra cập nhật
+fix.update.latest	ibisOffice đã được cập nhật.
+fix.update.latest.detail	Bạn có phiên bản {current}.
+fix.update.check-failed	Không thể kiểm tra cập nhật.
+fix.update.check-failed.detail	Đảm bảo bạn đã kết nối với Internet và thử lại.
+access.file.new	n
+access.file.open	o
+access.file.recent	r
+access.file.save	s
+access.file.save-as	a
+access.file.copy	y
+access.file.export	e
+access.file.print	p
+access.file.info	i
+access.tools.settings	t
+access.file.close	c
+access.file.page-setup	u
+access.edit.undo	u
+access.edit.redo	r
+access.edit.cut	t
+access.edit.copy	c
+access.edit.paste	p
+access.docx.paste-special	s
+access.edit.copy-format	o
+access.edit.paste-format	m
+access.edit.select-all	a
+access.edit.delete	d
+access.edit.duplicate	i
+access.edit.find-replace	f
+access.docx.find.next	n
+access.docx.find.previous	v
+access.docx.go-to	g
+access.insert.table	t
+access.insert.image	p
+access.insert.shape	s
+access.insert.chart	c
+access.insert.link	l
+access.insert.comment	m
+access.review.comments	c
+access.insert.text-box	x
+access.insert.equation	q
+access.insert.symbol	y
+access.docx.bookmark	k
+access.docx.xref	r
+access.docx.header-footer	h
+access.docx.page-break	b
+access.pptx.insert.wordart	w
+access.view.zoom	z
+access.view.fullscreen	f
+access.window.new-window	n
+access.window.arrange-all	a
+access.window.cascade	c
+access.window.tile-side-by-side	s
+access.window.tile-stacked	t
+access.help.help	h
+access.help.search	s
+access.help.shortcuts	k
+access.help.check-update	u
+access.help.about	a
+access.tools.spelling	s
+access.tools.word-count	w
+access.tools.dictionary	d
+access.tools.accessibility	a
+fix.update.user-files	Thư mục này chứa (các) tệp {count} không thuộc ibisOffice.Bản cập nhật sẽ không xóa chúng.Để an toàn, chúng tôi khuyên bạn nên chuyển chúng sang thư mục khác.
+fix.update.manual	Đã có phiên bản mới {version}.
+fix.update.flatpak.detail	Từ trang tải xuống, lấy .flatpak cho hệ thống của bạn (x86_64 hoặc aarch64) và cài đặt lại bằng lệnh sau: {command}
+fix.update.source.detail	Cập nhật nguồn và build lại.Trang tải xuống: {url}
+fix.update.copy-command	Sao chép lệnh
+menu.group.wrap-text	Gói văn bản
+help.register-desktop	Thêm vào danh sách ứng dụng
+help.setup	Cài đặt
+pptx.print-panel.paper	Giấy
+pptx.print-panel.paper-own	Kích thước riêng của slide
+pptx.print-panel.fit-paper	Chia tỷ lệ trang cho vừa với giấy
+docx.show-form-fill	Nhập biểu mẫu…
+docx.form-fill.title	Nhập biểu mẫu
+docx.form-fill.empty	Tài liệu này không có trường nhập.Đặt dấu mũ vào điều khiển nội dung văn bản thuần túy và cung cấp cho nó ID trường bên dưới;hộp của nó xuất hiện ở đây.
+docx.form-fill.count	Trường nhập: {count}
+docx.form-fill.define	Thiết lập hiện trường
+docx.form-fill.define-hint	Cung cấp cho điều khiển văn bản thuần túy ở dấu mũ một ID trường (chữ cái, chữ số, . _ -).Các điều khiển có cùng ID sẽ được điền cùng nhau.
+docx.form-fill.tag	Biến điều khiển ở dấu mũ thành một trường
+docx.form-fill.tagged	Điều khiển hiện là trường đầu vào.
+docx.form-fill.bad-id	Chỉ sử dụng chữ cái, chữ số,.._ - trong ID trường.
+docx.form-fill.not-in-control	Dấu mũ không nằm trong điều khiển nội dung văn bản thuần túy.
+docx.form-fill.form-id	ID mẫu của bản ghi cần ghi
+docx.form-fill.bad-form-id	Chỉ sử dụng chữ cái, chữ số,.._ - ở dạng ID.
+docx.form-fill.export-csv	Viết dưới dạng CSV
+docx.form-fill.export-json	Viết dưới dạng JSON
+docx.form-fill.exported	Đã viết
+docx.form-fill.load-csv	Đọc CSV
+docx.form-fill.csv-loaded	Đọc các hàng {count} của CSV;người đầu tiên điền vào mẫu.
+docx.form-fill.csv-empty	CSV không có hàng.
+docx.form-fill.csv-native-only	Tính năng đọc CSV chưa khả dụng trên trình duyệt.
+docx.form-fill.prev	Hàng trước
+docx.form-fill.next	Hàng tiếp theo
+docx.form-fill.write-documents	Viết tài liệu đã điền
+docx.form-fill.write-needs-file	Lưu biểu mẫu trước;tập tin của nó là mẫu của các tài liệu.
+docx.form-fill.write-needs-csv	Đọc CSV trước;mỗi hàng tạo thành một tài liệu.
+docx.form-fill.write-definition	Chọn định nghĩa biểu mẫu (JSON hoặc YAML)
+docx.form-fill.write-done	Đã ghi tài liệu {count} (record-1.docx...) vào thư mục.
+docx.form-fill.load-definition	Đọc định nghĩa biểu mẫu
+docx.form-fill.definition-loaded	Đọc định nghĩa của các trường {count} (loại, maxChars, định dạng).
+docx.form-fill.too-long	ký tự {chars};giới hạn là {max}.
+docx.form-fill.not-number	Nhập số (chữ số và dấu thập phân, không có dấu phẩy hoặc đơn vị).
+docx.form-fill.export-refused	Chưa được viết: trước tiên hãy sửa các trường này: {fields}

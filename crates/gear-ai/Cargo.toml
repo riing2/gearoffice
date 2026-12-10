@@ -1,0 +1,10 @@
+[package]
+name = "gear-ai"
+description = "Independent GearOffice AI core subsystems (Vietnamese PII privacy & redaction, local-only enforcement, Vietnam Legal Knowledge Base & BM25 RAG, Government Workspace profiles, and structured administrative templates). Zero ibis-* dependencies."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json = "1"
+sha2 = "0.10"

@@ -1,0 +1,11 @@
+[package]
+name = "gear-ai-spreadsheet"
+description = "Strictly isolated GearAI Spreadsheet Intelligence Engine: Spreadsheet prompts, workbook context manager, workbook-scoped memory, Fast Path & Analysis Plan planner, execution policy, Spreadsheet-only tool registry, verification, error recovery, and execution loop. Zero dependency on gear-ai-writer, gear-ai, or ibis-*."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+gear-ai-transport.workspace = true
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

@@ -1,0 +1,8 @@
+[package]
+name = "gear-core"
+description = "Independent, zero-upstream-dependency core foundation primitives for GearOffice (brand identity, performance budgets, bounded LRU cache, frame pacing, smart zoom, clean-room atomic file writer)."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]

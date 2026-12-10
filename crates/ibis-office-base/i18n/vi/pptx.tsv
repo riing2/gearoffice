@@ -1,0 +1,2724 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+pptx.text.wrap	Ngắt dòng văn bản theo hình dạng
+pptx.text.autofit-none	Không tự động điều chỉnh
+pptx.text.autofit-shrink	Thu nhỏ văn bản khi tràn
+pptx.text.autofit-resize-shape	Thay đổi kích thước hình dạng cho vừa với văn bản
+pptx.text.columns	Cột
+pptx.text.columns.1	1 cột
+pptx.text.columns.2	2 cột
+pptx.text.columns.3	3 cột
+pptx.text.columns.4	4 cột
+pptx.text.columns.spacing	Giãn cách
+pptx.text.columns.spacing.0	0 cm
+pptx.text.columns.spacing.0-5cm	0,5cm
+pptx.text.columns.spacing.1cm	1 cm
+pptx.text.columns.spacing.2cm	2cm
+pptx.text.indent	Thụt lề
+pptx.text.indent.first-line	Thụt lề dòng đầu tiên
+pptx.text.indent.hanging	Thụt lề treo
+pptx.text.indent.none	Không thụt lề
+pptx.text.tabs	Điểm dừng tab
+pptx.text.tabs.default	Tab mặc định (2cm)
+pptx.text.tabs.clear	Xóa tất cả các tab
+pptx.text.insets-none	Không có lề trong
+pptx.text.insets-default	Lề trong mặc định
+pptx.text.insets-custom	Lề trong và Tỷ lệ văn bản…
+pptx.paragraph-copy	Sao chép định dạng đoạn văn
+pptx.paragraph-paste	Dán định dạng đoạn văn
+pptx.format-copy	Sao chép định dạng văn bản
+pptx.format-paste	Dán định dạng văn bản
+pptx.crop.custom	Cài đặt cắt xén…
+image.file	Tải lên từ máy tính
+pptx.line	Đường thẳng
+pptx.arrow	Mũi tên
+pptx.double-arrow	Mũi tên đôi
+pptx.connector.bent	Đầu nối khuỷu tay
+pptx.connector.bent-arrow	Đầu nối mũi tên khuỷu tay
+pptx.connector.bent-double-arrow	Đầu nối mũi tên đôi khuỷu tay
+pptx.connector.curved	Đầu nối cong
+pptx.connector.curved-arrow	Đầu nối mũi tên cong
+pptx.connector.curved-double-arrow	Đầu nối mũi tên đôi cong
+pptx.line.freehand	Viết tự do: Viết nguệch ngoạc
+pptx.lines-and-connectors	Đường dây và đầu nối
+pptx.section.apply	Áp dụng
+pptx.section.cancel	Hủy
+pptx.slide-size.apply	Áp dụng
+pptx.slide-size.cancel	Hủy
+pptx.insets.apply	Áp dụng
+pptx.insets.cancel	Hủy
+pptx.frame.apply	Áp dụng
+pptx.frame.cancel	Hủy
+pptx.crop.apply	Áp dụng
+pptx.crop.cancel	Hủy
+pptx.gradient.apply	Áp dụng
+pptx.gradient.cancel	Hủy
+pptx.gradient.add	Thêm điểm dừng
+pptx.gradient.remove-first	Xóa điểm dừng đầu tiên
+pptx.gradient.remove-last	Xóa điểm dừng cuối cùng
+pptx.glow.apply	Áp dụng
+pptx.glow.cancel	Hủy
+pptx.shadow.apply	Áp dụng
+pptx.shadow.cancel	Hủy
+pptx.timing.auto	Tự động
+pptx.timing.click	Khi nhấp chuột
+pptx.timing.apply	Áp dụng
+pptx.timing.cancel	Hủy
+pptx.text-outline.none	Không có đường viền
+pptx.text-outline.black	Đen
+pptx.text-outline.white	Trắng
+pptx.text-outline.red	Đỏ
+pptx.text-outline.blue	Màu xanh
+pptx.text-outline.yellow	Màu vàng
+pptx.text-outline.green	Màu xanh lá cây
+pptx.text-outline.weight	Trọng lượng
+pptx.text-outline.0-5pt	0,5 điểm
+pptx.text-outline.1pt	1 điểm
+pptx.text-outline.1-5pt	1,5 điểm
+pptx.text-outline.2-25pt	2,25 điểm
+pptx.text-outline.3pt	3 điểm
+pptx.text-outline.4-5pt	4,5 điểm
+pptx.text-outline.6pt	6 điểm
+pptx.frame.settings	Kích thước & Vị trí…
+pptx.paragraph.settings	Tùy chọn khoảng cách dòng và đoạn…
+pptx.paragraph.default	Mặc định
+pptx.paragraph.multiple	Nhiều
+pptx.paragraph.points	Chính xác
+pptx.paragraph.apply	Áp dụng
+pptx.paragraph.cancel	Hủy
+pptx.find-case	Hộp đựng diêm
+pptx.find-word	Chỉ tìm toàn bộ từ
+pptx.find-next	Tìm tiếp theo
+pptx.find-previous	Tìm trước đó
+pptx.replace-one	Thay thế
+pptx.replace-all	Thay thế tất cả
+pptx.center.h	Căn giữa
+pptx.center.v	Căn giữa
+pptx.distribute.h	Phân phối theo chiều ngang
+pptx.distribute.v	Phân phối theo chiều dọc
+text.superscript	Chỉ số trên
+text.subscript	Chỉ số dưới
+text.spacing-very-tight	Khoảng cách ký tự: Rất chặt chẽ
+text.spacing-tight	Khoảng cách ký tự: Chặt chẽ
+text.spacing-normal	Khoảng cách ký tự: Bình thường
+text.spacing-loose	Khoảng cách ký tự: Lỏng lẻo
+text.spacing-very-loose	Khoảng cách ký tự: Rất lỏng lẻo
+pptx.text.character-spacing	Khoảng cách ký tự
+pptx.spacing.very-tight	Rất chặt chẽ (-3pt)
+pptx.spacing.tight	Chặt (-1,5pt)
+pptx.spacing.normal	Bình thường (0pt)
+pptx.spacing.loose	Lỏng (+3pt)
+pptx.spacing.very-loose	Rất lỏng lẻo (+6pt)
+text.caps	Tất cả chữ hoa
+text.small-caps	Mũ nhỏ
+pptx.text.case	Trường hợp thay đổi
+pptx.case.sentence	Trường hợp câu
+pptx.case.lower	chữ thường
+pptx.case.upper	UPPERCASE
+pptx.case.title	Viết hoa từng từ
+pptx.case.toggle	trường hợp chuyển đổi
+pptx.fill.custom	Tùy chọn chuyển màu tuyến tính…
+pptx.background.custom	Tùy chọn chuyển màu tuyến tính nền…
+pptx.fill.custom-path	Tùy chọn chuyển màu đường dẫn…
+pptx.background.custom-path	Tùy chọn chuyển màu đường dẫn nền…
+pptx.fill.custom-pattern	Tùy chọn mẫu…
+pptx.background.custom-pattern	Tùy chọn mẫu nền…
+pptx.fill.picture	Hình…
+pptx.background.picture	Hình nền…
+pptx.glow.custom	Tùy chọn phát sáng…
+pptx.shadow.custom	Tùy chọn bóng…
+pptx.picture.convert-to-shape	Chuyển đổi thành hình dạng
+pptx.picture.color	Màu sắc hình ảnh
+pptx.picture.color.none	Không có hiệu ứng màu
+pptx.picture.color.grayscale	Thang màu xám
+pptx.picture.color.sepia	Màu nâu đỏ
+pptx.picture.color.blue	Xanh lam (Đơn điệu)
+pptx.picture.color.green	Xanh lục (Đơn điệu)
+pptx.picture.color.red	Đỏ (Đơn điệu)
+pptx.picture.color.transparent-white	Đặt màu trong suốt (Trắng)
+pptx.picture.color.transparent-black	Đặt màu trong suốt (Đen)
+pptx.picture.color.transparent-clear	Đặt lại màu trong suốt
+pptx.picture.remove-background	Xóa nền (Màu trong suốt)
+pptx.picture.reset-colors	Đặt lại hiệu ứng màu sắc hình ảnh
+pptx.picture.correction	Chỉnh sửa hình ảnh (Độ sáng & Độ tương phản)
+pptx.picture.lum.normal	Bình thường (Độ sáng 0%, Độ tương phản 0%)
+pptx.picture.lum.bright-p40	Độ sáng: +40%
+pptx.picture.lum.bright-p20	Độ sáng: +20%
+pptx.picture.lum.bright-m20	Độ sáng: -20%
+pptx.picture.lum.bright-m40	Độ sáng: -40%
+pptx.picture.lum.contrast-p40	Độ tương phản: +40%
+pptx.picture.lum.contrast-p20	Độ tương phản: +20%
+pptx.picture.lum.contrast-m20	Độ tương phản: -20%
+pptx.picture.lum.contrast-m40	Độ tương phản: -40%
+pptx.picture.lum.bright-contrast-high	Độ sáng: +20%, Độ tương phản: +20%
+pptx.picture.lum.bright-contrast-low	Độ sáng: -20%, Độ tương phản: -20%
+pptx.picture.artistic-effect	Hiệu ứng nghệ thuật
+pptx.picture.artistic.none	Không
+pptx.picture.artistic.marker	Điểm đánh dấu
+pptx.picture.artistic.chalk-sketch	Phác thảo bằng phấn
+pptx.picture.artistic.crisscross-etching	Khắc chéo
+pptx.picture.artistic.pencil-grayscale	Thang màu xám của bút chì
+pptx.picture.artistic.pencil-sketch	Phác thảo bằng bút chì
+pptx.picture.artistic.line-drawing	Vẽ đường thẳng
+pptx.picture.artistic.watercolor-sponge	Miếng bọt biển màu nước
+pptx.picture.artistic.paint-brush	Cọ Sơn
+pptx.picture.artistic.paint-strokes	Nét vẽ
+pptx.picture.artistic.blur	Làm mờ
+pptx.picture.artistic.glow-diffused	Phát sáng khuếch tán
+pptx.picture.artistic.glow-edges	Viền phát sáng
+pptx.picture.artistic.glass	Kính
+pptx.picture.artistic.pastels-smooth	Phấn màu mịn
+pptx.picture.artistic.plastic-wrap	Bọc nhựa
+pptx.picture.artistic.mosaic-bubbles	Bong bóng khảm
+pptx.picture.artistic.texturizer	Chất tạo họa tiết
+pptx.picture.artistic.film-grain	Hạt phim
+pptx.picture.artistic.cutout	Phần cắt bỏ
+pptx.picture.artistic.photocopy	Photocopy
+pptx.picture.artistic.cement	Xi măng
+pptx.picture.artistic.light-screen	Màn hình ánh sáng
+pptx.reset-slide	Đặt lại slide
+pptx.reset-placement	Đặt lại vị trí giữ chỗ
+pptx.section.add	Thêm phần…
+pptx.section.rename	Đổi tên…
+pptx.section.fold	Thu gọn/Mở rộng
+pptx.section.move-up	Di chuyển phần lên
+pptx.section.move-down	Di chuyển phần xuống
+pptx.section.remove	Xóa phần
+pptx.slide-size.standard	Tiêu chuẩn (4:3)
+pptx.slide-size.wide	Màn hình rộng (16:9)
+pptx.slide-size.custom	Kích thước trang chiếu tùy chỉnh…
+background.reset	Đặt lại về chủ đề
+table.merge	Hợp nhất các ô (Các ô được chọn bằng Shift+Click)
+table.split	Tách ô
+transition.none	Không
+transition.on-click	Khi nhấp chuột
+transition.timing	Tùy chọn thời gian…
+transition.all	Áp dụng cho tất cả các slide
+pptx.section-actions	Phần đầu vào
+pptx.slide-size-actions	Nhập kích thước slide
+pptx.insets-actions	Nhập lề trong
+pptx.frame-actions	Nhập kích thước và vị trí
+pptx.crop-actions	Cắt đầu vào
+pptx.glow-actions	Đầu vào phát sáng
+pptx.shadow-actions	Đầu vào bóng
+pptx.timing-actions	Đầu vào định thời
+pptx.text-outline	Viền văn bản
+pptx.paragraph-actions	Nhập khoảng cách đoạn văn
+pptx.paragraph.font-align	Căn chỉnh cỡ chữ
+pptx.find-menu	Hành động tìm và thay thế
+pptx.format-copy-menu	Sao chép/Dán định dạng
+pptx.text-body	Hộp văn bản
+pptx.text.shadow	Bóng văn bản
+pptx.shadow	Bóng bên ngoài
+pptx.glow	Phát sáng
+pptx.reflection	Phản chiếu
+pptx.soft-edge	Các cạnh mềm mại
+pptx.bevel	Góc xiên
+pptx.3d-rotation	Xoay 3-D
+pptx.3d-depth	Độ sâu 3-D
+pptx.sections	Phần
+pptx.slide-size	Kích thước slide (Giữ kích thước hình dạng)
+pptx.new-slide-layout	Slide mới có bố cục
+pptx.fill-gradients	Độ dốc
+pptx.fill-patterns	Mẫu
+pptx.stroke-caps	Loại nắp
+pptx.stroke-compound	Loại hợp chất
+pptx.new-slide.blank	Trang trình bày mới
+pptx.motion	Chuyển động
+pptx.normal-view	Chế độ xem bình thường
+pptx.grid-view	Chế độ xem lưới
+pptx.reading-view	Chế độ đọc
+pptx.reading.slide-count	Trượt {current} của {total}
+pptx.notes	Hiển thị ghi chú của người phát biểu
+pptx.new-slide	Trang trình bày mới
+pptx.duplicate-slide	Trang trình bày trùng lặp
+pptx.delete-slide	Xóa slide
+pptx.skip-slide	Ẩn slide
+pptx.transition	Thay đổi chuyển đổi
+pptx.background	Thay đổi nền
+pptx.theme	Thay đổi chủ đề
+pptx.edit-theme	Chỉnh sửa chủ đề
+pptx.rotate.right	Xoay phải 90°
+pptx.rotate.left	Xoay trái 90°
+pptx.rotate.flip-h	Lật ngang
+pptx.rotate.flip-v	Lật dọc
+pptx.group	Nhóm
+pptx.ungroup	Bỏ nhóm
+pptx.layout	Áp dụng bố cục
+pptx.order	Đặt hàng
+pptx.align	Căn chỉnh
+pptx.distribute	Phân phối
+pptx.center	Căn giữa trang
+pptx.rotate	Xoay
+pptx.chrome.no-name	(Không có tên)
+pptx.common.circle	Vòng tròn
+pptx.chrome.square	Vuông
+pptx.chrome.pattern-fill	Điền mẫu
+pptx.chrome.gradient-fill	Tô chuyển màu
+pptx.chrome.baseline	Đường cơ sở
+pptx.chrome.black-white-25-percent	Đen và Trắng · 25%
+pptx.chrome.black-white-50-percent	Đen và Trắng · 50%
+pptx.chrome.black-white-75-percent	Đen và Trắng · 75%
+pptx.chrome.black-white-horizontal-lines	Đen trắng · Đường ngang
+pptx.chrome.black-white-vertical-lines	Đen trắng · Đường dọc
+pptx.chrome.black-white-diagonal-grid	Đen trắng · Lưới chéo
+pptx.chrome.rows-columns	Hàng và Cột
+pptx.chrome.none-timing-only	Không (chỉ tính thời gian)
+pptx.chrome.line-weight	Trọng lượng đường
+pptx.chrome.border-weight	Độ dày đường viền
+pptx.chrome.border-style	Kiểu viền
+pptx.chrome.solid	Rắn
+pptx.chrome.dotted-round	Chấm (Tròn)
+pptx.chrome.long-dash	Dấu gạch ngang dài
+pptx.chrome.long-dash-dot	Dấu chấm dài
+pptx.chrome.dashed-fine	Nét đứt (Tốt)
+pptx.chrome.dotted-square	Chấm (Hình vuông)
+pptx.chrome.dash-dot-fine	Dấu gạch ngang (Tốt)
+pptx.chrome.dash-dot-dot-fine	Dash-Dot-Dot (Tốt)
+pptx.chrome.no-border	Không viền
+pptx.chrome.theme-fonts	Phông chữ chủ đề
+pptx.chrome.highlight-color	Màu nổi bật
+pptx.common.fill	Tô
+pptx.chrome.format-options-sidebar	Tùy chọn định dạng (Thanh bên)
+pptx.chrome.animations	Hoạt hình
+pptx.chrome.animations-motion	Ảnh động (Chuyển động)
+pptx.chrome.crop-picture	Cắt ảnh
+pptx.chrome.reset-crop	Đặt lại cắt
+pptx.chrome.replace-picture	Thay thế hình ảnh
+pptx.chrome.begin-arrow	Mũi tên bắt đầu
+pptx.chrome.end-arrow	Mũi tên kết thúc
+pptx.chrome.dashed	· Đã đứt nét
+pptx.chrome.fill-line	Điền & Dòng
+pptx.chrome.slide-size	Kích thước slide
+pptx.crop-panel.enter-finite-numbers-left-right	Nhập số hữu hạn;tổng bên trái và bên phải cũng như tổng trên và dưới đều phải dưới 100%.
+pptx.crop-panel.keeps-picture-frame-negative	Giữ khung hình.Giá trị âm thêm lợi nhuận.
+pptx.crop-panel.left-percent	Trái
+pptx.crop-panel.top-percent	Trên
+pptx.crop-panel.right-percent	Phải
+pptx.crop-panel.bottom-percent	Dưới
+pptx.crop-panel.crop-picture	Cắt ảnh
+pptx.crop-panel.unit	Đơn vị
+pptx.crop-panel.size	Kích thước: {width} x {height}
+pptx.editing.click-drag-place-text-box	Nhấp hoặc kéo để đặt hộp văn bản (Esc để hủy)
+pptx.editing.drag-place-shape-shift-square	Kéo để đặt hình (Shift cho hình vuông/hình tròn, Esc để hủy)
+pptx.misc.drag-draw-line-shift-45	Kéo để vẽ đường thẳng (Shift trong các bước 45°, Esc để hủy)
+pptx.editing.group	Nhóm
+pptx.find.match-case	✓ Hộp đựng diêm
+pptx.find.whole-words	✓ Toàn bộ từ
+pptx.frame-panel.height-width-must-0-1584	Chiều cao và chiều rộng phải là 0-1584 cm, vị trí -1584 đến 1584 cm và xoay một góc theo độ.
+pptx.frame-panel.height-cm	Chiều cao
+pptx.frame-panel.width-cm	Chiều rộng
+pptx.frame-panel.scale-height-percent	Thang đo chiều cao
+pptx.frame-panel.scale-width-percent	Thang đo chiều rộng
+pptx.frame-panel.rotation-degrees	Góc xoay
+pptx.frame-panel.horizontal-position-cm-top-left	Vị trí nằm ngang
+pptx.frame-panel.vertical-position-cm-top-left	Vị trí thẳng đứng
+pptx.frame-panel.size-position	Kích thước & Vị trí
+pptx.glow-panel.target-shape-has-changed-reopen	Hình dạng mục tiêu đã thay đổi.Mở lại cài đặt.
+pptx.glow-panel.enter-radius-0-169093-20055118	Nhập bán kính 0-169093.20055118 pt, màu RGB gồm 6 chữ số và cường độ 0-100%.
+pptx.glow-panel.glow-cannot-saved-selected-shape	Không thể lưu ánh sáng này cho hình dạng đã chọn.
+pptx.glow-panel.radius-pt	Bán kính
+pptx.gradient-panel.color-rgb-rrggbb	Màu
+pptx.gradient-panel.intensity-percent	Độ mờ
+pptx.gradient-panel.horizontal-lines	Đường kẻ ngang
+pptx.gradient-panel.vertical-lines	Đường thẳng đứng
+pptx.gradient-panel.light-horizontal-lines	Đường kẻ ngang nhẹ
+pptx.gradient-panel.light-vertical-lines	Đường thẳng đứng nhẹ
+pptx.gradient-panel.dark-horizontal-lines	Đường ngang tối
+pptx.gradient-panel.dark-vertical-lines	Đường dọc tối
+pptx.gradient-panel.narrow-horizontal-lines	Đường ngang hẹp
+pptx.gradient-panel.narrow-vertical-lines	Đường thẳng đứng hẹp
+pptx.gradient-panel.dashed-horizontal-lines	Đường ngang đứt nét
+pptx.gradient-panel.dashed-vertical-lines	Đường thẳng đứt nét
+pptx.gradient-panel.cross	Chữ thập
+pptx.gradient-panel.large-grid	Lưới lớn
+pptx.gradient-panel.small-grid	Lưới nhỏ
+pptx.gradient-panel.dotted-grid	Lưới chấm
+pptx.gradient-panel.downward-diagonal	Đường chéo hướng xuống
+pptx.gradient-panel.upward-diagonal	Đường chéo hướng lên
+pptx.gradient-panel.light-downward-diagonal	Đường chéo hướng xuống nhẹ
+pptx.gradient-panel.light-upward-diagonal	Đường chéo hướng lên nhẹ
+pptx.gradient-panel.dark-downward-diagonal	Đường chéo tối xuống
+pptx.gradient-panel.dark-upward-diagonal	Đường chéo tối hướng lên
+pptx.gradient-panel.wide-downward-diagonal	Đường chéo rộng hướng xuống
+pptx.gradient-panel.wide-upward-diagonal	Đường chéo rộng hướng lên
+pptx.gradient-panel.dashed-downward-diagonal	Đường chéo hướng xuống
+pptx.gradient-panel.dashed-upward-diagonal	Đường chéo hướng lên trên
+pptx.gradient-panel.diagonal-cross	Đường chéo
+pptx.gradient-panel.small-checker-board	Bảng kiểm tra nhỏ
+pptx.gradient-panel.large-checker-board	Bảng kiểm tra lớn
+pptx.gradient-panel.small-confetti	Hoa giấy nhỏ
+pptx.gradient-panel.large-confetti	Hoa giấy lớn
+pptx.gradient-panel.horizontal-brick	Gạch ngang
+pptx.gradient-panel.diagonal-brick	Gạch chéo
+pptx.gradient-panel.solid-diamond	Kim cương rắn
+pptx.gradient-panel.outlined-diamond	Kim cương có đường viền
+pptx.gradient-panel.dotted-diamond	Kim cương chấm
+pptx.gradient-panel.plaid	Kẻ sọc
+pptx.gradient-panel.sphere	Hình cầu
+pptx.gradient-panel.weave	Dệt
+pptx.gradient-panel.divot	Divot
+pptx.gradient-panel.shingle	Tấm lợp
+pptx.gradient-panel.trellis	Lưới mắt cáo
+pptx.gradient-panel.zig-zag	Zig Zag
+pptx.gradient-panel.target-has-changed-reopen-settings	Mục tiêu đã thay đổi.Mở lại cài đặt.
+pptx.gradient-panel.enter-6-digit-rgb-color	Nhập màu RGB gồm 6 chữ số và độ mờ từ 0-100%.
+pptx.gradient-panel.enter-position-intensity-0-100	Nhập vị trí và cường độ 0-100%, màu RGB gồm 6 chữ số và tiêu điểm từ -2147483.648 đến 2147483.647%.
+pptx.gradient-panel.enter-angle-0-more-less	Nhập góc từ 0 trở lên và nhỏ hơn 360 độ, vị trí và độ mờ từ 0-100% và màu RGB gồm 6 chữ số.
+pptx.gradient-panel.fill-cannot-saved-selected-target	Không thể lưu phần điền này cho mục tiêu đã chọn.
+pptx.gradient-panel.path-gradient	Độ dốc đường dẫn
+pptx.gradient-panel.linear-gradient	Độ dốc tuyến tính
+pptx.gradient-panel.not-supported	Không được hỗ trợ
+pptx.gradient-panel.focus-left-percent	Lấy nét trái
+pptx.gradient-panel.focus-top-percent	Tiêu điểm hàng đầu
+pptx.gradient-panel.focus-right-percent	Lấy nét phải
+pptx.gradient-panel.focus-bottom-percent	Tiêu điểm phía dưới
+pptx.gradient-panel.angle-degrees	Góc
+pptx.gradient-panel.foreground	Tiền cảnh
+pptx.gradient-panel.position-percent	Vị trí
+pptx.gradient-panel.select-type	Loại
+pptx.insets-panel.enter-finite-number-0-more	Nhập số hữu hạn từ 0 trở lên cho lề.
+pptx.paragraph-panel.target-text-has-changed-confirm	Văn bản đích đã thay đổi.Xác nhận đầu vào của bạn và mở lại bảng điều khiển.
+pptx.insets-panel.enter-text-scale-1-100	Nhập tỷ lệ văn bản từ 1-100% hoặc để trống để giữ giá trị hiện tại.
+pptx.insets-panel.text-scale-cannot-changed-target	Không thể thay đổi tỷ lệ văn bản cho mục tiêu này.Các cài đặt không được áp dụng.
+pptx.insets-panel.left-cm	Trái
+pptx.insets-panel.top-cm	Trên
+pptx.insets-panel.right-cm	Phải
+pptx.insets-panel.bottom-cm	Dưới
+pptx.insets-panel.text-zoom-percent-blank-keep	Tỷ lệ văn bản
+pptx.insets-panel.internal-margins-text-zoom	Lề trong và thu phóng văn bản
+pptx.insets-panel.columns	Cột
+pptx.insets-panel.column-spacing-cm	Khoảng cách cột
+pptx.insets-panel.enter-columns-1-16	Nhập từ 1 đến 16 cho số cột và 0 trở lên cho khoảng cách.
+pptx.mod.fit-slide-window	Vừa vặn với cửa sổ
+pptx.notes.click-add-notes	Bấm để thêm ghi chú
+pptx.misc.enter-line-spacing-multiple	Nhập bội số giãn cách dòng lớn hơn 0 (tối đa 10) hoặc tính bằng pt và khoảng cách trước/sau là 0-4000 pt.
+pptx.paragraph-panel.default-line-spacing	Khoảng cách dòng mặc định
+pptx.paragraph-panel.exactly-pt	Chính xác
+pptx.paragraph-panel.alignment-mixed-font-sizes-keep	Căn chỉnh phông chữ hỗn hợp
+pptx.paragraph-panel.line-spacing-value	Giá trị khoảng cách dòng
+pptx.paragraph-panel.before-pt	Trước
+pptx.paragraph-panel.after-pt	Sau
+pptx.paragraph-panel.start-at	Bắt đầu từ số
+pptx.paragraph-panel.invalid-start-at	Số bắt đầu phải là số nguyên từ 1 đến 32767
+pptx.misc.line-paragraph-spacing	Giãn cách dòng và đoạn
+pptx.section-panel.new-section	Phần mới
+pptx.section-panel.slide-structure-has-changed	Cấu trúc slide đã thay đổi.Xác nhận đầu vào của bạn và mở lại bảng điều khiển.
+pptx.section-panel.enter-name	Nhập tên
+pptx.section-panel.default-section	Phần mặc định
+pptx.section-panel.cannot-apply-because-original	Không thể áp dụng vì không thể bảo quản bản gốc khi lưu
+pptx.shadow-panel.enter-blur-distance-0-169093	Nhập độ mờ và khoảng cách 0-169093.20055118 pt, góc từ 0 trở lên và nhỏ hơn 360 độ, màu RGB gồm 6 chữ số và cường độ 0-100%.
+pptx.shadow-panel.outer-shadow-cannot-saved-selected	Không thể lưu bóng bên ngoài này cho hình dạng đã chọn.
+pptx.shadow-panel.blur-pt	Làm mờ
+pptx.shadow-panel.distance-pt	Khoảng cách
+pptx.size-panel.width-cm	Chiều rộng cm
+pptx.size-panel.height-cm	Chiều cao cm
+pptx.size-panel.enter-width-height-between-2	Nhập chiều rộng và chiều cao trong khoảng từ 2,54 đến 142,24 cm.
+pptx.size-panel.keeps-position-size-shapes	Giữ vị trí và kích thước của hình dạng
+pptx.size-panel.custom-slide-size	Kích thước slide tùy chỉnh
+pptx.slideshow.end-slide-show-click-exit	Kết thúc trình chiếu.Bấm để thoát.
+pptx.links.next-slide	Trang trình bày tiếp theo
+pptx.slideshow.last-slide	(Trang cuối cùng)
+pptx.slideshow.no-notes	(Không có ghi chú)
+pptx.timing-panel.enter-finite-numbers-duration-0	Nhập số hữu hạn: thời lượng 0-4294967.295 s, tự động tiến 0-2147483.647 s.
+pptx.timing-panel.target-slide-transition-settings	Cài đặt chuyển tiếp hoặc trượt mục tiêu đã thay đổi.Mở lại bảng điều khiển.
+pptx.timing-panel.timing-deleted-slide	Thời gian của slide đã xóa
+pptx.timing-panel.transition-duration-s	Thời lượng chuyển tiếp
+pptx.timing-panel.mouse-click	✓ Khi click chuột
+pptx.timing-panel.mouse-click-2	Khi nhấp chuột
+pptx.timing-panel.after	✓ Sau
+pptx.timing-panel.after-2	Sau
+pptx.timing-panel.advance-after-s	Tiến lên sau
+pptx.chrome.strikethrough	Gạch ngang
+pptx.goto.section	Phần
+pptx.chrome.add-stop	Thêm điểm dừng
+pptx.chrome.find-whole-words-only	Chỉ tìm toàn bộ từ
+pptx.chrome.standard-4-3	Tiêu chuẩn (4:3)
+pptx.chrome.widescreen-16-9	Màn hình rộng (16:9)
+pptx.chrome.gradient	Độ dốc
+pptx.chrome.pattern	Mẫu
+pptx.chrome.picture	Ảnh
+pptx.chrome.order	Đặt hàng
+pptx.chrome.no-color	Không màu
+pptx.chrome.border-style-2	Kiểu viền
+pptx.chrome.border-color	Màu viền
+pptx.chart-actions	Nhập dữ liệu biểu đồ
+pptx.chart.apply	Áp dụng
+pptx.chart.cancel	Hủy
+pptx.chart.data	Chỉnh sửa dữ liệu…
+pptx.chart.data-quick	Chỉnh sửa dữ liệu (Nhanh)…
+pptx.insert-chart.column	Cột được nhóm
+pptx.insert-chart.stacked-column	Cột xếp chồng
+pptx.insert-chart.percent-stacked-column	Cột xếp chồng 100%
+pptx.insert-chart.3d-clustered-column	Cột cụm 3-D
+pptx.insert-chart.3d-stacked-column	Cột xếp chồng 3-D
+pptx.insert-chart.3d-percent-stacked-column	Cột xếp chồng 3-D 100%
+pptx.insert-chart.3d-column	Cột 3-D
+pptx.insert-chart.bar	Thanh cụm
+pptx.insert-chart.stacked-bar	Thanh xếp chồng
+pptx.insert-chart.percent-stacked-bar	Thanh xếp chồng 100%
+pptx.insert-chart.3d-clustered-bar	Thanh cụm 3-D
+pptx.insert-chart.3d-stacked-bar	Thanh xếp chồng 3-D
+pptx.insert-chart.3d-percent-stacked-bar	Thanh xếp chồng 3-D 100%
+pptx.insert-chart.line	Đường thẳng
+pptx.insert-chart.stacked-line	Dòng xếp chồng
+pptx.insert-chart.percent-stacked-line	Dòng xếp chồng 100%
+pptx.insert-chart.3d-line	Đường 3-D
+pptx.insert-chart.area	Diện tích
+pptx.insert-chart.stacked-area	Khu vực xếp chồng
+pptx.insert-chart.percent-stacked-area	Diện tích xếp chồng 100%
+pptx.insert-chart.3d-area	Vùng 3-D
+pptx.insert-chart.3d-stacked-area	Vùng xếp chồng 3-D
+pptx.insert-chart.3d-percent-stacked-area	Vùng xếp chồng 3-D 100%
+pptx.insert-chart.pie	Bánh
+pptx.insert-chart.3d-pie	Bánh 3-D
+pptx.insert-chart.doughnut	Bánh rán
+pptx.insert-chart.scatter	Phân tán
+pptx.insert-chart.scatter-smooth	Phân tán với các đường nét mượt mà
+pptx.insert-chart.scatter-lines	Phân tán theo đường thẳng
+pptx.insert-chart.bubble	Bong bóng
+pptx.insert-chart.combo-column-line	Cột - Dòng
+pptx.insert-chart.combo-column-line-secondary	Cột phân cụm - Đường trên trục phụ
+pptx.insert-chart.combo-area-column	Vùng xếp chồng - Cột cụm
+chart.labels.value	Hiển thị giá trị
+chart.labels.none	Không
+chart.labels.center	Giữa
+chart.labels.inside-end	Đầu bên trong
+chart.labels.inside-base	Đế bên trong
+chart.labels.outside-end	Đầu bên ngoài
+chart.labels.above	Trên
+chart.labels.below	Bên dưới
+chart.labels.left	Trái
+chart.labels.right	Phải
+chart.labels.best-fit	Phù hợp nhất
+chart.labels.content-menu	Tùy chọn nhãn
+chart.labels.show-value	Giá trị
+chart.labels.show-category	Tên danh mục
+chart.labels.show-series-name	Tên sê-ri
+chart.labels.show-percent	Phần trăm
+chart.title.none	Không
+chart.title.above	Biểu đồ trên
+chart.legend.none	Không
+chart.legend.right	Phải
+chart.legend.top	Trên
+chart.legend.left	Trái
+chart.legend.bottom	Dưới
+pptx.chart.title-menu	Tiêu đề biểu đồ
+pptx.chart.legend-menu	Huyền thoại
+pptx.chart.labels-menu	Nhãn dữ liệu
+pptx.chart.axis-settings	Cài đặt trục
+pptx.chart.axis-menu	Trục
+pptx.chart.val-axis	Trục dọc (Giá trị)
+pptx.chart.cat-axis	Trục ngang (Danh mục)
+pptx.chart.axis.min	Tối thiểu
+pptx.chart.axis.min-auto	Tự động
+pptx.chart.axis.min-0	Đã sửa ở mức 0
+pptx.chart.axis.max	Tối đa
+pptx.chart.axis.max-auto	Tự động
+pptx.chart.axis.max-100	100
+pptx.chart.axis.max-1000	1,000
+pptx.chart.axis.major	Đơn vị chính
+pptx.chart.axis.major-auto	Tự động
+pptx.chart.axis.major-10	10
+pptx.chart.axis.major-20	20
+pptx.chart.axis.major-50	50
+pptx.chart.axis.major-100	100
+pptx.chart.axis.display-units	Đơn vị hiển thị
+pptx.chart.axis.disp-none	Không
+pptx.chart.axis.disp-hundreds	Hàng trăm
+pptx.chart.axis.disp-thousands	Hàng nghìn
+pptx.chart.axis.disp-millions	Hàng triệu
+pptx.chart.axis.disp-billions	Tỷ
+pptx.chart.axis.log-scale	Thang logarit
+pptx.chart.axis.reversed	Các giá trị theo thứ tự ngược lại
+pptx.chart.trendline-menu	Đường xu hướng
+pptx.chart.trendline.none	Không
+pptx.chart.trendline.linear	Tuyến tính
+pptx.chart.trendline.exp	Hàm mũ
+pptx.chart.trendline.log	Lôgarit
+pptx.chart.trendline.poly	Đa thức
+pptx.chart.trendline.power	Nguồn
+pptx.chart.trendline.moving-avg	Đường trung bình động
+pptx.chart.trendline.disp-eq	Hiển thị phương trình trên biểu đồ
+pptx.chart.trendline.disp-rsqr	Hiển thị giá trị R bình phương trên biểu đồ
+pptx.chart.error-bars-menu	Thanh lỗi
+pptx.chart.error-bars.none	Không
+pptx.chart.error-bars.std-err	Lỗi tiêu chuẩn
+pptx.chart.error-bars.fixed	Giá trị cố định
+pptx.chart.error-bars.percent	Phần trăm
+pptx.chart.error-bars.std-dev	Độ lệch chuẩn
+pptx.chart.error-bars.both	Cả hai
+pptx.chart.error-bars.plus	Plus
+pptx.chart.error-bars.minus	Điểm trừ
+pptx.chart.error-bars.end-cap	Hiển thị giới hạn kết thúc
+pptx.chart.series-format-menu	Định dạng sê-ri
+pptx.chart.plot-area-menu	Định dạng vùng vẽ
+pptx.chart.series.fill	Điền vào chuỗi
+pptx.chart.series.outline	Tóm tắt loạt phim
+pptx.chart.series.marker	Điểm đánh dấu
+pptx.chart.marker.none	Không
+pptx.chart.marker.circle	Vòng tròn
+pptx.chart.marker.square	Vuông
+pptx.chart.marker.diamond	Kim cương
+pptx.chart.marker.triangle	Tam giác
+pptx.chart.stroke.0-75	0,75 điểm
+pptx.chart.stroke.1-5	1,5 điểm
+pptx.chart.stroke.2-25	2,25 điểm
+pptx.chart.stroke.3-0	3 điểm
+pptx.chart.stroke.4-5	4,5 điểm
+pptx.chart.stroke.6-0	6 điểm
+pptx.chart.plot-area.fill	Lấp đầy khu vực lô đất
+pptx.chart.no-series	Không có dòng nào
+pptx.chart.style-menu	Kiểu biểu đồ
+pptx.chart.style.none	Không có kiểu dáng
+pptx.chart.style.1	Kiểu 1
+pptx.chart.style.2	Kiểu 2
+pptx.chart.style.3	Kiểu 3
+pptx.chart.style.4	Kiểu 4
+pptx.chart.style.5	Kiểu 5
+pptx.chart.style.6	Kiểu 6
+pptx.chart.style.7	Kiểu 7
+pptx.chart.style.8	Kiểu 8
+pptx.chart.palette-menu	Màu biểu đồ
+pptx.chart.palette.1	Đầy màu sắc 1
+pptx.chart.palette.2	Đầy màu sắc 2
+pptx.chart.palette.3	Đầy màu sắc 3
+pptx.chart.palette.4	Đầy màu sắc 4
+pptx.chart.palette.5	Đơn sắc 1
+pptx.chart.palette.6	Đơn sắc 2
+pptx.chart.palette.7	Đơn sắc 3
+pptx.chart.palette.8	Đơn sắc 4
+pptx.chart.palette.9	Đơn sắc 5
+pptx.chart.palette.10	Đơn sắc 6
+pptx.chart.first-angle-menu	Góc cắt lát đầu tiên
+pptx.chart.first-angle.0	0°
+pptx.chart.first-angle.45	45°
+pptx.chart.first-angle.90	90°
+pptx.chart.first-angle.180	180°
+pptx.chart.first-angle.270	270°
+pptx.chart.hole-size-menu	Kích thước lỗ bánh rán
+pptx.chart.hole-size.25	25%
+pptx.chart.hole-size.50	50%
+pptx.chart.hole-size.75	75%
+pptx.chart.bubble-scale-menu	Kích thước bong bóng
+pptx.chart.bubble-scale.50	50%
+pptx.chart.bubble-scale.100	100%
+pptx.chart.bubble-scale.150	150%
+pptx.chart.bubble-scale.200	200%
+pptx.chart.bubble-scale.250	250%
+pptx.chart.scatter-smooth-menu	Đường nét mượt mà
+pptx.chart.scatter-smooth.straight	Đường thẳng
+pptx.chart.scatter-smooth.smooth	Đường nét mượt mà
+pptx.chrome.change-colors	Thay đổi màu sắc
+pptx.chrome.change-chart-colors	Thay đổi màu biểu đồ
+pptx.chrome.series-format	Định dạng sê-ri
+pptx.chrome.format-data-series	Định dạng chuỗi dữ liệu
+pptx.chrome.plot-area	Diện tích lô đất
+pptx.chrome.format-plot-area	Định dạng vùng vẽ
+pptx.chrome.all-series	Tất cả các dòng
+pptx.chrome.trendline	Đường xu hướng
+pptx.chrome.error-bars	Thanh lỗi
+pptx.chrome.axis	Trục
+pptx.chrome.format-axis	Trục định dạng
+pptx.chart-panel.values-must-numeric-blank-auto	Giá trị phải là số (để trống cho tự động)
+pptx.misc.enter-number-value-leave-blank	Nhập số cho giá trị (để trống nếu không có giá trị)
+pptx.pivot.category	Danh mục
+pptx.chart-panel.series-names-categories-values	Tên, danh mục và giá trị sê-ri (để trống nếu không có giá trị)
+pptx.chart-data.chart-data	Dữ liệu biểu đồ
+pptx.chrome.edit-data	Chỉnh sửa dữ liệu
+pptx.chrome.edit-chart-data	Chỉnh sửa dữ liệu biểu đồ
+pptx.chrome.data-labels	Nhãn dữ liệu
+pptx.misc.click-add-title	Click để thêm tiêu đề
+pptx.misc.click-add-subtitle	Click để thêm phụ đề
+pptx.misc.click-add-text	Bấm để thêm văn bản
+shape.rect	Hình chữ nhật
+shape.roundRect	Hình chữ nhật tròn
+shape.ellipse	Hình bầu dục
+shape.triangle	Tam giác cân
+shape.rtTriangle	Tam giác vuông
+shape.diamond	Kim cương
+shape.pentagon	Lầu Năm Góc
+shape.hexagon	Hình lục giác
+shape.rightArrow	Mũi tên: Phải
+shape.leftArrow	Mũi tên: Trái
+shape.upArrow	Mũi tên: Lên
+shape.downArrow	Mũi tên: Xuống
+shape.star5	Ngôi sao: 5 điểm
+shape.wedgeRectCallout	Bong bóng lời thoại: Hình chữ nhật
+shape.cloud	Đám mây
+shape.heart	Trái tim
+color.black	Đen
+color.dark-gray	Xám đậm
+color.gray	Xám
+color.light-gray	Xám nhạt
+color.white	Trắng
+color.dark-red	Đỏ sẫm
+color.red	Đỏ
+color.orange	Màu cam
+color.yellow	Màu vàng
+color.light-green	Xanh nhạt
+color.green	Màu xanh lá cây
+color.light-blue	Xanh nhạt
+color.blue	Màu xanh
+color.dark-blue	Xanh đậm
+color.purple	Màu tím
+color.accent1	Dấu 1 (Xanh dương)
+pptx.text.top	Trên
+pptx.text.middle	Giữa
+pptx.text.bottom	Dưới
+pptx.text.horizontal	Ngang
+pptx.text.vertical	Dọc
+pptx.text.clockwise	Xoay tất cả văn bản 90°
+pptx.text.counterclockwise	Xoay tất cả văn bản 270°
+pptx.text.scale100	Tỷ lệ văn bản 100%
+pptx.text.scale80	Tỷ lệ văn bản 80%
+pptx.text.scale50	Tỷ lệ văn bản 50%
+pptx.crop.left	Cắt 10% từ bên trái
+pptx.crop.right	Cắt 10% từ bên phải
+pptx.crop.top	Cắt 10% từ trên xuống
+pptx.crop.bottom	Cắt 10% từ dưới lên
+pptx.crop.center	Cắt 10% từ mọi phía
+pptx.crop.aspect	Tỷ lệ khung hình
+pptx.crop.aspect.1-1	1:1 (Hình vuông)
+pptx.crop.aspect.portrait	Dọc
+pptx.crop.aspect.2-3	2:3
+pptx.crop.aspect.3-4	3:4
+pptx.crop.aspect.3-5	3:5
+pptx.crop.aspect.4-5	4:5
+pptx.crop.aspect.9-16	9:16
+pptx.crop.aspect.landscape	Ngang
+pptx.crop.aspect.3-2	3:2
+pptx.crop.aspect.4-3	4:3
+pptx.crop.aspect.5-3	5:3
+pptx.crop.aspect.5-4	5:4
+pptx.crop.aspect.16-9	16:9
+pptx.crop.aspect.16-10	16:10
+pptx.crop.shape	Cắt theo hình
+pptx.crop.shape.rect	Hình chữ nhật (Góc vuông)
+pptx.crop.shape.round-small	Hình chữ nhật tròn (Nhỏ: 10%)
+pptx.crop.shape.round-medium	Hình chữ nhật tròn (Trung bình: 20%)
+pptx.crop.shape.round-large	Hình chữ nhật tròn (Lớn: 33%)
+pptx.crop.shape.round-full	Hình chữ nhật tròn (Đầy đủ: 50%)
+pptx.gradient.circle	Vòng tròn
+pptx.gradient.rect	Hình chữ nhật
+pptx.gradient.shape	Hình dạng
+pptx.paragraph.font-auto	Tự động
+pptx.paragraph.font-top	Trên
+pptx.paragraph.font-center	Căn giữa
+pptx.paragraph.font-baseline	Đường cơ sở
+pptx.paragraph.font-bottom	Dưới
+pptx.shadow.none	Không có bóng
+pptx.shadow.right	Đúng, 4 điểm
+pptx.shadow.diagonal	Dưới cùng bên phải, 4 điểm
+pptx.shadow.soft	Dưới cùng bên phải, Làm mờ 4 pt
+pptx.text.shadow.none	Không có bóng
+pptx.text.shadow.offset-diagonal-bottom-right	Độ lệch: Dưới cùng bên phải
+pptx.text.shadow.offset-bottom	Độ lệch: Dưới cùng
+pptx.text.shadow.offset-right	Độ lệch: Phải
+pptx.text.shadow.offset-diagonal-bottom-left	Offset: Dưới cùng bên trái
+pptx.glow.none	Không phát sáng
+pptx.glow.blue5	Màu xanh, 5 điểm
+pptx.glow.blue10	Xanh lam, 10 điểm
+pptx.glow.yellow10	Vàng, 10 điểm
+pptx.reflection.none	Không phản chiếu
+pptx.reflection.tight	Phản chiếu chặt chẽ
+pptx.reflection.half	Phản xạ một nửa
+pptx.reflection.full	Phản chiếu toàn phần
+pptx.soft-edge.none	Không có cạnh mềm
+pptx.soft-edge.1pt	1 điểm
+pptx.soft-edge.2-5pt	2,5 điểm
+pptx.soft-edge.5pt	5 điểm
+pptx.soft-edge.10pt	10 điểm
+pptx.soft-edge.25pt	25 điểm
+pptx.soft-edge.50pt	50 điểm
+pptx.bevel.none	Không có góc xiên
+pptx.bevel.circle	Vòng tròn
+pptx.bevel.relaxed-inset	Bộ thư giãn
+pptx.bevel.slope	Độ dốc
+pptx.bevel.cross	Chữ thập
+pptx.bevel.angle	Góc
+pptx.bevel.soft-round	Tròn mềm
+pptx.bevel.convex	Lồi
+pptx.bevel.cool-slant	Nghiêng mát
+pptx.bevel.hard-edge	Cạnh cứng
+pptx.bevel.art-deco	Trang trí nghệ thuật
+pptx.3d-rotation.none	Không xoay
+pptx.3d-rotation.isometric-right-up	Đẳng cự: Lên trên
+pptx.3d-rotation.isometric-left-up	Đẳng cự: Từ trái lên
+pptx.3d-rotation.isometric-top-up	Đẳng cự: Nạp tiền
+pptx.3d-rotation.off-axis-1-top	Tắt Trục 1: Trên cùng
+pptx.3d-rotation.off-axis-1-left	Tắt Trục 1: Trái
+pptx.3d-rotation.off-axis-1-right	Tắt Trục 1: Phải
+pptx.3d-rotation.perspective-front	Phối cảnh: Mặt trước
+pptx.3d-rotation.perspective-above	Phối cảnh: Trên
+pptx.3d-rotation.perspective-below	Phối cảnh: Bên dưới
+pptx.3d-rotation.perspective-left	Phối cảnh: Bên trái
+pptx.3d-rotation.perspective-right	Phối cảnh: Đúng
+pptx.3d-rotation.oblique-top-left	Xiên: Trên cùng bên trái
+pptx.3d-rotation.oblique-top-right	Xiên: Trên cùng bên phải
+pptx.3d-depth.none	Không có độ sâu
+pptx.3d-depth.10pt	10 điểm
+pptx.3d-depth.20pt	20 điểm
+pptx.3d-depth.36pt	36 điểm
+pptx.3d-depth.72pt	72 điểm
+table.new.2x2	2 hàng × 2 cột
+table.new.3x3	3 hàng × 3 cột
+table.new.3x4	3 hàng × 4 cột
+table.new.4x4	4 hàng × 4 cột
+table.new.5x5	5 hàng × 5 cột
+table.new.6x4	6 hàng × 4 cột
+table.insert-above	Chèn hàng lên trên
+table.insert-below	Chèn hàng bên dưới
+table.insert-left	Chèn cột sang trái
+table.insert-right	Chèn cột sang bên phải
+table.remove-row	Xóa hàng
+table.remove-column	Xóa cột
+table.borders	Đường viền
+table.borders.all	Tất cả các đường viền
+table.borders.none	Không viền
+table.borders.outside	Viền ngoài
+table.borders.inside	Viền bên trong
+table.borders.top	Viền trên
+table.borders.bottom	Viền dưới
+table.borders.left	Viền trái
+table.borders.right	Viền phải
+table.borders.diagonal-down	Đường viền chéo xuống
+table.borders.diagonal-up	Đường viền chéo lên
+table.borders.weight	Trọng lượng
+table.borders.0-5pt	0,5 điểm
+table.borders.1pt	1 điểm
+table.borders.1-5pt	1,5 điểm
+table.borders.2-25pt	2,25 điểm
+table.borders.3pt	3 điểm
+table.borders.4-5pt	4,5 điểm
+table.borders.6pt	6 điểm
+table.borders.color	Màu
+table.borders.black	Đen
+table.borders.white	Trắng
+table.borders.red	Đỏ
+table.borders.blue	Màu xanh
+table.borders.yellow	Màu vàng
+table.borders.green	Màu xanh lá cây
+transition.cut	Cắt
+transition.fade	Mờ dần
+transition.push	Đẩy
+transition.wipe	Xóa
+transition.split	Chia
+transition.cover	Bìa
+transition.pull	Khám phá
+transition.randomBar	Thanh ngẫu nhiên
+transition.circle	Hình dạng
+transition.dissolve	Hòa tan
+transition.zoom	Thu phóng
+transition.vortex	Dòng xoáy
+transition.ripple	Gợn sóng
+transition.glitter	Long lanh
+transition.wheel	Bánh xe
+transition.duration.500	Thời lượng: 0,5 giây
+transition.duration.1000	Thời lượng: 1 giây
+transition.duration.2000	Thời lượng: 2 giây
+transition.after.none	Không tự động nâng cao
+transition.after.0	Tiến lên sau 0 giây
+transition.after.1000	Tiến lên sau 1 giây
+transition.after.5000	Tiến lên sau 5 giây
+transition.after.10000	Tiến lên sau 10 giây
+cap.flat	Bằng phẳng
+cap.round	Tròn
+cap.square	Vuông
+compound.single	Đơn
+compound.double	Gấp đôi
+compound.thick-thin	Dày Mỏng
+compound.thin-thick	Mỏng Dày
+compound.triple	Bộ ba
+end.none	Không
+end.triangle	Mũi tên tam giác
+end.arrow	Mũi tên mở
+end.stealth	Mũi tên tàng hình
+end.diamond	Mũi tên kim cương
+end.oval	Mũi tên hình bầu dục
+end.width	Chiều rộng
+end.length	Chiều dài
+end.width.small	Nhỏ
+end.width.medium	Trung bình
+end.width.large	Lớn
+end.length.small	Nhỏ
+end.length.medium	Trung bình
+end.length.large	Lớn
+order.front	Đưa lên trước
+order.forward	Đưa về phía trước
+order.backward	Gửi ngược
+order.back	Đưa ra sau
+arrange.left	Căn trái
+arrange.center	Căn giữa
+arrange.right	Căn phải
+arrange.top	Căn chỉnh trên cùng
+arrange.middle	Căn giữa
+arrange.bottom	Căn chỉnh đáy
+fill.gradient.0	Xanh lam đến trắng, 0°
+fill.gradient.90	Xanh lam đến trắng, 90°
+fill.gradient.180	Xanh đến trắng, 180°
+fill.gradient.270	Xanh lam đến trắng, 270°
+fill.path.circle	Từ giữa xanh đến trắng, hình tròn
+fill.path.rect	Giữa màu xanh đến trắng, hình chữ nhật
+fill.path.shape	Màu xanh từ giữa đến trắng, hình dạng
+pptx.chrome.clear-all-formatting	Xóa tất cả định dạng (⌘\)
+pptx.chrome.name-sec-s	{name} · {sec} s
+pptx.chrome.count-shapes-selected	Đã chọn hình dạng {count}
+pptx.chrome.pattern-preset	Mẫu ({preset})
+pptx.chrome.slide-index	Trượt {index}
+pptx.grid-view.slide-n	Trượt {n}
+pptx.timing-panel.transition-timing-slide-index	Thời gian chuyển tiếp của slide {index}
+pptx.copy-slide	Sao chép slide
+pptx.cut-slide	Cắt slide
+pptx.paste-slide	Dán slide
+xlsx.new-note	Ghi chú mới
+xlsx.note-edit	Chỉnh sửa ghi chú
+xlsx.note-delete	Xóa ghi chú
+xlsx.clear-comments	Xóa nhận xét và ghi chú
+pptx.animation.preview	Xem trước
+pptx.animation.play-all	Chơi tất cả
+pptx.animation.entrance	Lối vào
+pptx.animation.emphasis	Nhấn mạnh
+pptx.animation.exit	Thoát
+pptx.animation.in.appear	Xuất hiện
+pptx.animation.in.fade	Mờ dần
+pptx.animation.in.fly-bottom	Bay vào (Từ dưới lên)
+pptx.animation.in.fly-left	Bay vào (Từ trái)
+pptx.animation.in.fly-right	Bay vào (Từ bên phải)
+pptx.animation.in.fly-top	Bay vào (Từ trên xuống)
+pptx.animation.in.float	Nổi vào
+pptx.animation.in.float-down	Nổi vào (Xuống)
+pptx.animation.in.wipe	Xóa
+pptx.animation.in.wipe-bottom	Xóa (Từ dưới lên)
+pptx.animation.in.wipe-left	Xóa (Từ trái)
+pptx.animation.in.wipe-right	Xóa (Từ bên phải)
+pptx.animation.in.wipe-top	Xóa (Từ trên xuống)
+pptx.animation.in.zoom	Thu phóng
+pptx.animation.in.replay	Phát lại
+pptx.animation.em.spin	Quay
+pptx.animation.em.grow	Tăng/Thu nhỏ
+pptx.animation.out.disappear	Biến mất
+pptx.animation.out.fade	Mờ dần
+pptx.animation.out.fly-bottom	Bay ra (Xuống dưới)
+pptx.animation.out.fly-left	Bay ra (sang trái)
+pptx.animation.out.fly-right	Bay ra (sang phải)
+pptx.animation.out.fly-top	Bay ra (Lên trên cùng)
+pptx.animation.out.float	Nổi lên
+pptx.animation.out.float-up	Nổi ra (Lên)
+pptx.animation.out.wipe	Xóa
+pptx.animation.out.wipe-bottom	Xóa (Xuống dưới)
+pptx.animation.out.wipe-left	Xóa (Bên trái)
+pptx.animation.out.wipe-right	Xóa (Bên phải)
+pptx.animation.out.wipe-top	Xóa (Lên trên cùng)
+pptx.animation.out.zoom	Thu phóng
+pptx.animation.out.rewind	Tua lại
+pptx.animation.start	Bắt đầu
+pptx.animation.start.click	Khi nhấp chuột
+pptx.animation.start.with	Với phần trước
+pptx.animation.start.after	Sau phần trước
+pptx.animation.duration	Thời lượng
+pptx.animation.duration.500	0,5 giây
+pptx.animation.duration.1000	1 giây
+pptx.animation.duration.2000	2 giây
+pptx.animation.delay	Độ trễ
+pptx.animation.delay.0	Không
+pptx.animation.delay.500	0,5 giây
+pptx.animation.delay.1000	1 giây
+pptx.animation.delay.2000	2 giây
+pptx.animation.repeat	Lặp lại
+pptx.animation.repeat.none	Không
+pptx.animation.repeat.2	2
+pptx.animation.repeat.3	3
+pptx.animation.repeat.4	4
+pptx.animation.repeat.5	5
+pptx.animation.repeat.10	10
+pptx.animation.repeat.until-click	Cho đến lần nhấp tiếp theo
+pptx.animation.repeat.until-end	Cho đến khi kết thúc slide
+pptx.animation.autoreverse	Tự động đảo ngược
+pptx.animation.rewind	Tua lại khi chơi xong
+pptx.animation.smooth	Mượt mà
+pptx.animation.smooth.none	Không có (Tuyến tính)
+pptx.animation.smooth.start	Khởi đầu mượt mà (50%)
+pptx.animation.smooth.end	Kết thúc mượt mà (50%)
+pptx.animation.smooth.both	Cả hai (Bắt đầu và Kết thúc)
+pptx.animation.smooth-start	Khởi đầu suôn sẻ
+pptx.animation.smooth-end	Kết thúc mượt mà
+pptx.animation.after	Sau hoạt ảnh
+pptx.animation.after.hold	Tiếp tục hiển thị
+pptx.animation.after.hide	Ẩn sau hoạt ảnh
+pptx.animation.after.dim	Mờ với màu sắc
+pptx.animation.after.hide-next	Ẩn khi nhấp chuột tiếp theo
+pptx.animation.remove	Xóa hoạt ảnh
+pptx.animation.order.earlier	Di chuyển sớm hơn
+pptx.animation.order.later	Di chuyển sau
+pptx.animation.trigger	Trình kích hoạt
+pptx.animation.trigger.click	Khi nhấp vào
+pptx.animation.trigger.bookmark	Trên Dấu trang
+pptx.animation.trigger.none	Không
+pptx.chrome.change-shape	Thay đổi hình dạng
+pptx.paste-slide-keep	Dán Slide (Giữ định dạng nguồn)
+table.distribute-rows	Phân phối hàng
+table.distribute-columns	Cột phân phối
+background.apply-all	Áp dụng cho tất cả
+pptx.header-footer	Đầu trang & Chân trang…
+pptx.header-footer.slide-number	Số slide
+pptx.header-footer.don-t-show-title-slide	Không hiển thị trên slide tiêu đề
+pptx.notes-marks-panel.apply-all	Áp dụng cho tất cả
+pptx.animation.add	Thêm hoạt ảnh
+pptx.animation.pane	Ngăn hoạt hình
+pptx.animation.path	Đường chuyển động
+pptx.animation.path.down	Đường thẳng (Xuống)
+pptx.animation.path.left	Dòng (Trái)
+pptx.animation.path.right	Đường thẳng (Phải)
+pptx.animation.path.up	Dòng (Lên)
+pptx.animation.other	Hiệu ứng khác
+pptx.animation.options-dialog	Tùy chọn hiệu ứng…
+pptx.animation.panel.effect	Hiệu ứng
+pptx.animation.panel.timing	Thời gian
+pptx.menu.animation	Hoạt hình
+pptx.animation-ui.there-no-animations-slide	Không có hình động trên slide này.
+pptx.selection-pane.shape-n	Hình dạng {n}
+pptx.animation-ui.animation-pane	Ngăn hoạt hình
+pptx.chart-data.cannot-open-chart-data	Không thể mở dữ liệu biểu đồ
+pptx.chart-data.cannot-apply-chart-data	Không thể áp dụng dữ liệu biểu đồ
+pptx.selection-pane	Ngăn lựa chọn
+pptx.selection-pane.hide	Ẩn
+pptx.selection-pane.rename	Đổi tên
+pptx.selection-pane.show-all	Hiển thị tất cả
+pptx.selection-pane.hide-all	Ẩn tất cả
+pptx.selection-pane.selection-pane	Ngăn lựa chọn
+pptx.selection-pane.no-shapes-slide	Không có hình nào trên slide này
+align.distributed	Đã phân phối
+background.hide-graphics	Ẩn đồ họa nền
+pptx.notes-marks-panel.update-automatically	Cập nhật tự động
+pptx.link	Liên kết…
+pptx.links.links-text-table-cells-not	Liên kết trên văn bản trong ô bảng chưa được hỗ trợ
+pptx.links.web-page-file	Trang web hoặc tệp
+pptx.links.place-document	Đặt vào tài liệu này
+pptx.links.address	Địa chỉ
+pptx.links.first-slide	Trang trình bày đầu tiên
+pptx.links.last-slide	Trang trình bày cuối cùng
+pptx.links.previous-slide	Trang trình bày trước
+pptx.links.last-slide-viewed	Đã xem slide lần cuối
+pptx.links.end-show	Kết thúc chương trình
+pptx.links.remove-link	Xóa liên kết
+pptx.links.hyperlink	Siêu liên kết
+pptx.slide-size.landscape	Định hướng slide: Phong cảnh
+pptx.slide-size.portrait	Hướng trượt: Dọc
+pptx.size-panel.keep	Giữ
+pptx.size-panel.maximize	Tối đa hóa
+pptx.size-panel.ensure-fit	Đảm bảo vừa vặn
+pptx.size-panel.shapes-scaled-fill-new-size	Hình dạng được chia tỷ lệ để lấp đầy kích thước mới
+pptx.size-panel.shapes-scaled-fit-new-size	Hình dạng được thu nhỏ để phù hợp với kích thước mới
+pptx.theme-colors	Màu chủ đề và phông chữ…
+pptx.theme.palette	Bảng màu chủ đề
+pptx.theme.palette-selected	Áp dụng màu chủ đề cho các slide đã chọn
+pptx.theme.palette.office	Văn phòng (Tiêu chuẩn)
+pptx.theme.palette.office_2013_2022	Văn phòng 2013 - 2022
+pptx.theme.palette.aspect	Khía cạnh
+pptx.theme.palette.apex	Đỉnh
+pptx.theme.palette.slate	Đá phiến
+pptx.theme.palette.median	Trung bình
+pptx.theme.palette.orient	Định hướng
+pptx.theme.palette.blue	Xanh II
+pptx.theme.save-theme	Lưu chủ đề hiện tại...
+pptx.theme.effects	Hiệu ứng chủ đề
+pptx.theme.effects.office	Văn phòng (Tiêu chuẩn)
+pptx.theme.effects.office-2007-2010	Office 2007 - 2010
+pptx.theme.effects.metro	Tàu điện ngầm
+pptx.theme.effects.aspect	Khía cạnh
+pptx.theme.effects.apex	Đỉnh
+pptx.theme.effects.slate	Đá phiến
+pptx.theme.effects.median	Trung bình
+pptx.theme.effects.glossy	Bóng
+pptx.theme.effects.bubbles	Bong bóng
+pptx.theme.effects.shadow	Bóng tối
+pptx.theme-panel.file-has-no-theme-colors	Tệp này không có màu chủ đề
+pptx.theme-panel.enter-colors-rrggbb	Nhập màu là #RRGGBB
+pptx.theme-panel.text-background-dark-1	Văn bản/Nền - Tối 1
+pptx.theme-panel.text-background-light-1	Văn bản/Nền - Ánh sáng 1
+pptx.theme-panel.text-background-dark-2	Văn bản/Nền - Tối 2
+pptx.theme-panel.text-background-light-2	Văn bản/Nền - Ánh sáng 2
+pptx.theme-panel.followed-hyperlink	Siêu liên kết đã theo dõi
+pptx.theme-panel.heading-font-latin	Phông chữ tiêu đề (tiếng Latin)
+pptx.theme-panel.heading-font-east-asian	Phông chữ tiêu đề (Đông Á)
+pptx.theme-panel.body-font-latin	Phông chữ nội dung (tiếng Latin)
+pptx.theme-panel.body-font-east-asian	Phông chữ nội dung (Đông Á)
+pptx.theme-panel.theme-colors-fonts	Màu chủ đề và phông chữ
+chart.type.column	Cột được nhóm
+chart.type.column-stacked	Cột xếp chồng
+chart.type.column-percent	Cột xếp chồng 100%
+chart.type.bar	Thanh cụm
+chart.type.bar-stacked	Thanh xếp chồng
+chart.type.bar-percent	Thanh xếp chồng 100%
+chart.type.line	Đường thẳng
+chart.type.area	Diện tích
+chart.type.area-stacked	Khu vực xếp chồng
+chart.type.pie	Bánh
+chart.type.doughnut	Bánh rán
+chart.type.scatter	Phân tán
+chart.type.scatter-smooth	Phân tán với các đường nét mượt mà
+chart.type.bubble	Bong bóng
+pptx.chrome.chart-type	Loại biểu đồ
+pptx.chrome.change-chart-type	Thay đổi loại biểu đồ
+pptx.chart-panel.type-combo-chart-cannot-changed	Không thể thay đổi loại biểu đồ kết hợp
+pptx.chart-panel.chart-type-cannot-changed	Loại biểu đồ này không thể thay đổi
+pptx.misc.cannot-convert-between-axis-charts	Không thể chuyển đổi giữa biểu đồ trục và biểu đồ hình tròn
+pptx.chart-panel.cannot-convert-between-charts	Không thể chuyển đổi giữa các loại biểu đồ khác nhau
+pptx.chrome.slice-angle	Góc cắt
+pptx.chrome.angle-first-slice	Góc cắt lát đầu tiên
+pptx.chrome.hole-size	Kích thước lỗ
+pptx.chrome.doughnut-hole-size	Kích thước lỗ bánh rán
+pptx.chrome.bubble-size	Kích thước bong bóng
+pptx.chrome.bubble-size-scale	Kích thước bong bóng (Tỷ lệ)
+pptx.chrome.smooth-lines	Đường nét mượt mà
+pptx.clips.cannot-played-here	Không thể phát ở đây
+pptx.clips.file-cannot-inserted	Không thể chèn tệp này
+pptx.clips.web-format-unsupported	Định dạng tệp này không được hỗ trợ.Vui lòng sử dụng phiên bản máy tính để bàn của ibisOffice.
+pptx.clips.web-playback-failed	Trình duyệt không thể chơi được ({reason})
+pptx.misc.play	Chơi
+pptx.slideshow.swap-displays	Hoán đổi hiển thị
+bullet.type.disc	Đĩa
+bullet.type.circle	Vòng tròn
+bullet.type.square	Vuông
+bullet.type.box	Hộp
+bullet.type.diamond	Kim cương
+bullet.type.arrow	Mũi tên
+bullet.type.dash	Dấu gạch ngang
+bullet.type.star	Ngôi sao
+bullet.type.starOutline	Đường viền ngôi sao
+bullet.type.checkHeavy	Dấu kiểm nặng
+bullet.type.fourDiamonds	Bốn viên kim cương
+bullet.type.sparkle	Lấp lánh
+bullet.type.arrowRight	Mũi tên phải
+bullet.type.diamondOutline	Đường viền kim cương
+bullet.type.check	Dấu kiểm
+number.type.arabicPeriod	1. 2. 3.
+number.type.arabicParenR	1) 2) 3)
+number.type.alphaLcPeriod	a.b.c.
+number.type.alphaUcPeriod	A. B. C.
+number.type.alphaLcParenR	a) b) c)
+number.type.romanLcPeriod	i.ii.iii.
+number.type.romanUcPeriod	I. II.III.
+pptx.numbering.start-at	Bắt đầu tại
+pptx.numbering.start-at-1	Bắt đầu từ 1
+pptx.numbering.start-at-2	Bắt đầu lúc 2
+pptx.numbering.start-at-3	Bắt đầu lúc 3
+pptx.numbering.start-at-4	Bắt đầu lúc 4
+pptx.numbering.start-at-5	Bắt đầu từ 5
+pptx.numbering.start-at-10	Bắt đầu lúc 10 giờ
+pptx.numbering.options	Tùy chọn dấu đầu dòng và đánh số...
+pptx.index-fields.bullets	Đạn
+pptx.chrome.bullet-symbol	Biểu tượng viên đạn
+pptx.chrome.numbering	Đánh số
+pptx.chrome.numbering-style	Kiểu đánh số
+pptx.size-panel.first-slide-number	Số slide đầu tiên
+pptx.size-panel.enter-whole-number-0-9999	Nhập số nguyên từ 0 đến 9999 cho số slide đầu tiên
+pptx.action-buttons	Nút hành động
+pptx.action.previous	Quay lại hoặc Trước đó
+pptx.action.next	Chuyển tiếp hoặc tiếp theo
+pptx.action.first	Bắt đầu
+pptx.action.last	Kết thúc
+pptx.action.home	Trang đầu
+pptx.action.return	Trở về
+pptx.action.help	Trợ giúp
+pptx.action.information	Thông tin
+pptx.action.document	Tài liệu
+pptx.action.sound	Âm thanh
+pptx.action.movie	Phim
+pptx.action.blank	Tùy chỉnh
+pptx.frame-panel.lock-aspect-ratio	Tỷ lệ khung hình khóa
+pptx.default-shape	Đặt làm hình dạng mặc định (Line)
+pptx.editing.set-default-shape-line	Đặt làm hình dạng (đường) mặc định
+pptx.export-slide-png	Xuất slide hiện tại dưới dạng hình ảnh…
+pptx.export-all-slides-png	Xuất tất cả các slide dưới dạng hình ảnh…
+pptx.export-gif	Xuất dưới dạng GIF động…
+pptx.export-ppsx	Trình chiếu PowerPoint (.ppsx)
+pptx.export-potx	Mẫu PowerPoint (.potx)
+pptx.export-thmx	Chủ đề Office (.thmx)
+pptx.new-from-template	Mới từ Mẫu...
+pptx.outline-view	Chế độ xem phác thảo
+pptx.notes-page-view	Trang ghi chú
+pptx.thumbnails-view	Hình thu nhỏ
+pptx.outline.untitled	(Trang trình bày không có tiêu đề)
+pptx.replace-fonts	Thay thế phông chữ…
+pptx.replace-fonts.with	Với
+pptx.replace-fonts.replace	Thay thế bằng
+pptx.replace-fonts.fonts-used-presentation	Font chữ dùng trong thuyết trình
+pptx.replace-fonts.replaced-fonts-n-location-s	Phông chữ được thay thế ở (các) vị trí {n}
+pptx.replace-fonts.font-replace-was-not-found	Không tìm thấy phông chữ để thay thế
+pptx.table-style-options	Tùy chọn kiểu bảng
+pptx.table-style	Kiểu bàn
+pptx.table-style.none	Không có kiểu dáng
+pptx.table-style.grid	Lưới bảng
+pptx.table-style.medium2-accent1	Kiểu Trung Bình 2 - Giọng 1
+pptx.table-style.medium1	Kiểu trung bình 1
+pptx.table-style.medium1-accent1	Kiểu Trung Bình 1 - Giọng 1
+pptx.table-style.light1	Phong cách nhẹ nhàng 1
+pptx.table-style.light1-accent1	Phong cách nhẹ nhàng 1 - Giọng 1
+pptx.table-style.dark1	Phong cách tối 1
+pptx.table-style.dark1-accent1	Phong cách tối 1 - Giọng 1
+transition.effect-options	Tùy chọn hiệu ứng
+transition.dir.down	Từ dưới lên
+transition.dir.left	Từ trái
+transition.dir.right	Từ bên phải
+transition.dir.up	Từ đầu
+transition.dir.split-in	Theo chiều dọc
+transition.dir.split-out	Ra theo chiều dọc
+transition.dir.horz-in	Ngang Trong
+transition.dir.horz-out	Ra theo chiều ngang
+transition.dir.horz	Ngang
+transition.dir.vert	Dọc
+transition.dir.in	Trong
+transition.dir.out	Ra ngoài
+transition.dir.spokes-1	1 nói
+transition.dir.spokes-2	2 nan hoa
+transition.dir.spokes-3	3 nan hoa
+transition.dir.spokes-4	4 nan hoa
+transition.dir.spokes-8	8 nan hoa
+pptx.show-settings-actions	Đầu vào cài đặt trình chiếu
+pptx.show-settings.apply	Áp dụng
+pptx.show-settings.cancel	Hủy
+pptx.show-panel.set-up-slide-show	Thiết lập trình chiếu
+pptx.show.type	Loại hiển thị
+pptx.show-panel.presented-speaker-full-screen	● Trình bày bởi diễn giả (toàn màn hình)
+pptx.show-panel.presented-speaker-full-screen-2	Trình bày bằng loa (toàn màn hình)
+pptx.show-panel.browsed-individual-window	● Được duyệt bởi một cá nhân (cửa sổ)
+pptx.show-panel.browsed-individual-window-2	Được duyệt bởi một cá nhân (cửa sổ)
+pptx.show-panel.browsed-kiosk-full-screen	● Đã duyệt tại ki-ốt (toàn màn hình)
+pptx.show-panel.browsed-kiosk-full-screen-2	Đã duyệt tại ki-ốt (toàn màn hình)
+pptx.show-panel.show-slides	Hiển thị slide
+pptx.show-panel.all	● Tất cả
+pptx.show-panel.all-2	Tất cả
+pptx.show-panel.from	● Từ
+pptx.show-panel.from-2	Từ
+pptx.animation-ui.from	Từ
+pptx.show-panel.to	Đến
+pptx.show-panel.show-options	Hiển thị tùy chọn
+pptx.show-panel.loop-continuously-until-esc	➡ Lặp lại liên tục cho đến khi 'Esc'
+pptx.show-panel.loop-continuously-until-esc-2	Lặp liên tục cho đến khi 'Esc'
+pptx.show-panel.show-without-animation	➡ Hiển thị không có hình ảnh động
+pptx.show-panel.show-without-animation-2	Hiển thị không có hình ảnh động
+pptx.show-panel.show-without-narration	➡ Hiển thị không cần tường thuật
+pptx.show-panel.show-without-narration-2	Hiển thị không cần tường thuật
+pptx.show-panel.use-timings	➡ Sử dụng thời gian
+pptx.show-panel.use-timings-2	Sử dụng thời gian
+pptx.show-panel.please-enter-valid-slide-number	Vui lòng nhập số slide hợp lệ (1 hoặc lớn hơn)
+pptx.misc.pause	Tạm dừng
+pptx.slideshow.reset	Đặt lại
+pptx.animation.options	Tùy chọn hiệu ứng
+pptx.animation.options.tooltip	Tùy chọn hiệu ứng
+pptx.animation.painter	Họa sĩ hoạt hình
+pptx.animation.painter.tooltip	Animation Painter (Sao chép và dán hình động)
+pptx.animation.opt.fly-bottom	Từ dưới lên
+pptx.animation.opt.fly-left	Từ trái
+pptx.animation.opt.fly-right	Từ bên phải
+pptx.animation.opt.fly-top	Từ đầu
+pptx.animation.opt.float-up	Nổi lên
+pptx.animation.opt.float-down	Nổi xuống
+pptx.animation.opt.wipe-bottom	Từ dưới lên
+pptx.animation.opt.wipe-left	Từ trái
+pptx.animation.opt.wipe-right	Từ bên phải
+pptx.animation.opt.wipe-top	Từ đầu
+pptx.animation.opt.spin-360-cw	360° Theo chiều kim đồng hồ
+pptx.animation.opt.spin-360-ccw	360° Ngược chiều kim đồng hồ
+pptx.animation.opt.spin-180	Quay một nửa (180°)
+pptx.animation.opt.spin-720	Hai vòng quay (720°)
+pptx.animation.opt.scale-150	Lớn hơn (150%)
+pptx.animation.opt.scale-200	2x (200%)
+pptx.animation.opt.scale-50	Nhỏ hơn (50%)
+pptx.animation.opt.scale-25	Nhỏ (25%)
+pptx.animation.opt.path-down	Xuống
+pptx.animation.opt.path-left	Trái
+pptx.animation.opt.path-right	Phải
+pptx.animation.opt.path-up	Lên
+pptx.alt-text	Văn bản thay thế…
+pptx.alt-text.title	Tiêu đề
+pptx.alt-text.description	Mô tả
+pptx.alt-text.hint	Nhập mô tả của hình ảnh hoặc hình dạng để trình đọc màn hình đọc.
+pptx.alt-text.decorative	Đánh dấu là trang trí
+pptx.alt-text.decorative.hint	Đối tượng trang trí không yêu cầu mô tả và bị trình đọc màn hình bỏ qua.
+pptx.alt-text.apply	Áp dụng
+pptx.misc.laser-pointer	Con trỏ Laser
+pptx.misc.pen	Bút
+pptx.misc.highlighter	Bút tô sáng
+pptx.misc.eraser	Tẩy
+pptx.misc.clear-all-ink-slide	Xóa toàn bộ mực trên slide
+pptx.slideshow.see-all-slides	Xem tất cả các slide
+pptx.misc.see-all-slides	Xem tất cả các slide
+pptx.grid-view.slide-sorter	Trình sắp xếp slide
+pptx.grid-view.n-slides	{n} Các slide
+pptx.gridlines	Đường lưới
+pptx.guides	Hướng dẫn
+pptx.snap-to-grid	Gắn vào lưới
+pptx.snap-to-shape	Chụp theo hình dạng
+pptx.animation.copy	Họa sĩ hoạt hình (Sao chép)
+pptx.animation.paste	Họa sĩ hoạt hình (Dán)
+pptx.animation.copied	Họa sĩ sao chép hoạt hình
+pptx.animation.pasted	Họa sĩ vẽ hoạt hình dán
+pptx.mark-as-final	Đánh dấu là cuối cùng
+pptx.read-only-recommended	Khuyến nghị chỉ đọc
+pptx.infobar.final.title	Được đánh dấu là cuối cùng
+pptx.infobar.final.message	Một tác giả đã đánh dấu bản trình bày này là bản cuối cùng để không khuyến khích chỉnh sửa.
+pptx.infobar.final.edit-anyway	Vẫn chỉnh sửa
+pptx.infobar.legacy.title	[Chế độ tương thích] (PowerPoint 97-2003)
+pptx.infobar.legacy.message	Bản trình bày này được mở ở định dạng cũ (Chế độ tương thích).Chuyển đổi sang định dạng hiện tại để sử dụng tất cả các tính năng mới.
+pptx.infobar.legacy.convert	Chuyển đổi sang định dạng mới nhất
+pptx.infobar.readonly.title	Khuyến nghị chỉ đọc
+pptx.infobar.readonly.message	Tác giả muốn bạn mở bản trình bày này ở dạng chỉ đọc trừ khi bạn cần thực hiện thay đổi.
+pptx.infobar.readonly.enable-editing	Bật chỉnh sửa
+pptx.properties-panel.presentation-properties	Thuộc tính trình bày
+pptx.properties-panel.slides	Trang chiếu
+pptx.properties-panel.shapes	Hình dạng
+pptx.properties-panel.notes	Ghi chú
+pptx.properties-panel.sections	Phần
+pptx.properties-panel.custom-properties	Thuộc tính tùy chỉnh
+pptx.properties-panel.created	Đã tạo
+pptx.properties-panel.modified	Đã sửa đổi
+pptx.properties-panel.author	Tác giả
+pptx.properties-panel.subject	Chủ đề
+pptx.properties-panel.fonts-section	Phông chữ
+pptx.properties-panel.embed-fonts	Nhúng phông chữ vào file
+pptx.inspect-document	Kiểm tra bản trình bày…
+pptx.inspect-panel.inspect-presentation	Kiểm tra bản trình bày
+pptx.inspect-panel.inspect-presentation-personal	Kiểm tra bản trình bày để tìm thông tin cá nhân và nội dung ẩn rồi xóa nội dung đó.
+pptx.inspect-panel.document-properties-personal	Thuộc tính tài liệu và thông tin cá nhân
+pptx.inspect-panel.removed-document-properties	Đã xóa thuộc tính tài liệu và thông tin cá nhân.
+pptx.inspect-panel.no-document-properties-personal	Không tìm thấy thuộc tính tài liệu hoặc thông tin cá nhân.
+pptx.inspect-panel.removed-all-comments	Đã xóa tất cả nhận xét.
+pptx.inspect-panel.no-comments-were-found	Không tìm thấy bình luận nào.
+pptx.inspect-panel.presentation-notes	Ghi chú thuyết trình
+pptx.inspect-panel.removed-all-presentation-notes	Đã xóa tất cả ghi chú thuyết trình.
+pptx.inspect-panel.no-presentation-notes-were-found	Không tìm thấy ghi chú thuyết trình.
+pptx.inspect-panel.hidden-slides	Các slide ẩn
+pptx.inspect-panel.removed-hidden-slides	Đã xóa các slide ẩn.
+pptx.inspect-panel.no-hidden-slides-were-found	Không tìm thấy slide ẩn nào.
+pptx.inspect-panel.off-slide-content	Nội dung ngoài slide
+pptx.inspect-panel.removed-off-slide-content	Đã xóa nội dung ngoài slide.
+pptx.inspect-panel.no-off-slide-objects-were	Không tìm thấy vật thể trượt nào.
+pptx.inspect.remove-all	Xóa tất cả
+pptx.inspect-panel.reinspect	Kiểm tra lại
+pptx.inspect-panel.reinspection-complete	Hoàn tất kiểm tra lại.
+pptx.accessibility-panel.accessibility	Trợ năng
+pptx.accessibility-panel.check-presentation-accessibility	Kiểm tra bản trình bày để tìm các vấn đề về trợ năng nhằm đảm bảo mọi người đều dễ đọc.
+pptx.accessibility-panel.no-accessibility-issues-found	Không tìm thấy vấn đề về khả năng truy cập.
+pptx.accessibility-panel.all-images-have-alternative-text	Tất cả hình ảnh đều có văn bản thay thế, bảng có hàng tiêu đề và trang trình bày có tiêu đề.
+pptx.slide.add-hidden-title	Thêm tiêu đề slide ẩn
+pptx.accessibility-panel.add-hidden-title	Thêm tiêu đề ẩn
+pptx.links.screentip	Mẹo màn hình
+pptx.links.screentip-text	Văn bản Mẹo màn hình
+pptx.reading-order	Thứ tự đọc
+pptx.reading-order-pane.reading-order	Thứ tự đọc
+pptx.reading-order-pane.order-which-objects-will-read	Thứ tự các đối tượng sẽ được trình đọc màn hình đọc, từ trên xuống dưới.
+pptx.reading-order-pane.decorative-skipped	Trang trí (Bỏ qua)
+pptx.reading-order-pane.move-up-read-earlier	Di chuyển lên (Đọc trước)
+pptx.reading-order-pane.move-down-read-later	Di chuyển xuống (Đọc sau)
+pptx.reading-order-pane.auto-order-top-bottom	Tự động đặt hàng (Từ trên xuống dưới)
+pptx.reading-order-pane.automatically-orders-reading-order	Tự động sắp xếp thứ tự đọc theo tiêu đề trước, sau đó theo vị trí trên slide.
+pptx.reading-order-pane.selection-pane	Ngăn lựa chọn…
+pptx.reading-order-pane.open-selection-pane-manage-z	Mở ngăn lựa chọn để quản lý thứ tự z và khả năng hiển thị.
+pptx.accessibility-panel.check-reading-order	Kiểm tra thứ tự đọc
+pptx.accessibility-panel.check-reading-order-pane-ensure	Kiểm tra ngăn thứ tự đọc để đảm bảo các đối tượng được trình bày theo trình tự hợp lý cho trình đọc màn hình.
+pptx.proofing-language	Ngôn ngữ soát lỗi
+pptx.proofing-lang.ja-JP	Tiếng Nhật
+pptx.proofing-lang.en-US	Tiếng Anh (Mỹ)
+pptx.proofing-lang.en-GB	Tiếng Anh (Anh)
+pptx.proofing-lang.zh-CN	Tiếng Trung (Giản thể)
+pptx.proofing-lang.zh-TW	Tiếng Trung (Phồn thể)
+pptx.proofing-lang.fr-FR	Tiếng Pháp
+pptx.proofing-lang.de-DE	Tiếng Đức
+pptx.proofing-lang.es-ES	Tiếng Tây Ban Nha
+pptx.proofing-lang.ko-KR	Tiếng Hàn
+pptx.proofing-lang.it-IT	Ý
+pptx.proofing-lang.none	Không kiểm tra ngôn ngữ
+transition.sound	Âm thanh
+transition.sound.none	[Không có âm thanh]
+transition.sound.applause	Vỗ tay
+transition.sound.arrow	Mũi tên
+transition.sound.bomb	Bom
+transition.sound.breeze	Làn gió
+transition.sound.camera	Máy ảnh
+transition.sound.cash-register	Máy tính tiền
+transition.sound.chime	Chuông báo
+transition.sound.click	Bấm vào
+transition.sound.coin	Đồng xu
+transition.sound.drum-roll	Cuộn trống
+transition.sound.explosion	Vụ nổ
+transition.sound.hammer	Búa
+transition.sound.laser	Laze
+transition.sound.push	Đẩy
+transition.sound.suction	Hút
+transition.sound.typewriter	Máy đánh chữ
+transition.sound.voltage	Điện áp
+transition.sound.wind	Gió
+transition.sound.stop	[Dừng âm thanh trước đó]
+transition.sound.loop	Lặp lại cho đến âm thanh tiếp theo
+pptx.chrome.transition-effect-options	Tùy chọn hiệu ứng chuyển tiếp
+pptx.chrome.effect-options	Tùy chọn hiệu ứng
+pptx.chrome.transition-sound	Âm thanh chuyển tiếp
+pptx.editing.sound	Âm thanh
+pptx.chrome.picture-color	Màu sắc hình ảnh
+pptx.chrome.brightness-contrast	Độ sáng và độ tương phản
+pptx.chrome.artistic-effects	Hiệu ứng nghệ thuật
+pptx.custom-format.borders	Đường viền
+pptx.chrome.table-styles	Kiểu bảng
+pptx.chrome.table-style-options	Tùy chọn kiểu bảng
+pptx.clip.playback	Phát lại
+pptx.clip.play	Phát/Tạm dừng
+pptx.clip.bar.play	Chơi
+pptx.clip.bar.pause	Tạm dừng
+pptx.clip.bar.seek	Tìm kiếm
+pptx.clip.bar.back	Quay lại bắt đầu
+pptx.clip.bar.mute	Tắt tiếng
+pptx.clip.bar.unmute	Bật tiếng
+pptx.clip.bar.volume	Âm lượng
+pptx.clip.bar.time	{current} / {total}
+pptx.clip.start	Bắt đầu
+pptx.clip.start.on-click	Khi nhấp chuột
+pptx.clip.start.auto	Tự động
+pptx.clip.volume	Âm lượng
+pptx.clip.volume.high	Cao
+pptx.clip.volume.medium	Trung bình
+pptx.clip.volume.low	Thấp
+pptx.clip.volume.mute	Tắt tiếng
+pptx.clip.loop	Lặp lại cho đến khi dừng
+pptx.clip.rewind	Tua lại sau khi chơi
+pptx.clip.fullscreen	Chơi toàn màn hình
+pptx.clip.hide-stopped	Ẩn khi không chơi
+pptx.clip.hide-show	Ẩn trong khi trình diễn
+pptx.clip.play-across	Chơi trên các slide
+pptx.clip.background	Chơi ở chế độ nền
+pptx.clip.poster	Khung áp phích
+pptx.clip.poster.from-file	Hình ảnh từ Tệp...
+pptx.clip.poster.reset	Đặt lại
+pptx.clip.trim	Cắt
+pptx.clip.trim.none	Không viền
+pptx.clip.trim.start-1s	Cắt 1 giây đầu tiên
+pptx.clip.trim.start-2s	Cắt 2 giây đầu tiên
+pptx.clip.trim.start-5s	Cắt 5 giây đầu tiên
+pptx.clip.trim.first-5s	Chỉ 5 giây đầu tiên
+pptx.clip.trim.first-10s	Chỉ 10 giây đầu tiên
+pptx.clip.fade	Mờ dần
+pptx.clip.fade-in	Làm mờ dần
+pptx.clip.fade-out	Mờ dần
+pptx.clip.fade.none	Không
+pptx.clip.fade.05s	0,5 giây
+pptx.clip.fade.1s	1.0 giây
+pptx.clip.fade.2s	2.0 giây
+pptx.clip.bookmarks	Dấu trang
+pptx.clip.bookmark.add	Thêm dấu trang
+pptx.clip.bookmark.clear	Xóa tất cả dấu trang
+pptx.video.styles	Kiểu video
+pptx.video.shape	Hình dạng video
+pptx.video.effects	Hiệu ứng video
+pptx.video.style.none	Không có kiểu dáng
+pptx.video.style.simple-white	Khung đơn giản, màu trắng
+pptx.video.style.simple-black	Khung đơn giản, màu đen
+pptx.video.style.rounded	Hình chữ nhật tròn
+pptx.video.style.rounded-frame	Khung tròn
+pptx.video.style.shadow	Bóng đổ
+pptx.video.style.reflection	Phản chiếu
+pptx.video.style.rounded-reflection	Được làm tròn với sự phản chiếu
+pptx.video.style.rounded-shadow	Làm tròn với bóng
+pptx.video.style.soft-edge	Cạnh mềm
+pptx.video.reset-effects	Đặt lại video
+pptx.insert.wordart	WordArt
+pptx.insert.wordart-styles	Kiểu WordArt
+pptx.text.warp	Biến đổi
+pptx.text.wordart-styles	Kiểu WordArt
+pptx.wordart.style1	Tô màu: Đen, Văn bản 1
+pptx.wordart.style2	Tô màu: Xanh lam, Dấu 1, Bóng
+pptx.wordart.style3	Tô màu: Cam, Dấu 2, Viền ngoài
+pptx.wordart.style4	Tô màu: Trắng, Viền: Đen
+pptx.wordart.style5	Tô màu: Vàng, Bóng
+pptx.wordart.style6	Tô màu: Xanh lam, Viền ngoài: Trắng, Bóng
+pptx.text.warp.none	Không biến đổi
+pptx.text.warp.arch-up	Vòm lên
+pptx.text.warp.arch-down	Vòm xuống
+pptx.text.warp.circle	Vòng tròn
+pptx.text.warp.button	Nút
+pptx.text.warp.curve-up	Đường cong lên
+pptx.text.warp.curve-down	Đường cong xuống
+pptx.text.warp.wave1	Sóng 1
+pptx.text.warp.wave2	Sóng 2
+pptx.text.warp.double-wave1	Sóng đôi 1
+pptx.text.warp.inflate	Thổi phồng
+pptx.text.warp.deflate	Xì hơi
+pptx.text.warp.stop	Dừng lại
+pptx.text.warp.triangle	Tam giác
+pptx.text.warp.triangle-inverted	Tam giác ngược
+pptx.text.warp.chevron	Chevron
+pptx.text.warp.chevron-inverted	Chữ V đảo ngược
+pptx.text.warp.fade-right	Làm mờ bên phải
+pptx.text.warp.fade-left	Phai sang trái
+pptx.text.warp.fade-up	Làm mờ dần
+pptx.text.warp.fade-down	Giảm dần
+pptx.insert.screenshot	Ảnh chụp màn hình
+pptx.insert.screenshot.available-windows	Có sẵn Windows
+pptx.insert.screenshot.clipping	Cắt màn hình…
+pptx.insert.screenshot.clipboard	Ảnh chụp màn hình từ Clipboard
+pptx.insert.icon	Biểu tượng…
+pptx.icon-category.arrows	Mũi tên & Điều hướng
+pptx.icon-category.business	Kinh doanh & Văn phòng
+pptx.icon-category.media	Truyền thông & Truyền thông
+pptx.icon-category.symbols	Biểu tượng & Trạng thái
+pptx.icon.arrow-right	Mũi tên phải
+pptx.icon.arrow-left	Mũi tên trái
+pptx.icon.arrow-up	Mũi tên lên
+pptx.icon.arrow-down	Mũi tên xuống
+pptx.icon.arrow-right-alt	Mũi tên phải (Mỏng)
+pptx.icon.turn-right	Rẽ phải
+pptx.icon.swap-horiz	Hoán đổi theo chiều ngang
+pptx.icon.document	Tài liệu
+pptx.icon.folder	Thư mục
+pptx.icon.chart	Biểu đồ
+pptx.icon.table	Bảng
+pptx.icon.bar-chart	Biểu đồ thanh
+pptx.icon.schedule	Lịch trình
+pptx.icon.edit	Chỉnh sửa
+pptx.icon.save	Lưu
+pptx.icon.print	In
+pptx.icon.search	Tìm kiếm
+pptx.icon.image	Hình ảnh
+pptx.icon.movie	Phim
+pptx.icon.music	Âm nhạc
+pptx.icon.camera	Máy ảnh
+pptx.icon.play	Chơi
+pptx.icon.link	Liên kết
+pptx.icon.globe	Quả cầu
+pptx.icon.chat	Bong bóng trò chuyện
+pptx.icon.presentation	Bản trình bày
+pptx.icon.check	Kiểm tra
+pptx.icon.close	Đóng
+pptx.icon.add	Thêm
+pptx.icon.info	Thông tin
+pptx.icon.help	Trợ giúp
+pptx.icon.settings	Cài đặt
+pptx.icon.palette	Bảng màu
+pptx.icon.lock	Khóa
+pptx.icon.sparkle	Lấp lánh
+pptx.icon.badge	Huy hiệu
+slideshow.ink.title	Chú thích bằng mực
+slideshow.ink.prompt	Bạn có muốn giữ lại chú thích viết tay của mình không?
+slideshow.ink.keep	Giữ
+slideshow.ink.discard	Loại bỏ
+pptx.insert.zoom	Thu phóng
+pptx.insert.slide-zoom	Thu phóng trượt…
+pptx.insert.section-zoom	Thu phóng phần…
+pptx.zoom.dialog.title	Chèn thu phóng slide
+pptx.zoom.dialog.prompt	Chọn slide muốn phóng to trên slide hiện tại
+pptx.zoom.section.dialog.title	Chèn phần thu phóng
+pptx.zoom.section.dialog.prompt	Chọn phần muốn phóng to trên slide hiện tại
+pptx.zoom.summary.dialog.title	Chèn thu phóng tóm tắt
+pptx.zoom.summary.dialog.prompt	Chọn các slide để đưa vào Summary Zoom
+pptx.insert.summary-zoom	Thu phóng tóm tắt...
+pptx.zoom.insert	Chèn
+pptx.zoom.cancel	Hủy
+pptx.zoom.return-to-zoom	Quay lại thu phóng
+pptx.zoom.change-image	Thay đổi hình ảnh thu phóng...
+pptx.zoom.reset-image	Đặt lại hình ảnh thu phóng
+pptx.zoom.background	Thu phóng nền
+pptx.zoom.duration	Thời lượng
+pptx.zoom.duration-500	0,50 giây
+pptx.zoom.duration-1000	1,00 giây
+pptx.zoom.duration-1500	1,50 giây
+pptx.zoom.duration-2000	2,00 giây
+pptx.zoom.duration-2500	2,50 giây
+pptx.chrome.radar	Ra-đa
+pptx.chrome.filled-radar	Radar đầy
+pptx.compat.recheck	Kiểm tra lại
+pptx.compat.summary-hint	Kiểm tra các tính năng không được hỗ trợ bởi các phiên bản PowerPoint trước đó.
+pptx.compat.no-issues	Không tìm thấy vấn đề tương thích.
+pptx.compat.clean-desc	Bản trình bày này hoàn toàn tương thích với các phiên bản trước của PowerPoint.
+pptx.compat.significant-loss	Mất chức năng đáng kể
+pptx.compat.minor-loss	Mất độ trung thực nhẹ
+pptx.compat.media-title	Phương tiện được liên kết (Video/Âm thanh)
+pptx.compat.media-desc	Phương tiện sẽ không phát trên máy tính không có tệp được liên kết.Nhúng nó để mang nó theo bài thuyết trình.
+pptx.compat.svg-title	Đồ họa SVG
+pptx.compat.svg-desc	Hình ảnh SVG không được hỗ trợ trong PowerPoint 2016 trở về trước và sẽ được chuyển đổi thành hình ảnh raster hoặc bị mất.
+pptx.compat.advanced-chart-title	Loại biểu đồ hiện đại
+pptx.compat.advanced-chart-desc	Không thể chỉnh sửa các biểu đồ này trong các phiên bản trước của PowerPoint và sẽ hiển thị dưới dạng hình ảnh tĩnh.
+pptx.compat.text-warp-title	Chuyển đổi văn bản WordArt
+pptx.compat.text-warp-desc	Chuyển đổi văn bản sẽ được chuyển đổi thành hiệu ứng văn bản tiêu chuẩn trong các phiên bản trước.
+pptx.compat.cust-geom-title	Hình học tùy chỉnh
+pptx.compat.cust-geom-desc	Đường dẫn hình dạng tùy chỉnh có thể gần đúng hoặc không thể chỉnh sửa trong các phiên bản trước.
+pptx.compat.effects-title	Hiệu ứng hình ảnh nâng cao (Phản chiếu/Cạnh mềm/Vát cạnh)
+pptx.compat.effects-desc	Những hiệu ứng hình ảnh này sẽ được đơn giản hóa hoặc loại bỏ trong các phiên bản trước.
+pptx.clip.captions	Chú thích
+pptx.clip.caption.add	Chèn chú thích…
+pptx.clip.caption.clear	Xóa tất cả chú thích
+pptx.autorecover-settings	Cài đặt Tự động Phục hồi…
+pptx.recover-unsaved	Khôi phục bản trình bày chưa được lưu…
+pptx.autorecover.settings-title	Cài đặt Tự động Phục hồi
+pptx.autorecover.section-general	Cài đặt chung
+pptx.autorecover.enable-label	Lưu thông tin AutoRecover mỗi lần
+pptx.autorecover.minutes-label	phút (1-120)
+pptx.autorecover.keep-unsaved-label	Giữ phiên bản AutoRecovered cuối cùng nếu tôi đóng mà không lưu
+pptx.autorecover.location-label	Vị trí tệp Tự động Phục hồi
+pptx.autorecover.reset-location-btn	Đặt lại về mặc định
+pptx.autorecover.section-presentation	Ngoại lệ trong bản trình bày
+pptx.autorecover.disable-presentation-label	Chỉ tắt Tự động phục hồi cho bản trình bày này
+pptx.autorecover.save-now-btn	Lưu ảnh chụp nhanh Tự động phục hồi ngay bây giờ
+pptx.autorecover.cancel	Hủy
+pptx.autorecover.save-btn	Lưu cài đặt
+pptx.autorecover.saved-msg	Đã lưu cài đặt Tự động phục hồi
+pptx.autorecover.now-done	Đã lưu ảnh chụp nhanh Tự động Phục hồi
+pptx.autorecover.now-failed	Không thể lưu ảnh chụp nhanh Tự động Phục hồi
+pptx.autorecover.error-interval	Khoảng thời gian phải từ 1 đến 120 phút
+pptx.autorecover.error-path	Không tạo được thư mục đã chỉ định
+pptx.autorecover.banner-title	TRÌNH BÀY ĐƯỢC PHỤC HỒI
+pptx.autorecover.banner-desc	Đây là phiên bản AutoRecovered chưa được lưu.Vui lòng lưu nó dưới dạng một tập tin mới để giữ những thay đổi của bạn.
+pptx.autorecover.save-as	Lưu thành…
+pptx.autorecover.discard	Đóng
+pptx.recover.panel-title	Khôi phục bài thuyết trình chưa được lưu
+pptx.recover.empty	Không tìm thấy bản trình bày Tự động phục hồi nào
+pptx.recover.refresh-btn	Làm mới
+pptx.recover.open-btn	Mở
+pptx.recover.delete-btn	Xóa
+pptx.recover.opened-status	Đã mở bản trình bày được khôi phục
+pptx.recover.open-failed	Không mở được tệp
+pptx.recover.delete-done	Tệp khôi phục đã bị xóa
+pptx.recover.delete-failed	Không xóa được tệp khôi phục
+pptx.layout.rename	Đổi tên bố cục…
+pptx.layout.duplicate	Bố cục trùng lặp
+pptx.layout-panel.layout-not-found	Không tìm thấy bố cục
+pptx.misc.layout-name	Tên bố cục
+pptx.layout-panel.copy-name	Bản sao của {name}
+pptx.layout.masters	Quản lý bản cái slide
+pptx.layout.master.rename	Đổi tên chủ…
+pptx.layout.master.duplicate	Bản sao chính
+pptx.layout.master.remove	Xóa chủ
+pptx.print-panel.slides-print	Trang trình bày để in
+pptx.print-panel.current-slide	Trang trình bày hiện tại
+pptx.print-panel.custom-range	Phạm vi tùy chỉnh
+pptx.print-panel.slides-placeholder	ví dụ:1,3,5-8
+pptx.print-panel.full-page-slides	Trang trình bày toàn trang
+pptx.print-panel.handouts-n-slides-per-page	Tài liệu phát tay ({n} Trang trình bày trên mỗi trang)
+pptx.print-panel.color	Màu
+pptx.print-panel.grayscale	Thang màu xám
+pptx.print-panel.pure-black-white	Đen và Trắng thuần khiết
+pptx.print-panel.frame-slides	Khung trượt
+pptx.print-panel.print	In
+pptx.print-panel.enter-slides-like-1-3	Nhập slide như 1,3,5-8, từ 1 đến {n}
+pptx.merge	Hợp nhất các hình dạng
+pptx.merge.union	Liên minh
+pptx.merge.combine	Kết hợp
+pptx.merge.fragment	Mảnh vỡ
+pptx.merge.intersect	Giao nhau
+pptx.merge.subtract	Trừ
+pptx.notes-header-footer	Ghi chú Đầu trang và Chân trang…
+pptx.notes-marks-panel.notes-header-footer	Ghi chú Đầu trang và Chân trang
+pptx.edit-points	Chỉnh sửa điểm
+pptx.picture.compress	Nén ảnh…
+pptx.compress.compression-options	Tùy chọn nén
+pptx.compress.delete-cropped-areas-pictures	Xóa vùng ảnh đã cắt
+pptx.compress.apply-only-selected-pictures	Chỉ áp dụng cho các ảnh đã chọn
+pptx.compress.resolution	Độ phân giải
+pptx.compress.print-220-ppi	In (220 ppi)
+pptx.compress.web-150-ppi	Web (150 ppi)
+pptx.compress.e-mail-96-ppi	Email (96 ppi)
+pptx.compress.compress-pictures	Nén ảnh
+pptx.compress.no-pictures-can-made-smaller	Không có hình ảnh nào có thể nhỏ hơn
+pptx.compress.compressed-n-picture-s-before	(Các) ảnh {n} đã nén ({before} KB thành {after} KB)
+transition.morph	Biến đổi
+transition.dir.by-object	Đối tượng
+transition.dir.by-word	Từ ngữ
+transition.dir.by-char	Nhân vật
+pptx.video-link	Video (Liên kết tới tệp)…
+pptx.audio-link	Âm thanh (Liên kết tới tệp)…
+pptx.clips.linked-file-was-not-found	Không tìm thấy tệp được liên kết: {path}
+pptx.clips.linking-file-not-available-here	Liên kết tới tệp không có sẵn ở đây
+pptx.spelling.check	Chính tả…
+pptx.autocorrect-options	Tùy chọn Tự động Sửa…
+pptx.math.title	Phương trình
+pptx.math.hint	Nhập phương trình ở dạng tuyến tính (UnicodeMath) hoặc LaTeX (ví dụ: a/b, \frac{a}{b}, x^2, \sqrt{x+1}, \sum_{i=1}^n x)
+pptx.math.insert	Chèn
+pptx.ink.pen	Bút
+pptx.ink.pencil	Bút chì
+pptx.ink.highlighter	Bút tô sáng
+pptx.ink.eraser	Tẩy
+pptx.ink.ruler	Thước kẻ
+pptx.ink.ruler-angle	Góc
+pptx.ink.ruler-length	Chiều dài
+pptx.ink.ruler-level	Cấp độ
+pptx.ink.replay	Phát lại
+pptx.ink.replayed	Bộ hoạt ảnh phát lại mực
+pptx.ink.to-shape	Mực để tạo hình
+pptx.ink.to-text	Viết tay thành văn bản
+pptx.ink.to-math	Viết mực cho toán học
+pptx.ink.message.converted-text	Chuyển đổi mực thành văn bản
+pptx.ink.message.converted-math	Chuyển đổi mực thành toán
+pptx.spelling-panel.spelling	Chính tả
+pptx.spelling-panel.suggestions	Gợi ý
+pptx.spelling-panel.no-suggestions	Không có đề xuất
+pptx.spelling-panel.change-all	Thay đổi tất cả
+pptx.spelling-panel.ignore	Bỏ qua
+pptx.spelling-panel.ignore-all	Bỏ qua tất cả
+pptx.spelling-panel.add-dictionary	Thêm vào từ điển
+pptx.spelling-panel.spell-checking-not-available	Kiểm tra chính tả không khả dụng trong môi trường này
+pptx.spelling-panel.no-spelling-errors-found	Không tìm thấy lỗi chính tả
+pptx.print-panel.landscape-handouts	Tài liệu phong cảnh
+pptx.print-panel.vertical-order-handouts	Bài tập theo thứ tự dọc
+pptx.master-view	Trang chiếu cái
+pptx.master-view.slide-master	Trang chiếu cái
+pptx.master-view.master-document-cannot-edited-yet	Chưa thể chỉnh sửa bản gốc của tài liệu này
+pptx.master-view.there-no-slide-master	Không có slide master
+pptx.master-view.slide-master-view-undo-history	Chế độ xem Slide Master: lịch sử hoàn tác sẽ bị xóa khi bạn đóng nó
+pptx.master-view.slide-master-name	Trình chiếu chính: {name}
+pptx.master-view.close-master-view	Đóng chế độ xem chính
+pptx.master-view.master-could-not-saved-error	Không thể lưu bản gốc: {error}
+pptx.master-view.slide-master-view-closed-undo	Đã đóng chế độ xem Slide Master (lịch sử hoàn tác đã bị xóa)
+pptx.misc.close-slide-master-view-before	Đóng chế độ xem Slide Master trước khi lưu
+pptx.master-view.size-pt	Cỡ
+pptx.master-view.color-rrggbb	Màu sắc (RRGGBB)
+pptx.master-view.text-styles	Kiểu văn bản
+pptx.master-view.body	Thân máy
+pptx.master-view.level	Cấp độ
+pptx.master-view.apply-style	Áp dụng kiểu này
+pptx.notes-format	Định dạng văn bản ghi chú
+pptx.notes-format.notes-document-cannot-formatted	Chưa thể định dạng ghi chú của tài liệu này
+pptx.notes-format.notes-formatting-undo-history	Định dạng ghi chú: lịch sử hoàn tác sẽ bị xóa khi bạn đóng nó
+pptx.notes-format.notes-could-not-saved-error	Không thể lưu ghi chú: {error}
+pptx.notes-format.notes-formatting-closed-undo	Đã đóng định dạng ghi chú (lịch sử hoàn tác đã bị xóa)
+pptx.notes-format.select-notes-text-set-bold	Chọn văn bản ghi chú và đặt đậm, màu sắc, kích thước, dấu đầu dòng, v.v. giống như bạn thực hiện đối với văn bản trang chiếu.
+pptx.notes-format.notes-formatting	Định dạng ghi chú
+pptx.notes-format.close-notes-formatting	Thoát chế độ định dạng
+pptx.notes.edit-notes-formatting	Chỉnh sửa định dạng ghi chú
+pptx.animation.path.custom	Đường dẫn tùy chỉnh
+pptx.path-draw.custom-path-click-slide-place	Đường dẫn tùy chỉnh: nhấp vào slide để đặt điểm;nhấp đúp hoặc nhấn Enter để hoàn tất (Hủy Esc)
+pptx.smartart-to-shapes	Chuyển đổi SmartArt thành hình dạng
+pptx.smartart.smartart-has-parts-cannot	SmartArt này có những phần không thể chuyển đổi thành hình dạng
+pptx.animation.build	Hoạt hình văn bản
+pptx.animation.build.whole	Là một đối tượng
+pptx.animation.build.paragraph	Theo đoạn văn
+pptx.handout-master	Bản cái phân phát
+pptx.notes-format.handout-master-undo-history	Bản phân phát chính: lịch sử hoàn tác sẽ bị xóa khi bạn đóng nó
+pptx.notes-format.handout-master-closed-undo-history	Bản phân phát chính đã đóng (lịch sử hoàn tác đã bị xóa)
+pptx.notes-format.move-resize-boxes-set-size	Di chuyển và thay đổi kích thước các hộp, đồng thời đặt kích thước, màu sắc và căn chỉnh văn bản của chúng (tiêu đề trên cùng bên trái, ngày trên cùng bên phải, chân trang dưới cùng bên trái, số trang dưới cùng bên phải).Tài liệu in sử dụng chúng.
+pptx.notes-format.close-handout-master	Thoát chế độ định dạng
+pptx.notes-format.handout-master	Bản cái phân phát
+pptx.print-panel.notes-pages-1-slide-its	Trang ghi chú (1 slide với ghi chú trên mỗi trang)
+pptx.modify-password	Mật khẩu để sửa đổi…
+pptx.infobar.modify.title	Mật khẩu cần sửa đổi
+pptx.infobar.modify.message	Tệp này được bảo vệ bằng mật khẩu để sửa đổi.Nhập mật khẩu để chỉnh sửa nó.
+pptx.infobar.modify.unlock	Nhập mật khẩu để chỉnh sửa…
+pptx.modify-password.password-modify-uses-method-not	Mật khẩu này để sửa đổi sử dụng phương thức không được hỗ trợ
+pptx.modify-password.password-information-file-damaged	Thông tin mật khẩu trong file bị hỏng
+pptx.modify-password.password-was-accepted-you-can	Mật khẩu đã được chấp nhận.Bạn có thể chỉnh sửa ngay bây giờ
+pptx.modify-password.password-modify-set-goes-into	Mật khẩu để sửa đổi đã đặt (nó sẽ đi vào tệp khi bạn lưu)
+pptx.modify-password.password-modify-removed	Đã xóa mật khẩu để sửa đổi
+pptx.password-window.enter-password-modify	Nhập mật khẩu để sửa đổi
+pptx.password-window.set-password-modify	Đặt mật khẩu để sửa đổi
+pptx.password-window.password-needed-edit-file	Mật khẩu cần thiết để chỉnh sửa file
+pptx.password-window.password-needed-edit-file-2	Cần có mật khẩu để chỉnh sửa tệp này
+pptx.password-window.open-read-only	Chỉ mở và đọc
+pptx.password-window.remove-password-modify	&Xóa mật khẩu để sửa đổi
+pptx.insert-chart.waterfall	Thác nước
+pptx.insert-chart.histogram	Biểu đồ
+pptx.insert-chart.pareto	Pareto
+pptx.insert-chart.funnel	Phễu
+table.cell-size	Kích thước ô…
+pptx.cell-size-panel.row-height-cm	Chiều cao hàng
+pptx.cell-size-panel.column-width-cm	Chiều rộng cột
+pptx.cell-size-panel.cell-size	Kích thước ô
+pptx.cell-size-panel.height-width-must-numbers-0	Chiều cao và chiều rộng phải là các số từ 0,25 đến 1584 cm
+pptx.align.to-slide	Căn chỉnh cho slide
+pptx.autorecover.wasm-save-unsupported	Tính năng lưu Tự động Phục hồi không có sẵn trong phiên bản web.
+color.palette.theme	Màu chủ đề
+color.palette.standard	Màu chuẩn
+color.palette.recent	Màu sắc gần đây
+color.theme.bg1	Nền 1
+color.theme.text1	Văn bản 1
+color.theme.bg2	Nền 2
+color.theme.text2	Văn bản 2
+color.theme.accent1	Dấu 1
+color.theme.accent2	Dấu 2
+color.theme.accent3	Dấu 3
+color.theme.accent4	Dấu 4
+color.theme.accent5	Dấu 5
+color.theme.accent6	Dấu 6
+color.theme.lighter	{name}, Bật lửa {n}%
+color.theme.darker	{name}, {n} đậm hơn
+_pptx.title-value	Tiêu đề: {value}
+_pptx.author-value	Tác giả: {value}
+_pptx.subject-value	Chủ đề: {value}
+_pptx.keywords-value	Từ khóa: {value}
+_pptx.comments-value	Nhận xét: {value}
+_pptx.category-value	Danh mục: {value}
+_pptx.manager-value	Người quản lý: {value}
+_pptx.company-value	Công ty: {value}
+_pptx.last-modified-by-value	Sửa đổi lần cuối bởi: {value}
+_pptx.custom-properties-count	Thuộc tính tùy chỉnh ({count})
+_pptx.found-details	Đã tìm thấy: {details}
+_pptx.count-comments-found	Đã tìm thấy nhận xét {count}
+_pptx.speaker-notes-found-on-count-slides	Ghi chú của diễn giả được tìm thấy trên các slide {count}
+_pptx.count-hidden-slides-found	Đã tìm thấy các slide ẩn {count}
+_pptx.count-off-slide-objects-found	Đã tìm thấy đối tượng trượt {count}
+_pptx.series-number	Dòng {number}
+_pptx.hex-width-pt-dash	#{hex}, {width} pt{dash}
+_pptx.count-slides	(trang trình bày {count})
+_pptx.shape-n	Hình dạng {n}
+_pptx.n-times	🔁{n} Lần
+_pptx.start-s-end-s	{start}s–{end}s
+_pptx.value-s	{value}s
+_pptx.on-click-name	⚡️ Khi nhấp chuột: {name}
+_pptx.on-bookmark-bookmark	🔖 Trên Dấu trang: {bookmark}
+_pptx.recovered-file-name	[Đã phục hồi] {file_name}
+_pptx.slide-slide-num-missing-slide-title	Slide {slide_num}: Thiếu tiêu đề slide
+_pptx.slide-slide-num-missing-alternative-text-shape-n	Slide {slide_num}: Thiếu văn bản thay thế ({shape_name})
+_pptx.slide-slide-num-media-is-missing-captions-shape	Slide {slide_num}: Phương tiện thiếu chú thích ({shape_name})
+_pptx.slide-slide-num-table-header-row-is-not-set	Slide {slide_num}: Hàng tiêu đề bảng chưa được đặt
+_pptx.slide-slide-num-use-descriptive-link-text-displa	Slide {slide_num}: Sử dụng văn bản liên kết mô tả ({display_label})
+_pptx.slide-slide-num-text-contrast-is-insufficient-sh	Slide {slide_num}: Độ tương phản văn bản không đủ ({shape_name})
+_pptx.the-contrast-between-the-text-color-text-and-the	Độ tương phản giữa màu văn bản (#{text}) và màu nền (#{background}) thấp ({ratio}:1; khuyến nghị {recommended}:1 trở lên), do đó văn bản có thể khó đọc.Điều chỉnh văn bản hoặc màu nền.
+_pptx.slide-slide-num-check-the-reading-order	Slide {slide_num}: Kiểm tra thứ tự đọc
+_pptx.slide-slide-num-duplicate-slide-title-title	Slide {slide_num}: Tiêu đề slide trùng lặp ({title})
+_pptx.checked-again-count-issues	Đã kiểm tra lại: Sự cố {count}
+_pptx.slide-slide-num-shape-name	Trượt {slide_num} - {shape_name}
+_pptx.group-n	Nhóm {n}
+_pptx.name-text	{name}: {text}
+_pptx.caption-track-language	Tiếng Anh
+_pptx.caption-template	WEBVTT\n\n1\n00:00:00.000 --> 00:00:05.000\n[Chú thích]
+_pptx.stop	Dừng lại
+_pptx.timeline	Dòng thời gian
+_pptx.with-previous	Với phần trước
+_pptx.after-previous	Sau phần trước
+_pptx.entrance	Lối vào
+_pptx.emphasis	Nhấn mạnh
+_pptx.exit	Thoát
+_pptx.motion-path	Đường chuyển động
+_pptx.once	Một lần
+_pptx.until-next-click	🔁 Cho đến lần nhấp tiếp theo
+_pptx.until-end-of-slide	🔁 Cho đến khi kết thúc slide
+_pptx.reverse	↩️ Đảo ngược
+_pptx.none	↩️ Không có
+_pptx.rewind	⏪ Tua lại
+_pptx.none-2	⏪ Không có
+_pptx.both	🌊 Cả hai
+_pptx.start	🌊 Bắt đầu
+_pptx.end	🌊 Kết thúc
+_pptx.constant	🌊 Hằng số
+_pptx.hold	⏹️ Giữ
+_pptx.hide	👻 Ẩn
+_pptx.dim	🔅 Mờ
+_pptx.hide-on-next-click	⏭️ Ẩn khi nhấp chuột tiếp theo
+_pptx.time	Thời gian
+_pptx.delay	Độ trễ
+_pptx.direction	Hướng
+_pptx.smooth-start	✓ Khởi đầu suôn sẻ
+_pptx.smooth-end	✓ Kết thúc mượt mà
+_pptx.auto-reverse	✓ Tự động đảo ngược
+_pptx.auto-reverse-2	Tự động đảo ngược
+_pptx.don-t-hide	Tiếp tục hiển thị
+_pptx.dim-2	Mờ
+_pptx.after-animation	Sau hoạt ảnh
+_pptx.dim-color	Màu mờ
+_pptx.with-previous-2	Với phần trước
+_pptx.after-previous-2	Sau phần trước
+_pptx.duration	Thời lượng
+_pptx.2-times	2 lần
+_pptx.3-times	3 lần
+_pptx.5-times	5 lần
+_pptx.10-times	10 lần
+_pptx.multiple-times	Nhiều lần
+_pptx.repeat	Lặp lại
+_pptx.rewind-when-done-playing	✓ Tua lại khi chơi xong
+_pptx.rewind-when-done-playing-2	Tua lại khi chơi xong
+_pptx.normal-click-or-auto	Bình thường (Click hoặc Auto)
+_pptx.trigger-2	Trình kích hoạt
+_pptx.clear	Xóa
+_pptx.give-each-slide-a-title-so-screen-reader-users-c	Đặt tiêu đề cho mỗi trang chiếu để người dùng trình đọc màn hình có thể di chuyển giữa các trang chiếu.
+_pptx.add-alternative-text-so-people-with-low-vision-c	Thêm văn bản thay thế để những người có thị lực kém có thể hiểu được hình ảnh và biểu đồ hoặc đánh dấu chúng là trang trí.
+_pptx.add-closed-captions-webvtt-so-people-who-are-dea	Thêm phụ đề chi tiết (WebVTT) để những người khiếm thính, lãng tai hoặc không phát được âm thanh có thể theo dõi nội dung.
+_pptx.add-alternative-text-to-the-shape-or-mark-it-as	Thêm văn bản thay thế vào hình hoặc đánh dấu nó là trang trí.
+_pptx.turn-on-the-header-row-option-so-screen-readers	Bật tùy chọn Hàng tiêu đề để trình đọc màn hình có thể xác định nội dung cột của bảng.
+_pptx.instead-of-showing-a-url-or-using-general-phrase	Thay vì hiển thị URL hoặc sử dụng các cụm từ chung chung như “nhấp vào đây”, hãy viết văn bản mô tả nội dung hoặc mục đích được liên kết.
+_pptx.give-each-slide-a-unique-title-such-as-a-number	Đặt cho mỗi trang chiếu một tiêu đề duy nhất, chẳng hạn như số hoặc phụ đề, để người dùng trình đọc màn hình có thể phân biệt các trang chiếu.
+_pptx.insert-table	Chèn bảng
+_pptx.insert-chart	Chèn biểu đồ
+_pptx.insert-picture	Chèn ảnh
+_pptx.insert-video	Chèn Video
+_pptx.drag-to-draw-a-line-shift-for-45-steps-esc-to-ca	Kéo để vẽ đường thẳng (Shift trong các bước 45°, Esc để hủy)
+_pptx.drag-to-draw-an-elbow-connector-esc-to-cancel	Kéo để vẽ đầu nối khuỷu (Esc để hủy)
+_pptx.drag-to-draw-a-curved-connector-esc-to-cancel	Kéo để vẽ đầu nối cong (Esc để hủy)
+_pptx.drag-to-draw-freehand-esc-to-cancel	Kéo để vẽ tự do (Esc để hủy)
+_pptx.wordart-default-text	Văn bản của bạn ở đây
+_pptx.slide-n	Trượt {n}
+_pptx.poster-image	Hình ảnh áp phích
+_pptx.kind-background	Nền {kind}
+_pptx.slide-n-of-total	Trượt {n} của {total}
+_pptx.left-indent-pt	Thụt lề trái
+_pptx.outer-shadow-count-shapes	Bóng bên ngoài (hình dạng {count})
+_pptx.100	100%
+_pptx.items	vật phẩm
+_pptx.kind-count-shapes	{kind} (hình dạng {count})
+_pptx.return-to-normal-view	Trở về chế độ xem bình thường
+_pptx.first-line-indent-pt	Thụt lề dòng đầu tiên
+_pptx.custom-show	Hiển thị tùy chỉnh
+_pptx.add-captions	Thêm chú thích
+_pptx.n-of-total	{n} của {total}
+_pptx.speaker-notes	Ghi chú diễn giả
+_pptx.paragraph-line-spacing-spacing-indentation	Đoạn văn (Dãn cách dòng, Giãn cách, Thụt lề)
+_pptx.this-file-is-not-a-picture	Tệp này không phải là hình ảnh.
+_pptx.glow-count-shapes	Phát sáng (hình dạng {count})
+_pptx.can-t-save	Không thể lưu.
+_pptx.enter-valid-values-in-points-for-line-spacing-pa	Nhập các giá trị hợp lệ vào các điểm cho khoảng cách dòng, khoảng cách đoạn hoặc thụt lề.
+_pptx.replace-fonts	Thay thế phông chữ
+_pptx.no-custom-shows-have-been-defined	(Không có chương trình tùy chỉnh nào được xác định.)
+pptx.master-view.placeholder.insert	Chèn phần giữ chỗ
+pptx.master-view.placeholder.title	Tiêu đề
+pptx.master-view.placeholder.text	Văn bản
+pptx.master-view.placeholder.content	Nội dung
+pptx.master-view.placeholder.picture	Ảnh
+pptx.master-view.placeholder.chart	Biểu đồ
+pptx.master-view.placeholder.table	Bảng
+pptx.master-view.placeholder.media	Phương tiện
+pptx.notes-master	Bản cái ghi chú
+pptx.notes-format.notes-master-undo-history	Notes Master: lịch sử hoàn tác sẽ bị xóa khi bạn đóng nó
+pptx.notes-format.notes-master-closed-undo-history	Notes Master đã đóng (lịch sử hoàn tác đã bị xóa)
+pptx.notes-format.notes-master-help	Di chuyển và thay đổi kích thước các hộp hình ảnh slide, ghi chú, tiêu đề, ngày tháng, chân trang và số trang, đồng thời thay đổi định dạng văn bản của chúng.Kiểu văn bản của ghi chú theo cấp độ không thay đổi
+pptx.notes-format.close-notes-master	Thoát chế độ định dạng
+pptx.notes-format.notes-master	Bản cái ghi chú
+pptx.slideshow.notes-smaller	Văn bản nhỏ hơn
+pptx.slideshow.notes-larger	Văn bản lớn hơn
+pptx.slideshow.teleprompter	Máy nhắc chữ từ xa
+pptx.slideshow.teleprompter-speed	{n} điểm/giây
+pptx.edit-points.smooth	Điểm mượt mà
+pptx.edit-points.straight	Điểm thẳng
+pptx.edit-points.corner	Điểm góc
+pptx.insert-chart.box-whisker	Hộp và râu
+pptx.insert-chart.treemap	Sơ đồ dạng cây
+pptx.insert-chart.sunburst	Ánh nắng mặt trời
+pptx.print-panel.outline	Outline (tiêu đề và nội dung của slide)
+pptx.animation.build.word	Bằng lời nói
+pptx.animation.build.letter	Bằng thư
+pptx.chart.ex.own-color	Màu sắc riêng của biểu đồ
+pptx.chart.ex.increase	Tăng
+pptx.chart.ex.decrease	Giảm
+pptx.chart.ex.total	Tổng cộng
+pptx.math.insert-inline	Chèn nội tuyến (ở cuối văn bản của hình đã chọn)
+pptx.math.format-unicodemath	UnicodeMath
+pptx.math.format-latex	LaTeX
+pptx.math.copy-latex	Sao chép LaTeX
+pptx.math.copy-selection-latex	Sao chép phương trình dưới dạng LaTeX
+pptx.math.latex-copied	LaTeX được sao chép vào bảng nhớ tạm
+pptx.color-mode	Màu sắc/Thang độ xám
+pptx.view.color	Màu
+pptx.view.grayscale	Thang màu xám
+pptx.view.high-contrast	Đen và Trắng
+pptx.accessibility-panel.high-contrast	Chế độ xem tương phản cao
+pptx.accessibility-panel.color-view	Xem màu
+pptx.ink.effects	Hiệu ứng
+pptx.ink.custom-color	Màu tùy chỉnh
+pptx.ink.effect.rainbow	Cầu vồng
+pptx.ink.effect.galaxy	Thiên hà
+pptx.ink.effect.lava	Dung nham
+pptx.ink.effect.ocean	Đại dương
+pptx.ink.effect.rose-gold	Vàng hồng
+pptx.ink.effect.gold	Vàng
+pptx.ink.effect.silver	Bạc
+pptx.ink.effect.bronze	Đồng
+pptx.replace-fonts.substitute	Đặt làm vật thay thế
+pptx.replace-fonts.substitute-success	Đặt phông chữ thay thế cho "{target}" thành "{substitute}"
+pptx.replace-fonts.substitute-removed	Đã xóa phông chữ thay thế cho "{target}"
+pptx.replace-fonts.substitutions-title	Thay thế phông chữ hoạt động
+pptx.replace-fonts.missing-fonts-title	Thiếu phông chữ (Khuyến nghị thay thế hoặc nhúng)
+pptx.replace-fonts.embedded-fonts-title	Phông chữ được nhúng trong tệp
+pptx.replace-fonts.embed-button	Phông chữ nhúng
+pptx.replace-fonts.embed-success	Đã nhúng phông chữ "{name}" vào bản trình bày
+pptx.replace-fonts.remove-embed	Xóa nhúng
+pptx.replace-fonts.remove-embed-success	Đã xóa phông chữ nhúng "{name}"
+pptx.photo-album	Album Ảnh...
+pptx.photo-album.title	Album Ảnh
+pptx.photo-album.pictures-in-album	Hình ảnh trong album
+pptx.photo-album.move-up	Di chuyển lên
+pptx.photo-album.move-down	Di chuyển xuống
+pptx.photo-album.remove	Loại bỏ
+pptx.photo-album.picture-options	Tùy chọn hình ảnh
+pptx.photo-album.bw-on	➡ Tất cả hình ảnh đen trắng
+pptx.photo-album.bw-off	Tất cả hình ảnh đen trắng
+pptx.photo-album.captions-on	➡ Chú thích bên dưới tất cả các hình ảnh
+pptx.photo-album.captions-off	Chú thích bên dưới tất cả các hình ảnh
+pptx.photo-album.album-layout	Bố cục album
+pptx.photo-album.layout.fit-to-slide	Vừa vặn để trượt
+pptx.photo-album.layout.1pic	1 hình
+pptx.photo-album.layout.2pic	2 hình
+pptx.photo-album.layout.4pic	4 ảnh
+pptx.photo-album.layout.1pic-title	1 ảnh kèm tiêu đề
+pptx.photo-album.layout.2pic-title	2 ảnh kèm tiêu đề
+pptx.photo-album.layout.4pic-title	4 ảnh kèm tiêu đề
+pptx.photo-album.frame-shape	Hình dạng khung
+pptx.photo-album.frame.rect	Hình chữ nhật
+pptx.photo-album.frame.round-rect	Hình chữ nhật tròn
+pptx.photo-album.frame.simple-white	Khung đơn giản, màu trắng
+pptx.photo-album.frame.simple-black	Khung đơn giản, màu đen
+pptx.photo-album.frame.compound-black	Khung hợp chất, màu đen
+pptx.photo-album.frame.center-shadow	Bóng trung tâm
+pptx.photo-album.frame.soft-edge	Cạnh mềm
+pptx.photo-album.create	Tạo
+pptx.photo-album.create-success	Album ảnh được tạo thành công
+pptx.photo-album.no-pictures	Thêm ảnh vào album trước.
+pptx.animation.chart-build	Hoạt ảnh biểu đồ
+pptx.animation.chart.whole	Là một đối tượng
+pptx.animation.chart.series	Theo dòng sản phẩm
+pptx.animation.chart.category	Theo danh mục
+pptx.animation.chart.series-el	Theo phần tử trong chuỗi
+pptx.animation.chart.category-el	Theo thành phần trong danh mục
+pptx.animation.chart.anim-bg	Bắt đầu bằng cách vẽ nền biểu đồ
+pptx.animation.dgm-build	Hoạt hình SmartArt
+pptx.animation.dgm.whole	Là một đối tượng
+pptx.animation.dgm.all	Tất cả cùng một lúc
+pptx.animation.dgm.one-by-one	Từng cái một
+pptx.animation.dgm.level-at-once	Lên cấp ngay lập tức
+pptx.animation.dgm.level-one-by-one	Cấp độ một
+pptx.insert.smartart.list	Danh sách khối cơ bản
+pptx.insert.smartart.vlist	Danh sách dấu đầu dòng dọc
+pptx.insert.smartart.process	Quy trình cơ bản
+pptx.insert.smartart.chevron	Mũi tên Chevron liên tục
+pptx.insert.smartart.cycle	Chu trình cơ bản
+pptx.insert.smartart.hierarchy	Sơ đồ tổ chức
+pptx.insert.smartart.relationship	Mối quan hệ cơ bản
+pptx.insert.smartart.matrix	Ma trận cơ bản
+pptx.insert.smartart.pyramid	Kim tự tháp cơ bản
+pptx.insert.smartart.picture	Danh sách điểm nhấn hình ảnh
+pptx.smartart.convert-text	Chuyển đổi sang SmartArt
+pptx.smartart.add-shape	Thêm mục vào SmartArt
+pptx.smartart.remove-shape	Xóa mục khỏi SmartArt
+pptx.smartart.add-assistant	Thêm trợ lý
+pptx.smartart.move-up	Di chuyển lên
+pptx.smartart.move-down	Di chuyển xuống
+pptx.smartart.promote	Quảng bá
+pptx.smartart.demote	Hạ cấp
+pptx.smartart.text-pane	Ngăn văn bản
+pptx.smartart.change-layout	Thay đổi bố cục
+pptx.smartart.layout.list	Danh sách khối cơ bản
+pptx.smartart.layout.vlist	Danh sách dấu đầu dòng dọc
+pptx.smartart.layout.process	Quy trình cơ bản
+pptx.smartart.layout.chevron	Mũi tên Chevron liên tục
+pptx.smartart.layout.cycle	Chu trình cơ bản
+pptx.smartart.layout.hierarchy	Sơ đồ tổ chức
+pptx.smartart.layout.relationship	Mối quan hệ cơ bản
+pptx.smartart.layout.matrix	Ma trận cơ bản
+pptx.smartart.layout.pyramid	Kim tự tháp cơ bản
+pptx.smartart.layout.picture	Danh sách điểm nhấn hình ảnh
+pptx.smartart.color	Thay đổi màu sắc
+pptx.smartart.color.colorful	Đầy màu sắc
+pptx.smartart.color.accent1	Dấu 1 (Xanh dương)
+pptx.smartart.color.accent2	Dấu 2 (Cam)
+pptx.smartart.color.accent3	Dấu 3 (Xanh lục)
+pptx.smartart.color.outline	Phác thảo
+pptx.review.compare	So sánh các bài thuyết trình…
+pptx.review.accept	Chấp nhận thay đổi
+pptx.review.accept-all	Chấp nhận mọi thay đổi
+pptx.review.reject	Từ chối thay đổi
+pptx.review.reject-all	Từ chối mọi thay đổi
+pptx.review.end-review	Đánh giá kết thúc
+pptx.compare.title	So sánh các bài thuyết trình
+pptx.compare.no-changes	Không tìm thấy sự khác biệt.Các bài trình bày giống hệt nhau.
+pptx.compare.accept	Chấp nhận
+pptx.compare.reject	Từ chối
+pptx.compare.cannot-read	Không thể đọc tệp trình bày so sánh.
+pptx.thesaurus	Từ điển đồng nghĩa
+pptx.thesaurus.select-word	Chọn hình dạng hoặc văn bản có chứa từ
+pptx.thesaurus.lookup	Tìm kiếm từ đồng nghĩa cho "{word}"
+pptx.audio.record	Ghi lại
+pptx.audio.stop	Dừng lại
+pptx.audio.record-title	Ghi âm thanh
+pptx.audio.recorded-sound-default	Âm thanh được ghi
+pptx.audio.sound-name	Tên
+pptx.audio.total-sound-length	Tổng chiều dài âm thanh
+pptx.audio.status-ready	Sẵn sàng
+pptx.audio.status-recording	Ghi âm...
+pptx.audio.status-recorded	Đã ghi
+pptx.audio.insert-to-slide	Chèn vào slide
+pptx.audio.recorded-inserted	Đã chèn âm thanh "{name}"
+pptx.audio-record	Ghi âm thanh…
+pptx.media.section-title	Phương tiện nén và khả năng tương thích
+pptx.media.media-count	Tệp phương tiện {count}
+pptx.media.compress	Phương tiện nén
+pptx.media.compress-1080p	Full HD (1080p)
+pptx.media.compress-720p	HD (720p)
+pptx.media.compress-480p	Tiêu chuẩn (480p)
+pptx.media.optimize-compatibility	Tối ưu hóa khả năng tương thích
+pptx.media.no-media-found	Không tìm thấy phương tiện nào trong bản trình bày này
+pptx.media.already-compressed	Phương tiện đã được nén
+pptx.media.compressed-report	Phương tiện nén: đã lưu {saved} KB
+pptx.media.optimized-compatible	Tất cả phương tiện được tối ưu hóa để tương thích
+pptx.3d-model	Mô hình 3D…
+pptx.3d-model.not-available-here	Tính năng chèn mô hình 3D không khả dụng trong môi trường này.
+pptx.insert-object	Chèn đối tượng…
+pptx.insert-object.not-available-here	Tính năng chèn đối tượng không khả dụng trong môi trường này.
+pptx.table.distribute	Phân phối
+table.remove-table	Xóa bảng
+pptx.text.edit	Chỉnh sửa văn bản
+pptx.grid-and-guides	Lưới và Hướng dẫn
+pptx.format-shape	Định dạng hình dạng…
+pptx.format-picture	Định dạng hình ảnh…
+pptx.text-direction	Hướng văn bản
+pptx.text.autofit	Văn bản tự động điều chỉnh
+pptx.3d-model.panel	Cài đặt mô hình 3D…
+pptx.3d-model.title	Cài đặt mô hình 3D
+pptx.3d-model.views	Chế độ xem mô hình được xác định trước
+pptx.3d-model.view.default	Mặc định (Mặt trước)
+pptx.3d-model.view.above	Trên
+pptx.3d-model.view.below	Bên dưới
+pptx.3d-model.view.left	Trái
+pptx.3d-model.view.right	Phải
+pptx.3d-model.view.iso-top-left	Đẳng cự (Trên cùng bên trái)
+pptx.3d-model.view.iso-top-right	Đẳng cự (Trên cùng bên phải)
+pptx.3d-model.view.iso-bottom-left	Isometric (Dưới cùng bên trái)
+pptx.3d-model.view.iso-bottom-right	Đẳng cự (Dưới cùng bên phải)
+pptx.3d-model.view.front-ortho	Chính tả (Mặt trước)
+pptx.3d-model.rotation	Xoay 3 trục (X/Y/Z)
+pptx.3d-model.rot-x	Xoay X
+pptx.3d-model.rot-y	Xoay Y
+pptx.3d-model.rot-z	Xoay Z
+pptx.3d-model.pan-zoom	Xoay & Thu phóng
+pptx.3d-model.pan-left	← Xoay trái
+pptx.3d-model.pan-right	Xoay sang phải →
+pptx.3d-model.pan-up	↑ Xoay lên
+pptx.3d-model.pan-down	↓ Xoay xuống
+pptx.3d-model.zoom-in	Phóng to (+25%)
+pptx.3d-model.zoom-out	Thu nhỏ (-25%)
+pptx.3d-model.pos-size	Vị trí & Kích thước mẫu
+pptx.3d-model.width-plus	Chiều rộng +10%
+pptx.3d-model.width-minus	Chiều rộng -10%
+pptx.3d-model.height-plus	Chiều cao +10%
+pptx.3d-model.height-minus	Chiều cao -10%
+pptx.3d-model.reset	Đặt lại mô hình 3D
+pptx.3d-model.reset-size	Đặt lại kiểu dáng và kích thước
+pptx.3d-model.scenes	Chọn và phát lại cảnh
+pptx.3d-model.scene.1	Cảnh 1 (Mặc định)
+pptx.3d-model.scene.2	Cảnh 2 (Nổ)
+pptx.3d-model.scene.3	Cảnh 3 (Quay)
+pptx.3d-model.scene.4	Cảnh 4 (Xung)
+pptx.3d-model.play	Chơi
+pptx.3d-model.pause	Tạm dừng
+pptx.3d-model.animations	Hiệu ứng hoạt hình 3D
+pptx.3d-model.anim.arrive	Đến
+pptx.3d-model.anim.turntable	Bàn xoay
+pptx.3d-model.anim.swing	Xoay
+pptx.3d-model.anim.jump-turn	Nhảy & Xoay
+pptx.3d-model.anim.leave	Rời đi
+pptx.record-preview	Xem trước bản ghi…
+pptx.record-preview.title	Xem trước bản ghi
+pptx.record-preview.play	Chơi
+pptx.record-preview.pause	Tạm dừng
+pptx.record-preview.prev-slide	Trước đó
+pptx.record-preview.next-slide	Tiếp theo
+pptx.record-preview.seconds	Thời gian trượt
+pptx.record-preview.on-click	Khi nhấp chuột
+pptx.record-preview.automatic	Tự động
+pptx.record-preview.start-show	Bắt đầu trình chiếu từ slide hiện tại
+pptx.screen-reader	Điều hướng trình đọc màn hình…
+pptx.screen-reader.title	Điều hướng trình đọc màn hình
+pptx.screen-reader.current	Thông báo hiện tại
+pptx.screen-reader.prev	Trước đó
+pptx.screen-reader.next	Tiếp theo
+pptx.screen-reader.read-aloud	Đọc to mục hiện tại
+pptx.screen-reader.stop-aloud	Dừng đọc
+pptx.screen-reader.filter.all	Tất cả
+pptx.screen-reader.filter.title	Tiêu đề
+pptx.screen-reader.filter.text	Nội dung & Văn bản
+pptx.screen-reader.filter.table	Bàn
+pptx.screen-reader.filter.chart	Biểu đồ
+pptx.screen-reader.filter.media	Hình ảnh & Phương tiện
+pptx.screen-reader.filter.notes	Ghi chú & Nhận xét
+pptx.customize-ribbon	Tùy chỉnh Thanh công cụ & Truy cập nhanh…
+pptx.customize-ribbon.title	Tùy chỉnh Thanh công cụ & Truy cập nhanh
+pptx.customize-ribbon.groups	Hiển thị nhóm thanh công cụ
+pptx.customize-ribbon.group.slides	Trang chiếu
+pptx.customize-ribbon.group.font	Phông chữ
+pptx.customize-ribbon.group.paragraph	Đoạn văn
+pptx.customize-ribbon.group.insert	Chèn
+pptx.customize-ribbon.group.drawing	Vẽ & Hình dạng
+pptx.customize-ribbon.group.arrange	Sắp xếp & Xem
+pptx.customize-ribbon.reset-groups	Đặt lại mức độ hiển thị nhóm
+pptx.customize-ribbon.qat	Thanh công cụ truy cập nhanh (QAT)
+pptx.customize-ribbon.qat-reset	Đặt lại về mặc định
+pptx.trust-center	Trung tâm tin cậy…
+pptx.trust-center.title	Trung tâm tin cậy và cài đặt bảo mật
+pptx.trust-center.links-warning	Hiển thị cảnh báo khi mở bài thuyết trình có liên kết ngoài
+pptx.trust-center.media-warning	Xác nhận trước khi phát phương tiện bên ngoài hoặc clip được liên kết
+pptx.trust-center.protected-view	Mở tệp từ các vị trí không đáng tin cậy trong Chế độ xem được bảo vệ (chỉ đọc)
+pptx.trust-center.macro-note	Các tệp hỗ trợ macro (.pptm / .ppsm / .potm) được bảo quản an toàn trong suốt chuyến đi mà không cần thực thi mã VBA.
+pptx.common.close	Đóng
+pptx.compare.kind.text-box	Hộp văn bản
+pptx.compare.kind.picture	Ảnh
+pptx.compare.kind.chart	Biểu đồ
+pptx.compare.kind.line	Đường thẳng
+pptx.compare.kind.shape	Hình dạng
+pptx.compare.kind.table	Bảng
+pptx.compare.kind.object	Đối tượng
+pptx.compare.title-count	{title} (thay đổi {n})
+pptx.compare.slide-added	➕ [Đã thêm slide] Slide {n}: {title}
+pptx.compare.slide-deleted	➖ [Đã xóa slide] Slide {n}: {title}
+pptx.compare.slide-modified	📝 Trượt {n}: {title}
+pptx.compare.shape-added	- Hình dạng thêm: {kind}
+pptx.compare.shape-deleted	- Hình dạng đã xóa: {name}
+pptx.compare.text-changed	- Văn bản đã thay đổi ({name}): "{old}" → "{new}"
+pptx.compare.frame-changed	- Vị trí và kích thước thay đổi: {name}
+pptx.compare.notes-changed	- Ghi chú đã thay đổi: "{old}" → "{new}"
+pptx.smartart.item.item-n	Vật phẩm {n}
+pptx.smartart.item.step-n	Bước {n}
+pptx.smartart.item.plan	Kế hoạch
+pptx.smartart.item.do	Làm
+pptx.smartart.item.evaluate	Đánh giá
+pptx.smartart.item.improve	Cải thiện
+pptx.smartart.item.leader	Lãnh đạo
+pptx.smartart.item.member-a	Thành viên A
+pptx.smartart.item.member-b	Thành viên B
+pptx.smartart.item.element-a	Yếu tố A
+pptx.smartart.item.element-b	Yếu tố B
+pptx.smartart.item.quadrant-n	Góc phần tư {n}
+pptx.smartart.item.quadrant	Góc phần tư
+pptx.smartart.item.top	Trên
+pptx.smartart.item.middle	Giữa
+pptx.smartart.item.base	Đế
+pptx.smartart.item.item-a	Mục A
+pptx.smartart.item.assistant	Trợ lý
+pptx.smartart.color.blue-short	Màu xanh
+pptx.smartart.color.orange-short	Màu cam
+pptx.smartart.color.green-short	Màu xanh lá cây
+pptx.smartart.color.outline-short	Phác thảo
+pptx.smartart.select-prompt	Chọn đồ họa SmartArt.
+pptx.smartart.item.item-b	Mục B
+pptx.find.clear	Xóa
+pptx.inspect.remove-properties	Xóa thuộc tính và thông tin cá nhân
+pptx.chart.legend.trendline.linear	Tuyến tính ({series})
+pptx.chart.legend.trendline.exp	Số mũ.({series})
+pptx.chart.legend.trendline.log	Nhật ký.({series})
+pptx.chart.legend.trendline.poly	Poly.({series})
+pptx.chart.legend.trendline.power	Nguồn ({series})
+pptx.chart.legend.trendline.moving-avg	{period} mỗi.Di chuyển.Trung bình({series})
+pptx.tools.word-count	Trang trình bày: {slides}, Từ: {words}, Ký tự (không có dấu cách): {chars}
+pptx.common.automatic	Tự động
+pptx.common.seconds-unit	s
+pptx.paragraph-panel.keep-existing	Giữ hiện tại
+pptx.smartart.add-item-short	Thêm
+pptx.3d-model.zoom	Thu phóng
+pptx.guides.add-vertical	Thêm hướng dẫn dọc
+pptx.guides.add-horizontal	Thêm hướng dẫn ngang
+pptx.guides.remove-all	Xóa tất cả hướng dẫn
+pptx.master-view.rename	Đổi tên
+pptx.master-view.duplicate-layout	Bố cục trùng lặp
+pptx.master-view.delete-layout	Xóa bố cục
+pptx.master-view.apply-to-slide	Áp dụng cho Trượt và Đóng
+pptx.master-view.layout-in-use	Không thể xóa bố cục được trang chiếu sử dụng.
+pptx.animation.preset.blinds	Rèm
+pptx.animation.preset.blinds.horizontal	Ngang
+pptx.animation.preset.blinds.vertical	Dọc
+pptx.animation.preset.box	Hộp
+pptx.animation.preset.box.in	Trong
+pptx.animation.preset.box.out	Ra ngoài
+pptx.animation.preset.checkerboard	Bàn cờ
+pptx.animation.preset.checkerboard.across	Xuyên qua
+pptx.animation.preset.checkerboard.down	Xuống
+pptx.animation.preset.circle	Vòng tròn
+pptx.animation.preset.circle.in	Trong
+pptx.animation.preset.circle.out	Ra ngoài
+pptx.animation.preset.diamond	Kim cương
+pptx.animation.preset.diamond.in	Trong
+pptx.animation.preset.diamond.out	Ra ngoài
+pptx.animation.preset.peek	Nhìn trộm
+pptx.animation.preset.peek.bottom	Từ dưới lên
+pptx.animation.preset.peek.left	Từ trái
+pptx.animation.preset.peek.right	Từ bên phải
+pptx.animation.preset.peek.top	Từ đầu
+pptx.animation.preset.plus	Plus
+pptx.animation.preset.plus.in	Trong
+pptx.animation.preset.plus.out	Ra ngoài
+pptx.animation.preset.randombar	Thanh ngẫu nhiên
+pptx.animation.preset.randombar.horizontal	Ngang
+pptx.animation.preset.randombar.vertical	Dọc
+pptx.animation.preset.split	Chia
+pptx.animation.preset.split.out-vertical	Ra theo chiều dọc
+pptx.animation.preset.split.in-vertical	Theo chiều dọc
+pptx.animation.preset.split.out-horizontal	Ra theo chiều ngang
+pptx.animation.preset.split.in-horizontal	Ngang Trong
+pptx.animation.preset.strips	Dải
+pptx.animation.preset.strips.down-left	Xuống bên trái
+pptx.animation.preset.strips.up-left	Lên bên trái
+pptx.animation.preset.strips.down-right	Xuống bên phải
+pptx.animation.preset.strips.up-right	Lên bên phải
+pptx.animation.preset.other	Hiệu ứng khác
+transition.checker	Bàn cờ
+transition.blinds	Rèm
+transition.comb	Lược
+transition.strips	Dải
+transition.wedge	Nêm
+transition.diamond	Kim cương
+transition.plus	Plus
+transition.random	Ngẫu nhiên
+transition.newsflash	Tin tức
+transition.switch	Công tắc
+transition.flip	Lật
+transition.honeycomb	Tổ ong
+transition.cube	Khối lập phương
+transition.box	Hộp
+transition.rotate	Xoay
+transition.orbit	Quỹ đạo
+transition.doors	Cửa ra vào
+transition.window	Cửa sổ
+transition.ferris	Vòng đu quay
+transition.gallery	Thư viện
+transition.conveyor	Băng tải
+transition.pan	Chảo
+transition.warp	Cong vênh
+transition.flythrough	Bay qua
+transition.flash	Flash
+transition.shred	Cắt nhỏ
+transition.reveal	Tiết lộ
+transition.wheelReverse	Đồng hồ
+transition.curtains	Rèm cửa
+transition.wind	Gió
+transition.prestige	Uy tín
+transition.fracture	Gãy xương
+transition.crush	Nghiền nát
+transition.peelOff	Bóc
+transition.pageCurlDouble	Cuộn trang đôi
+transition.pageCurlSingle	Cuộn trang đơn
+transition.airplane	Máy bay
+transition.origami	Xếp giấy Origami
+transition.fallOver	Ngã
+transition.drape	Treo lên
+transition.dir.left-down	Từ dưới cùng bên trái
+transition.dir.left-up	Từ trên cùng bên trái
+transition.dir.right-down	Từ dưới cùng bên phải
+transition.dir.right-up	Từ trên cùng bên phải
+transition.dir.center	Từ Trung tâm
+transition.dir.smoothly	Nhẹ nhàng
+transition.dir.through-black	Xuyên qua màu đen
+transition.dir.strips-in	Dải trong
+transition.dir.strips-out	Loại bỏ
+transition.dir.rects-in	Hình chữ nhật trong
+transition.dir.rects-out	Hình chữ nhật ra ngoài
+pptx.animation.trigger.shape-click	Khi nhấp vào hình dạng
+pptx.animation.trigger.target	Hình dạng
+pptx.animation.unit.seconds	s
+pptx.gradient-panel.path-shape	Hình dạng
+pptx.gradient-panel.stop-n	Dừng {n}
+pptx.animation.pane.col.order	Đặt hàng
+pptx.animation.pane.col.effect	Hình dáng và hiệu ứng
+pptx.animation.pane.total	Tổng số {s} giây
+pptx.zoom.summary-section	Phần tóm tắt
+pptx.zoom.summary-needs-sections	Thu phóng tóm tắt cần có các phần.Thêm phần đầu tiên.
+pptx.notes-format.close-format-editing	Đóng chỉnh sửa định dạng
+pptx.animation.media.play	Chơi
+pptx.animation.media.pause	Tạm dừng
+pptx.animation.media.stop	Dừng lại
+pptx.animation.media.class	Phương tiện
+pptx.animation.panel.effect-change	Thay đổi hiệu ứng
+transition.dir.smoothly-left	Nhẹ nhàng từ trái
+transition.dir.smoothly-right	Nhẹ nhàng từ bên phải
+transition.dir.through-black-left	Xuyên qua màu đen từ trái sang
+transition.dir.through-black-right	Xuyên qua màu đen từ bên phải
+transition.dir.diamonds-right	Kim cương từ bên phải
+transition.dir.diamonds-down	Kim cương từ dưới lên
+transition.dir.diamonds-left	Kim cương từ trái
+transition.dir.diamonds-up	Kim cương từ đầu
+transition.dir.hexagons-right	Hình lục giác từ bên phải
+transition.dir.hexagons-down	Hình lục giác từ dưới lên
+transition.dir.hexagons-left	Hình lục giác từ trái sang
+transition.dir.hexagons-up	Hình lục giác từ trên xuống
+transition.dir.in-bounce	Đồng hành cùng Bounce
+transition.dir.out-bounce	Thoát khỏi trạng thái nảy
+pptx.animation.cat.entr.1	Xuất hiện
+pptx.animation.cat.entr.2	Bay vào
+pptx.animation.cat.entr.2.1	Lên
+pptx.animation.cat.entr.2.2	Phải
+pptx.animation.cat.entr.2.4	Xuống
+pptx.animation.cat.entr.2.8	Trái
+pptx.animation.cat.entr.2.9	Lên trái
+pptx.animation.cat.entr.2.3	UpRight
+pptx.animation.cat.entr.2.6	Xuống bên phải
+pptx.animation.cat.entr.2.12	Xuống bên trái
+pptx.animation.cat.entr.3	Rèm
+pptx.animation.cat.entr.3.10	Ngang
+pptx.animation.cat.entr.3.5	Dọc
+pptx.animation.cat.entr.4	Hộp
+pptx.animation.cat.entr.4.16	Trong
+pptx.animation.cat.entr.4.32	Ra ngoài
+pptx.animation.cat.entr.5	Bàn cờ
+pptx.animation.cat.entr.5.10	Ngang
+pptx.animation.cat.entr.5.5	Dọc
+pptx.animation.cat.entr.6	Vòng tròn
+pptx.animation.cat.entr.6.16	Trong
+pptx.animation.cat.entr.6.32	Ra ngoài
+pptx.animation.cat.entr.7	Thu thập thông tin
+pptx.animation.cat.entr.7.1	Lên
+pptx.animation.cat.entr.7.2	Phải
+pptx.animation.cat.entr.7.4	Xuống
+pptx.animation.cat.entr.7.8	Trái
+pptx.animation.cat.entr.8	Kim cương
+pptx.animation.cat.entr.8.16	Trong
+pptx.animation.cat.entr.8.32	Ra ngoài
+pptx.animation.cat.entr.9	Hòa tan trong
+pptx.animation.cat.entr.10	Mờ dần
+pptx.animation.cat.entr.11	Nhấp nháy một lần
+pptx.animation.cat.entr.12	Nhìn vào
+pptx.animation.cat.entr.12.1	Lên
+pptx.animation.cat.entr.12.2	Phải
+pptx.animation.cat.entr.12.4	Xuống
+pptx.animation.cat.entr.12.8	Trái
+pptx.animation.cat.entr.13	Plus
+pptx.animation.cat.entr.13.16	Trong
+pptx.animation.cat.entr.13.32	Ra ngoài
+pptx.animation.cat.entr.14	Thanh ngẫu nhiên
+pptx.animation.cat.entr.14.10	Ngang
+pptx.animation.cat.entr.14.5	Dọc
+pptx.animation.cat.entr.15	Xoắn ốc trong
+pptx.animation.cat.entr.16	Chia
+pptx.animation.cat.entr.16.26	Ngang Trong
+pptx.animation.cat.entr.16.42	Ngang ra
+pptx.animation.cat.entr.16.21	Theo chiều dọc
+pptx.animation.cat.entr.16.37	VerticalOut
+pptx.animation.cat.entr.17	Kéo dài
+pptx.animation.cat.entr.17.1	Lên
+pptx.animation.cat.entr.17.2	Phải
+pptx.animation.cat.entr.17.4	Xuống
+pptx.animation.cat.entr.17.8	Trái
+pptx.animation.cat.entr.17.10	Ngang
+pptx.animation.cat.entr.18	Dải
+pptx.animation.cat.entr.18.9	Lên trái
+pptx.animation.cat.entr.18.3	UpRight
+pptx.animation.cat.entr.18.6	Xuống bên phải
+pptx.animation.cat.entr.18.12	Xuống bên trái
+pptx.animation.cat.entr.19	Xoay
+pptx.animation.cat.entr.19.10	Ngang
+pptx.animation.cat.entr.19.5	Dọc
+pptx.animation.cat.entr.20	Nêm
+pptx.animation.cat.entr.21	Bánh xe
+pptx.animation.cat.entr.21.1	1 nan hoa
+pptx.animation.cat.entr.21.2	2 nan hoa
+pptx.animation.cat.entr.21.3	3 nan hoa
+pptx.animation.cat.entr.21.4	4 nan hoa
+pptx.animation.cat.entr.21.8	8 nan hoa
+pptx.animation.cat.entr.22	Xóa
+pptx.animation.cat.entr.22.1	Lên
+pptx.animation.cat.entr.22.2	Phải
+pptx.animation.cat.entr.22.4	Xuống
+pptx.animation.cat.entr.22.8	Trái
+pptx.animation.cat.entr.23	Thu phóng cơ bản
+pptx.animation.cat.entr.23.16	Trong
+pptx.animation.cat.entr.23.32	Ra ngoài
+pptx.animation.cat.entr.23.272	Nhẹ nhàng
+pptx.animation.cat.entr.23.528	Trung tâm
+pptx.animation.cat.entr.23.288	Ngoài một chút
+pptx.animation.cat.entr.23.36	OutBottom
+pptx.animation.cat.entr.24	Hiệu ứng ngẫu nhiên
+pptx.animation.cat.entr.25	Boomerang
+pptx.animation.cat.entr.26	Bật lên
+pptx.animation.cat.entr.27	Hiển thị màu sắc
+pptx.animation.cat.entr.28	Tín dụng
+pptx.animation.cat.entr.29	Dễ dàng tham gia
+pptx.animation.cat.entr.30	Phao
+pptx.animation.cat.entr.31	Phát triển và biến đổi
+pptx.animation.cat.entr.34	Tốc độ ánh sáng
+pptx.animation.cat.entr.35	Chong chóng
+pptx.animation.cat.entr.37	Vươn lên
+pptx.animation.cat.entr.38	Vuốt ve
+pptx.animation.cat.entr.39	Đường mỏng
+pptx.animation.cat.entr.40	Mở ra
+pptx.animation.cat.entr.41	Roi
+pptx.animation.cat.entr.42	Nổi lên (Đi lên)
+pptx.animation.cat.entr.43	Xoay trung tâm
+pptx.animation.cat.entr.45	Xoay mờ
+pptx.animation.cat.entr.47	Nổi xuống (Hạ xuống)
+pptx.animation.cat.entr.48	Dây đeo
+pptx.animation.cat.entr.49	Con quay
+pptx.animation.cat.entr.50	Co giãn
+pptx.animation.cat.entr.51	Mã zip
+pptx.animation.cat.entr.52	Vòng cung
+pptx.animation.cat.entr.53	Thu phóng (Zoom mờ)
+pptx.animation.cat.entr.53.16	Trong
+pptx.animation.cat.entr.53.528	Trung tâm
+pptx.animation.cat.entr.54	Lướt
+pptx.animation.cat.entr.55	Mở rộng
+pptx.animation.cat.entr.56	Lật
+pptx.animation.cat.entr.58	Gấp
+pptx.animation.cat.exit.1	Biến mất
+pptx.animation.cat.exit.2	Bay ra ngoài
+pptx.animation.cat.exit.2.1	Lên
+pptx.animation.cat.exit.2.2	Phải
+pptx.animation.cat.exit.2.4	Xuống
+pptx.animation.cat.exit.2.8	Trái
+pptx.animation.cat.exit.2.9	Lên trái
+pptx.animation.cat.exit.2.3	UpRight
+pptx.animation.cat.exit.2.6	Xuống bên phải
+pptx.animation.cat.exit.2.12	Xuống bên trái
+pptx.animation.cat.exit.3	Rèm
+pptx.animation.cat.exit.3.10	Ngang
+pptx.animation.cat.exit.3.5	Dọc
+pptx.animation.cat.exit.4	Hộp
+pptx.animation.cat.exit.4.16	Trong
+pptx.animation.cat.exit.4.32	Ra ngoài
+pptx.animation.cat.exit.5	Bàn cờ
+pptx.animation.cat.exit.5.10	Ngang
+pptx.animation.cat.exit.5.5	Dọc
+pptx.animation.cat.exit.6	Vòng tròn
+pptx.animation.cat.exit.6.16	Trong
+pptx.animation.cat.exit.6.32	Ra ngoài
+pptx.animation.cat.exit.7	Bò ra
+pptx.animation.cat.exit.7.1	Lên
+pptx.animation.cat.exit.7.2	Phải
+pptx.animation.cat.exit.7.4	Xuống
+pptx.animation.cat.exit.7.8	Trái
+pptx.animation.cat.exit.8	Kim cương
+pptx.animation.cat.exit.8.16	Trong
+pptx.animation.cat.exit.8.32	Ra ngoài
+pptx.animation.cat.exit.9	Hòa tan
+pptx.animation.cat.exit.10	Mờ dần
+pptx.animation.cat.exit.11	Nhấp nháy một lần
+pptx.animation.cat.exit.12	Nhìn trộm
+pptx.animation.cat.exit.12.1	Lên
+pptx.animation.cat.exit.12.2	Phải
+pptx.animation.cat.exit.12.4	Xuống
+pptx.animation.cat.exit.12.8	Trái
+pptx.animation.cat.exit.13	Plus
+pptx.animation.cat.exit.13.16	Trong
+pptx.animation.cat.exit.13.32	Ra ngoài
+pptx.animation.cat.exit.14	Thanh ngẫu nhiên
+pptx.animation.cat.exit.14.10	Ngang
+pptx.animation.cat.exit.14.5	Dọc
+pptx.animation.cat.exit.15	Xoắn ốc
+pptx.animation.cat.exit.16	Chia
+pptx.animation.cat.exit.16.26	Ngang Trong
+pptx.animation.cat.exit.16.42	Ngang ra
+pptx.animation.cat.exit.16.21	Theo chiều dọc
+pptx.animation.cat.exit.16.37	VerticalOut
+pptx.animation.cat.exit.17	Kéo dài
+pptx.animation.cat.exit.17.1	Lên
+pptx.animation.cat.exit.17.2	Phải
+pptx.animation.cat.exit.17.4	Xuống
+pptx.animation.cat.exit.17.8	Trái
+pptx.animation.cat.exit.17.10	Ngang
+pptx.animation.cat.exit.18	Dải
+pptx.animation.cat.exit.18.9	Lên trái
+pptx.animation.cat.exit.18.3	UpRight
+pptx.animation.cat.exit.18.6	Xuống bên phải
+pptx.animation.cat.exit.18.12	Xuống bên trái
+pptx.animation.cat.exit.19	Xoay
+pptx.animation.cat.exit.19.10	Ngang
+pptx.animation.cat.exit.19.5	Dọc
+pptx.animation.cat.exit.20	Nêm
+pptx.animation.cat.exit.21	Bánh xe
+pptx.animation.cat.exit.21.1	1 nan hoa
+pptx.animation.cat.exit.21.2	2 nan hoa
+pptx.animation.cat.exit.21.3	3 nan hoa
+pptx.animation.cat.exit.21.4	4 nan hoa
+pptx.animation.cat.exit.21.8	8 nan hoa
+pptx.animation.cat.exit.22	Xóa
+pptx.animation.cat.exit.22.1	Lên
+pptx.animation.cat.exit.22.2	Phải
+pptx.animation.cat.exit.22.4	Xuống
+pptx.animation.cat.exit.22.8	Trái
+pptx.animation.cat.exit.23	Thu phóng cơ bản
+pptx.animation.cat.exit.23.16	Trong
+pptx.animation.cat.exit.23.32	OutBottom
+pptx.animation.cat.exit.23.272	Nhẹ nhàng
+pptx.animation.cat.exit.23.288	Ngoài một chút
+pptx.animation.cat.exit.24	Hiệu ứng ngẫu nhiên
+pptx.animation.cat.exit.25	Boomerang
+pptx.animation.cat.exit.26	Bật lên
+pptx.animation.cat.exit.27	Hiển thị màu sắc
+pptx.animation.cat.exit.28	Tua lại
+pptx.animation.cat.exit.29	Dễ dàng tham gia
+pptx.animation.cat.exit.30	Phao
+pptx.animation.cat.exit.31	Phát triển và biến đổi
+pptx.animation.cat.exit.34	Tốc độ ánh sáng
+pptx.animation.cat.exit.35	Chong chóng
+pptx.animation.cat.exit.37	Vươn lên
+pptx.animation.cat.exit.38	Vuốt ve
+pptx.animation.cat.exit.39	Đường mỏng
+pptx.animation.cat.exit.40	Mở ra
+pptx.animation.cat.exit.41	Roi
+pptx.animation.cat.exit.42	Nổi lên
+pptx.animation.cat.exit.43	Xoay trung tâm
+pptx.animation.cat.exit.45	Xoay mờ
+pptx.animation.cat.exit.47	Nổi Xuống
+pptx.animation.cat.exit.48	Dây đeo
+pptx.animation.cat.exit.49	Con quay
+pptx.animation.cat.exit.50	Co giãn
+pptx.animation.cat.exit.51	Mã zip
+pptx.animation.cat.exit.52	Vòng cung
+pptx.animation.cat.exit.53	Thu phóng (Zoom mờ)
+pptx.animation.cat.exit.53.32	Trung tâm
+pptx.animation.cat.exit.54	Lướt
+pptx.animation.cat.exit.55	Mở rộng
+pptx.animation.cat.exit.56	Lật
+pptx.animation.cat.exit.58	Gấp
+pptx.animation.cat.emph.36	Lung linh
+pptx.animation.cat.emph.1	Thay đổi màu tô
+pptx.animation.cat.emph.2	Thay đổi phông chữ
+pptx.animation.cat.emph.3	Thay đổi màu phông chữ
+pptx.animation.cat.emph.4	Thay đổi cỡ chữ
+pptx.animation.cat.emph.5	Thay đổi kiểu phông chữ
+pptx.animation.cat.emph.6	Tăng/Thu nhỏ
+pptx.animation.cat.emph.7	Thay đổi màu đường kẻ
+pptx.animation.cat.emph.8	Quay
+pptx.animation.cat.emph.9	Độ trong suốt
+pptx.animation.cat.emph.10	Flash đậm
+pptx.animation.cat.emph.14	Vụ nổ
+pptx.animation.cat.emph.15	Tiết lộ táo bạo
+pptx.animation.cat.emph.16	Tô màu
+pptx.animation.cat.emph.18	Brush On Underline
+pptx.animation.cat.emph.19	Pha trộn màu
+pptx.animation.cat.emph.20	Sóng màu
+pptx.animation.cat.emph.21	Màu bổ sung
+pptx.animation.cat.emph.22	Màu bổ sung 2
+pptx.animation.cat.emph.23	Màu tương phản
+pptx.animation.cat.emph.24	Làm tối
+pptx.animation.cat.emph.25	Khử bão hòa
+pptx.animation.cat.emph.26	Bóng đèn flash
+pptx.animation.cat.emph.27	Nhấp nháy
+pptx.animation.cat.emph.28	Phát triển cùng màu sắc
+pptx.animation.cat.emph.30	Làm sáng
+pptx.animation.cat.emph.31	Nhấn mạnh vào phong cách
+pptx.animation.cat.emph.32	Đồ chơi bập bênh
+pptx.animation.cat.emph.33	Phát triển theo chiều dọc
+pptx.animation.cat.emph.34	Sóng
+pptx.animation.cat.path.1	Vòng tròn
+pptx.animation.cat.path.2	Tam giác vuông
+pptx.animation.cat.path.3	Kim cương
+pptx.animation.cat.path.4	Hình lục giác
+pptx.animation.cat.path.5	Sao 5 điểm
+pptx.animation.cat.path.6	Trăng lưỡi liềm
+pptx.animation.cat.path.7	Vuông
+pptx.animation.cat.path.8	Hình thang
+pptx.animation.cat.path.9	Trái tim
+pptx.animation.cat.path.10	Hình bát giác
+pptx.animation.cat.path.11	Sao 6 điểm
+pptx.animation.cat.path.12	Bóng đá
+pptx.animation.cat.path.13	Tam giác đều
+pptx.animation.cat.path.14	Hình bình hành
+pptx.animation.cat.path.15	Lầu Năm Góc
+pptx.animation.cat.path.16	Sao 4 điểm
+pptx.animation.cat.path.17	Sao 8 điểm
+pptx.animation.cat.path.18	Giọt nước mắt
+pptx.animation.cat.path.19	Sao nhọn
+pptx.animation.cat.path.20	Hình vuông cong
+pptx.animation.cat.path.21	X cong
+pptx.animation.cat.path.22	Dọc Hình 8
+pptx.animation.cat.path.23	Ngôi sao cong
+pptx.animation.cat.path.24	Vòng lặp
+pptx.animation.cat.path.25	Cưa sắt
+pptx.animation.cat.path.26	Hình 8 nằm ngang
+pptx.animation.cat.path.27	Đậu phộng
+pptx.animation.cat.path.28	Hình 8 Bốn
+pptx.animation.cat.path.29	Neutron
+pptx.animation.cat.path.30	Swoosh
+pptx.animation.cat.path.31	Đậu
+pptx.animation.cat.path.32	Plus
+pptx.animation.cat.path.33	Tam giác ngược
+pptx.animation.cat.path.34	Hình vuông ngược
+pptx.animation.cat.path.35	Trái
+pptx.animation.cat.path.36	Rẽ phải
+pptx.animation.cat.path.37	Xuống vòng cung
+pptx.animation.cat.path.38	Zigzag
+pptx.animation.cat.path.39	Đường cong S 2
+pptx.animation.cat.path.40	Sóng hình sin
+pptx.animation.cat.path.41	Nhảy sang trái
+pptx.animation.cat.path.42	Xuống
+pptx.animation.cat.path.43	Bật lên
+pptx.animation.cat.path.44	Vòng cung
+pptx.animation.cat.path.45	Nhịp tim
+pptx.animation.cat.path.46	Xoắn ốc bên phải
+pptx.animation.cat.path.47	Sóng
+pptx.animation.cat.path.48	Cong trái
+pptx.animation.cat.path.49	Đường chéo xuống bên phải
+pptx.animation.cat.path.50	Tắt
+pptx.animation.cat.path.51	Vòng cung trái
+pptx.animation.cat.path.52	Phễu
+pptx.animation.cat.path.53	Mùa xuân
+pptx.animation.cat.path.54	Nhảy sang phải
+pptx.animation.cat.path.55	Xoắn ốc bên trái
+pptx.animation.cat.path.56	Đường chéo lên bên phải
+pptx.animation.cat.path.57	Rẽ lên phải
+pptx.animation.cat.path.58	Cung phải
+pptx.animation.cat.path.59	Đường cong S 1
+pptx.animation.cat.path.60	Sóng phân rã
+pptx.animation.cat.path.61	Cong phải
+pptx.animation.cat.path.62	Cầu thang xuống
+pptx.animation.cat.path.64	Lên
+pptx.animation.cat.path.63	Phải
+pptx.animation.more-effects	Thêm hiệu ứng
+transition.dir.from-top	Từ đầu
+transition.dir.from-right	Từ bên phải
+transition.dir.from-left	Từ trái
+transition.dir.from-bottom	Từ dưới lên
+transition.dir.from-right-up	Từ trên cùng bên phải
+transition.dir.from-right-down	Từ dưới cùng bên phải
+transition.dir.from-left-up	Từ trên cùng bên trái
+transition.dir.from-left-down	Từ dưới cùng bên trái
+transition.dir.toward-left-down	Xuống trái
+transition.dir.toward-left-up	Bên trái
+transition.dir.toward-right-down	Xuống phải
+transition.dir.toward-right-up	Lên trên
+pptx.wrap.menu	Bọc chữ
+pptx.wrap.none	Không
+pptx.wrap.square	Vuông
+pptx.wrap.top-bottom	Trên và dưới
+pptx.wrap.margin-0	Khoảng cách 0 mm
+pptx.wrap.margin-2	Khoảng cách 2 mm
+pptx.wrap.margin-5	Khoảng cách 5mm
+pptx.wrap.margin-10	Khoảng cách 10 mm
+pptx.wrap.ignore	Bỏ qua tính năng ngắt dòng văn bản
+pptx.chain.menu	Hộp văn bản liên kết
+pptx.chain.link	Tạo liên kết
+pptx.chain.unlink	Phá vỡ liên kết
+pptx.chain.next	Đi tới ô tiếp theo
+pptx.chain.previous	Đi tới ô trước đó
+pptx.frame-panel.wrap-section	Bọc chữ
+pptx.frame-panel.wrap-left-mm	Khoảng cách quấn trái (mm)
+pptx.frame-panel.wrap-top-mm	Khoảng cách quấn trên cùng (mm)
+pptx.frame-panel.wrap-right-mm	Khoảng cách quấn phải (mm)
+pptx.frame-panel.wrap-bottom-mm	Khoảng cách quấn đáy (mm)
+pptx.frame-panel.wrap-distance-range	Nhập khoảng cách quấn từ 0 đến 50 mm.
+slideshow.narration	Chơi tường thuật
+slideshow.use-timings	Sử dụng thời gian
+slideshow.media-controls	Hiển thị điều khiển phương tiện
+slideshow.captions-always	Luôn sử dụng phụ đề
+slideshow.captions-settings	Cài đặt phụ đề
+slideshow.monitor	Màn hình
+slideshow.presenter-tools	Sử dụng Chế độ xem của người thuyết trình
+transition.duration	Thời lượng
+transition.after	Trượt nâng cao
+shape.effects.title-text-outline	Phác thảo văn bản
+shape.effects.title-text-shadow	Bóng văn bản
+shape.effects.title-text-glow	Văn bản phát sáng
+shape.effects.enable-5	Bật phác thảo văn bản
+shape.effects.enable-6	Bật bóng văn bản
+shape.effects.enable-7	Bật ánh sáng văn bản
+shape.effects.text-outline-color	Màu
+shape.effects.text-outline-width	Chiều rộng
+shape.effects.text-shadow-color	Màu
+shape.effects.text-shadow-transparency	Độ trong suốt
+shape.effects.text-shadow-size	Cỡ
+shape.effects.text-shadow-blur	Làm mờ
+shape.effects.text-shadow-angle	Góc
+shape.effects.text-shadow-distance	Khoảng cách
+shape.effects.text-glow-color	Màu
+shape.effects.text-glow-transparency	Độ trong suốt
+shape.effects.text-glow-size	Cỡ
+pptx.sidebar.text-fill	Điền văn bản
+shape.effects.panel-title	Định dạng hình dạng
+shape.effects.text	Văn bản
+pptx.export-html	Trang web (.html)
+pptx.html-label-chart	Biểu đồ
+pptx.html-label-diagram	SmartArt
+pptx.html-label-picture	Ảnh
+pptx.html-label-object	Đối tượng
+pptx.html-label-slide	Trượt {n}
+pptx.html-no-slides	Không có slide nào để xuất (tất cả đều bị ẩn)
+pptx.html-too-large	Hình ảnh quá lớn để xuất dưới dạng trang Web
+pptx.html-exported	Đã xuất sang {path}
+pptx.html-export-failed	Không thể xuất: {error}
+pptx.grid-guides.settings	Cài đặt lưới và hướng dẫn...
+pptx.grid-guides-panel.snap-to-grid	Đưa đối tượng vào lưới
+pptx.grid-guides-panel.snap-to-objects	Gắn đối tượng vào đối tượng khác
+pptx.grid-guides-panel.spacing-cm	Khoảng cách lưới
+pptx.grid-guides-panel.show-grid	Hiển thị dạng lưới trên màn hình
+pptx.grid-guides-panel.show-guides	Hiển thị hướng dẫn vẽ trên màn hình
+pptx.grid-guides-panel.smart-guides	Hiển thị hướng dẫn thông minh khi căn chỉnh hình dạng
+pptx.grid-guides-panel.spacing-error	Nhập khoảng cách lưới dưới dạng số từ 0,03 cm đến 14,2 cm
+pptx.links.enter-address	Nhập địa chỉ của liên kết hoặc chọn một địa điểm trong tài liệu này.

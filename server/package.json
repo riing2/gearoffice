@@ -1,0 +1,25 @@
+{
+  "name": "gearoffice-ai-server",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Standalone MySQL Access Key & Multi-Model AI Proxy Server for GearOffice",
+  "scripts": {
+    "start": "node src/app.js",
+    "dev": "node --watch src/app.js",
+    "test": "node --test",
+    "migrate": "node scripts/migrate.js",
+    "reset-device": "node scripts/reset-device.js",
+    "create-key": "node scripts/create-key.js"
+  },
+  "engines": { "node": ">=22" },
+  "dependencies": {
+    "@google/genai": "^1.0.0",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "express-rate-limit": "^7.5.0",
+    "helmet": "^8.0.0",
+    "jsonwebtoken": "^9.0.2",
+    "mysql2": "^3.11.5"
+  }
+}

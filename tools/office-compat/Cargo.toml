@@ -1,0 +1,17 @@
+[package]
+name = "ibis-office-compat"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "AGPL-3.0-only"
+description = "Replay measured Excel for Windows results without building the GUI."
+
+# This small workspace deliberately does not resolve GPUI or platform packages.
+[workspace]
+
+[dependencies]
+ibis-calc = { path = "../../crates/ibis-calc" }
+
+[[test]]
+name = "windows_excel"
+path = "../../crates/ibis-calc/tests/windows_excel.rs"

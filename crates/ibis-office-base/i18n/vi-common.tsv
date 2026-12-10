@@ -1,0 +1,386 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+Enter	Enter
+Tab	Tab
+Ctrl	Ctrl
+Alt	Alt
+Shift	Shift
+Esc	Esc
+Escape	Esc
+{n} results	{n} kết quả
+{count} results	{count} kết quả
+Margins: Normal	Lề: Chuẩn
+Margins: Narrow	Lề: Hẹp
+Margins: Wide	Lề: Rộng
+OK	Đồng ý
+Cancel	Hủy
+Close	Đóng
+Apply	Áp dụng
+Yes	Có
+No	Không
+None	Không
+Default	Mặc định
+Automatic	Tự động
+Auto	Tự động
+File	Tệp
+Edit	Chỉnh sửa
+View	Xem
+Insert	Chèn
+Format	Định dạng
+Tools	Công cụ
+Window	Cửa sổ
+Help	Trợ giúp
+Home	Trang đầu
+New	Mới
+Open	Mở
+Open…	Mở…
+Save	Lưu
+Save As…	Lưu thành…
+Print	In
+Print…	In…
+Undo	Hoàn tác
+Redo	Làm lại
+Cut	Cắt
+Copy	Sao chép
+Paste	Dán
+Delete	Xóa
+Clear	Xóa
+Select All	Chọn tất cả
+Find	Tìm
+Replace	Thay thế
+Settings	Cài đặt
+Settings…	Cài đặt…
+General	Chung
+Language	Ngôn ngữ
+Appearance	Giao diện
+Light	Sáng
+Dark	Tối
+System	Hệ thống
+Zoom	Thu phóng
+Page Setup	Thiết lập trang
+Page Setup…	Thiết lập trang…
+Margins	Lề
+Margin	Lề
+Paper Size	Khổ giấy
+Paper	Giấy
+Layout	Bố trí
+Document Grid	Lưới văn bản
+Top	Trên
+Bottom	Dưới
+Left	Trái
+Right	Phải
+Gutter	Lề đóng gáy
+Gutter position	Vị trí lề đóng gáy
+Left (Inside)	Trái (trong)
+Right (Outside)	Phải (ngoài)
+Header	Đầu trang
+Footer	Chân trang
+Header and Footer	Đầu trang và chân trang
+Width	Chiều rộng
+Height	Chiều cao
+Portrait	Dọc
+Landscape	Ngang
+Orientation	Hướng giấy
+Apply to	Áp dụng cho
+Whole document	Toàn bộ tài liệu
+This section	Phần này
+Font	Phông chữ
+Font…	Phông chữ…
+Font Size	Cỡ chữ
+Font size	Cỡ chữ
+Size	Cỡ
+Bold	Đậm
+Italic	Nghiêng
+Underline	Gạch chân
+Strikethrough	Gạch ngang
+Superscript	Chỉ số trên
+Subscript	Chỉ số dưới
+Text Color	Màu chữ
+Font Color	Màu chữ
+Highlight	Tô sáng
+Paragraph	Đoạn văn
+Paragraph…	Đoạn văn…
+Line spacing	Giãn dòng
+Line Spacing	Giãn dòng
+Spacing	Giãn cách
+Before	Trước
+After	Sau
+Indentation	Thụt lề
+Alignment	Căn chỉnh
+Align Left	Căn trái
+Align Right	Căn phải
+Center	Giữa
+Justify	Căn đều hai bên
+Styles	Kiểu
+Normal	Chuẩn
+Heading	Tiêu đề
+Title	Tiêu đề
+Subtitle	Tiêu đề phụ
+Table	Bảng
+Row	Hàng
+Rows	Hàng
+Column	Cột
+Columns	Cột
+Cell	Ô
+Cells	Ô
+Merge Cells	Trộn ô
+Split Cells	Tách ô
+Borders	Đường viền
+Border	Đường viền
+Shading	Tô nền
+Fill	Tô
+No Fill	Không tô
+No Color	Không màu
+Color	Màu
+Colors	Màu sắc
+Theme	Chủ đề
+Themes	Chủ đề
+Picture	Ảnh
+Pictures	Ảnh
+Image	Hình ảnh
+Shape	Hình dạng
+Shapes	Hình dạng
+Text Box	Hộp văn bản
+Text Wrap	Bọc chữ
+Wrap Text	Bọc chữ
+In Line with Text	Cùng dòng với văn bản
+In Front of Text	Phía trước văn bản
+Behind Text	Phía sau văn bản
+Square	Vuông
+Tight	Sát
+Through	Xuyên qua
+Top and Bottom	Trên và dưới
+Crop	Cắt xén
+Rotate	Xoay
+Rotation	Góc xoay
+Position	Vị trí
+Arrange	Sắp xếp
+Group	Nhóm
+Ungroup	Bỏ nhóm
+Bring to Front	Đưa lên trước
+Send to Back	Đưa ra sau
+Comments	Chú thích
+Comment	Chú thích
+New Comment	Chú thích mới
+Reply	Trả lời
+Review	Xem lại
+Track Changes	Theo dõi thay đổi
+Accept	Chấp nhận
+Reject	Từ chối
+Navigation	Điều hướng
+Navigation Pane	Ngăn điều hướng
+Draw	Vẽ
+Drawing	Vẽ
+Pen	Bút
+Eraser	Tẩy
+Highlighter	Bút tô sáng
+Workbook	Sổ làm việc
+Worksheet	Trang tính
+Sheet	Trang tính
+Formula	Công thức
+Formulas	Công thức
+Function	Hàm
+Functions	Hàm
+Number	Số
+Text	Văn bản
+Date	Ngày
+Time	Thời gian
+Currency	Tiền tệ
+Accounting	Kế toán
+Percentage	Phần trăm
+Fraction	Phân số
+Scientific	Khoa học
+Custom	Tùy chỉnh
+Sort	Sắp xếp
+Filter	Lọc
+Data	Dữ liệu
+Chart	Biểu đồ
+Charts	Biểu đồ
+PivotTable	PivotTable
+PivotChart	PivotChart
+Conditional Formatting	Định dạng có điều kiện
+Data Validation	Xác thực dữ liệu
+Freeze Panes	Cố định ngăn
+Gridlines	Đường lưới
+Headings	Tiêu đề
+Name	Tên
+Value	Giá trị
+Values	Giá trị
+Range	Phạm vi
+Criteria	Tiêu chí
+Slide	Trang chiếu
+Slides	Trang chiếu
+Presentation	Bản trình bày
+Slide Show	Trình chiếu
+Transitions	Chuyển tiếp
+Animations	Hoạt hình
+Animation	Hoạt hình
+Duration	Thời lượng
+Delay	Độ trễ
+Timing	Thời gian
+Effect	Hiệu ứng
+Effects	Hiệu ứng
+Notes	Ghi chú
+Speaker Notes	Ghi chú diễn giả
+Slide Master	Trang chiếu cái
+Handout Master	Bản cái phân phát
+Notes Master	Bản cái ghi chú
+Design	Thiết kế
+Background	Nền
+Background Color	Màu nền
+Transparency	Độ trong suốt
+Add	Thêm
+Remove	Loại bỏ
+Reset	Đặt lại
+Restore	Khôi phục
+Browse…	Duyệt…
+Browse	Duyệt
+Choose	Chọn
+Select	Chọn
+Options	Tùy chọn
+Advanced	Nâng cao
+More	Thêm
+More…	Thêm…
+More Options	Tùy chọn khác
+Properties	Thuộc tính
+Details	Chi tiết
+Preview	Xem trước
+Export	Xuất
+Import	Nhập
+Search	Tìm kiếm
+Search…	Tìm kiếm…
+Loading…	Đang tải…
+Saving…	Đang lưu…
+Ready	Sẵn sàng
+Done	Xong
+Error	Lỗi
+Warning	Cảnh báo
+Information	Thông tin
+Enabled	Bật
+Disabled	Tắt
+On	Bật
+Off	Tắt
+All	Tất cả
+Current	Hiện tại
+Selected	Đã chọn
+Selection	Vùng chọn
+Document	Tài liệu
+Documents	Tài liệu
+Page	Trang
+Pages	Trang
+Section	Phần
+Sections	Phần
+Links	Liên kết
+Link	Liên kết
+Hyperlink	Siêu liên kết
+Hyperlink…	Siêu liên kết…
+Bookmark	Dấu trang
+Bookmarks	Dấu trang
+Footnote	Cước chú
+Endnote	Chú thích cuối
+Table of Contents	Mục lục
+Page Number	Số trang
+Page Break	Ngắt trang
+Section Break	Ngắt phần
+Line Break	Ngắt dòng
+Word Count	Đếm từ
+Play from Start	Trình chiếu từ đầu
+Play from Current Slide	Trình chiếu từ trang hiện tại
+Presenter View	Dạng xem diễn giả
+Set Up Slide Show…	Thiết lập trình chiếu…
+Custom Slide Shows	Trình chiếu tùy chỉnh
+Rehearse Timings	Tập thời gian trình chiếu
+The total time for your slide show was {time}. Do you want to save the new slide timings to use when you view the slide show?	Tổng thời gian trình chiếu là {time}. Bạn có muốn lưu thời gian mới của từng trang để dùng khi trình chiếu không?
+Repeat	Lặp lại
+Pause	Tạm dừng
+Resume	Tiếp tục
+No Recent Files	Chưa có tệp gần đây
+Show Sidebar	Hiện ngăn bên
+Hide Menus	Ẩn thanh menu
+Dictionary	Từ điển
+Word Count…	Đếm từ…
+Create Statute Comparison…	Tạo bản đối chiếu văn bản pháp luật…
+Choose the current statute (law XML, Lawtext, or law Markdown)	Chọn văn bản pháp luật hiện hành (XML, Lawtext hoặc Markdown)
+Could Not Compare Documents	Không thể đối chiếu tài liệu
+The two documents have different statute numbers.	Hai văn bản có số hiệu khác nhau.
+Amended	Đã sửa đổi
+Open as Document	Mở dưới dạng tài liệu
+Swap Versions	Đổi chỗ hai phiên bản
+Create Statute Comparison	Tạo bản đối chiếu văn bản pháp luật
+Statute Comparison	Đối chiếu văn bản pháp luật
+The current document has no main provisions, supplementary provisions or appended tables to compare.	Tài liệu hiện tại không có điều khoản chính, điều khoản bổ sung hoặc bảng phụ lục để đối chiếu.
+Accessibility	Trợ năng
+Search Menus	Tìm trong menu
+Keyboard Shortcuts	Phím tắt
+Source Code (AGPL)…	Mã nguồn (AGPL)…
+About ibisOffice	Giới thiệu ibisOffice
+Spreadsheet	Bảng tính
+Make a Copy…	Tạo bản sao…
+PNG Image (.png)	Ảnh PNG (.png)
+Animated GIF (.gif)	Ảnh GIF động (.gif)
+SVG Image (.svg)	Ảnh SVG (.svg)
+OpenDocument Presentation (.odp)	Bản trình bày OpenDocument (.odp)
+Office Theme (.thmx)	Chủ đề Office (.thmx)
+File Info	Thông tin tệp
+Back	Quay lại
+Exit	Thoát
+Paste as Plain Text	Dán dưới dạng văn bản thuần
+Paste and Match Style	Dán và khớp định dạng
+Copy Formatting	Sao chép định dạng
+Paste Formatting	Dán định dạng
+Duplicate	Nhân đôi
+Find and Replace…	Tìm và thay thế…
+Replace Fonts…	Thay thế phông chữ…
+Zoom In	Phóng to
+Zoom Out	Thu nhỏ
+Fit to Window	Vừa cửa sổ
+Zoom…	Thu phóng…
+Zoom Levels	Mức thu phóng
+New Window	Cửa sổ mới
+Arrange All	Sắp xếp tất cả
+Cascade	Xếp tầng
+Split	Chia
+Percent	Phần trăm
+Presets	Mẫu có sẵn
+Full Screen	Toàn màn hình
+Video…	Video…
+Audio…	Âm thanh…
+Equation	Phương trình
+Symbol…	Ký hiệu…
+Format Options	Tùy chọn định dạng
+Clear Formatting	Xóa định dạng
+Spelling	Chính tả
+Start Window	Cửa sổ bắt đầu
+Open Recent	Mở tệp gần đây
+SmartArt	SmartArt
+Align & Indent	Căn chỉnh và thụt lề
+Line & Paragraph Spacing	Giãn dòng và đoạn văn
+Bullets & Numbering	Dấu đầu dòng và đánh số
+Borders & Lines	Đường viền và nét
+Use System Setting	Theo cài đặt hệ thống
+The language of the menus, toolbars and panes. It changes at once.	Ngôn ngữ của menu, thanh công cụ và các ngăn. Thay đổi có hiệu lực ngay.
+Yu Mincho	Yu Mincho
+Yu Gothic	Yu Gothic
+MS Mincho	MS Mincho
+MS Gothic	MS Gothic
+BIZ UDPMincho	BIZ UDPMincho
+BIZ UDPGothic	BIZ UDPGothic
+mm	mm
+cm	cm
+pt	pt
+px	px
+in	in
+ms	ms
+RGB	RGB
+CMYK	CMYK
+PDF	PDF
+AI	AI
+API	API
+URL	URL
+HTML	HTML
+XML	XML
+JSON	JSON
+CSV	CSV
+UTF-8	UTF-8
+A4	A4
+A3	A3
+A5	A5

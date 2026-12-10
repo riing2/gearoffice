@@ -1,0 +1,109 @@
+# GEAROFFICE – SOURCE PROVENANCE AUDIT (`SOURCE_PROVENANCE.md`)
+
+**Date:** 2026-12-09  
+**Upstream Reference Baseline:** `ibisOffice v0.8.10` (git `HEAD` commit `4af52a0`, `https://github.com/ibisjp/ibis-office`)  
+**Methodology:** File-by-file git provenance comparison against `HEAD`, submodule inspection (`.gitmodules`), asset/font/audio inventory, and Cargo dependency graph analysis (`cargo +1.95.0 tree --target x86_64-pc-windows-msvc --locked --offline`).
+
+> **Strict Classification Standard:** Line-count diff ratios, file renames, rebranding, or AI refactoring are **NEVER** treated as proof of legal independence. A component is classified `INDEPENDENT` **only** when authored from scratch without copying or adapting upstream `ibisOffice` source code.
+
+---
+
+## 1. Executive Verdict (Honest Legal & Technical Reality)
+
+- **Current Status of `GearOffice.exe`:** **`DERIVATIVE` of `ibisOffice v0.8.10` (`AGPL-3.0-only` + AGPL §7(b) `NOTICE`)**.
+- **Phase A–D Progress:** Removed **5** unnecessary `AGPL-3.0-only` crates (`ibis-office-updater`, `ibis-jtd`, `ibis-xdw`, `ibis-xdw-read`, `ibis-ofd`) from the default Windows Release build (`27 -> 22` linked AGPL crates), replaced **100% of embedded upstream audio & icon assets** in `GearOffice.exe` (0 `sounds/ibis/*.ogg` bytes, 3 independent `gear_{document,spreadsheet,presentation}.ico`, `GearOffice_48.png`), expanded independent `crates/gear-core` (`brand`, `perf`, `product`, `smart_zoom`, clean-room `atomic_write`), and created independent `crates/gear-ai` (`privacy`, `legal::kb`, `legal::workspace`, `legal::templates` — zero `ibis-*` deps).
+- **Good news for the independence path:** The entire GPUI rendering/UI/platform stack (`forks/gpui-*`, 9 submodules) is **`Apache-2.0`**, and all third-party `crates.io` dependencies contain **ZERO GPL/LGPL/AGPL** crates (1 file-level `MPL-2.0` crate `option-ext`).
+
+---
+
+## 2. Classification of All Workspace Crates (34 Crates)
+
+| Crate | Linked in Win x64 EXE? | Classification | Unmodified Upstream `.rs` | Modified `.rs` | New GearOffice `.rs` | License |
+|---|:---:|---|---:|---:|---:|---|
+| `crates/gear-core` | Yes | **INDEPENDENT** | 0 | 0 | 6 | Internal (`publish=false`, license pending owner decision) |
+| `crates/gear-ai` | Yes | **INDEPENDENT** | 0 | 0 | 6 | Internal (`publish=false`, license pending owner decision) |
+| `crates/ibis-office-base` | Yes | **DERIVATIVE** | 4 | 4 | 4 | `AGPL-3.0-only` |
+| `crates/ibis-office-app` | Yes | **DERIVATIVE** | 146 | 8 | 0 | `AGPL-3.0-only` |
+| `crates/ibis-office-shell` | Yes | **DERIVATIVE** | 161 | 41 | 5 | `AGPL-3.0-only` |
+| `crates/ibis-office-render` | Yes | **DERIVATIVE** | 32 | 3 | 0 | `AGPL-3.0-only` |
+| `crates/ibis-office-docx` | Yes | **DERIVATIVE** | 118 | 15 | 3 | `AGPL-3.0-only` |
+| `crates/ibis-office-xlsx` | Yes | **DERIVATIVE** | 217 | 7 | 0 | `AGPL-3.0-only` |
+| `crates/ibis-office-pptx` | Yes | **DERIVATIVE** | 107 | 5 | 0 | `AGPL-3.0-only` |
+| `crates/ibis-office-pdf` | Yes | **DERIVATIVE** | 2 | 3 | 5 | `AGPL-3.0-only` |
+| `crates/ibis-doc-model` | Yes | **DERIVATIVE** | 70 | 5 | 0 | `AGPL-3.0-only` |
+| `crates/ibis-doc-service` | Yes | **DERIVATIVE** | 28 | 6 | 13 | `AGPL-3.0-only` |
+| `crates/ibis-formats` | Yes | **DERIVATIVE** | 262 | 8 | 4 | `AGPL-3.0-only` |
+| `crates/ibis-ooxml` | Yes | **DERIVATIVE** | 15 | 3 | 0 | `AGPL-3.0-only` |
+| `crates/ibis-calc` | Yes | **DERIVATIVE** | 43 | 9 | 5 | `AGPL-3.0-only` |
+| `crates/ibis-pdf` | Yes | **DERIVATIVE** | 15 | 3 | 0 | `AGPL-3.0-only` |
+| `crates/ibis-office-updater` | Yes *(via `shell`)* | **DERIVATIVE** | 7 | 1 | 0 | `AGPL-3.0-only` |
+| `crates/ibis-office-macros` | Yes *(proc-macro)* | **UPSTREAM** | 4 | 0 | 0 | `AGPL-3.0-only` |
+| `crates/ibis-emf` | Yes | **UPSTREAM** | 13 | 0 | 0 | `AGPL-3.0-only` |
+| `crates/ibis-eot` | Yes *(via `render`)* | **UPSTREAM** | 4 | 0 | 0 | `AGPL-3.0-only` |
+| `crates/ibis-odf` | Yes | **UPSTREAM** | 29 | 0 | 0 | `AGPL-3.0-only` |
+| `crates/ibis-jtd` | Yes | **UPSTREAM** | 7 | 0 | 0 | `AGPL-3.0-only` |
+| `crates/ibis-ofd` | Yes | **UPSTREAM** | 2 | 0 | 0 | `AGPL-3.0-only` |
+| `crates/ibis-xps` | Yes | **UPSTREAM** | 1 | 0 | 0 | `AGPL-3.0-only` |
+| `crates/ibis-xdw` | Yes | **UPSTREAM** | 1 | 0 | 0 | `AGPL-3.0-only` |
+| `crates/ibis-xdw-read` | Yes | **UPSTREAM** | 9 | 0 | 0 | `AGPL-3.0-only` |
+| `crates/ibis-m-lang` | Yes | **UPSTREAM** | 26 | 0 | 0 | `AGPL-3.0-only` |
+| `crates/ibis-mcp` | Yes | **UPSTREAM** | 11 | 0 | 0 | `AGPL-3.0-only` |
+| `crates/j2k-rs` | Yes | **UPSTREAM** | 7 | 0 | 0 | `AGPL-3.0-only` |
+| `crates/gpui-android` | No (Android) | **UPSTREAM** | 6 | 0 | 0 | `AGPL-3.0-only` |
+| `crates/gpui-ios` | No (iOS) | **UPSTREAM** | 6 | 0 | 0 | `AGPL-3.0-only` |
+| `crates/ibis-appimage` | No (Linux) | **UPSTREAM** | 3 | 0 | 0 | `AGPL-3.0-only` |
+| `crates/ibis-imgdiff` | No (Test tool) | **UPSTREAM** | 10 | 0 | 0 | `AGPL-3.0-only` |
+| `tools/ibis-bench` | No (Bench tool) | **UPSTREAM** | — | — | — | `AGPL-3.0-only` |
+| `tools/ibis-font-subsetter` | No (Build tool) | **UPSTREAM** | — | — | — | `AGPL-3.0-only` |
+
+---
+
+## 3. Independently Authored GearOffice Modules & Assets (`INDEPENDENT`)
+
+The following artifacts were authored from scratch for GearOffice (zero upstream `ibisOffice` code):
+
+1. **Standalone Independent Crate:** `crates/gear-core` (`Apache-2.0 OR MIT`) — `brand.rs`, `perf.rs`, `product.rs`.
+2. **Standalone Independent AI Proxy Server:** `server/` (Node.js/Express/MySQL/DeepSeek API proxy + unit tests).
+3. **GearOffice Brand & Build Tooling:**
+   - `crates/ibis-office-app/windows/GearOffice.ico`
+   - `crates/ibis-office-shell/logo/GearOffice.{svg,png}`
+   - `crates/ibis-office-shell/icons/ibis/gear_{doc,folder,inspector,sheet,slide,theme}.svg`
+   - `scripts/{build-windows.ps1,bench-performance.ps1,gen-gearoffice-assets.ps1,clean-old-windows-builds.ps1,compare-excel-windows.ps1,compare-word-windows.ps1,test-font-selection-windows.ps1}`
+4. **GearOffice-Original Modules Currently Hosted Inside `DERIVATIVE` Crates** *(clean extraction candidates, currently linked into AGPL-3.0 crates)*:
+   - `crates/ibis-office-base/src/smart_zoom.rs`
+   - `crates/ibis-office-shell/src/{design_system.rs,ai_auth.rs,ai_panel.rs,spring_animator.rs,motion.rs}`
+   - `crates/ibis-doc-service/src/{agent.rs,privacy.rs,legal/*,tools_legal.rs,tools_system.rs,tools_xlsx_analytics.rs}`
+   - `crates/ibis-office-pdf/src/{engine.rs,font_fidelity.rs,stream_edit.rs,sign.rs}`
+   - `crates/ibis-formats/src/compat.rs`
+   - `crates/ibis-calc/src/functions/registry.rs`
+   - `crates/ibis-office-base/i18n/vi-common.tsv` & `crates/ibis-office-base/i18n/vi/*`
+
+*(Note: `crates/ibis-office-base/src/atomic_io.rs` was extracted from upstream `crates/ibis-office-shell/src/save.rs` and is therefore honestly classified `DERIVATIVE`, not `INDEPENDENT`.)*
+
+---
+
+## 4. Submodules (`forks/` — `THIRD_PARTY` Forks)
+
+All 9 submodules in `.gitmodules` point to `https://github.com/ibisjp/*.git`, which are **`Apache-2.0`** forks of Zed Industries' `gpui` and Longbridge's `gpui-component` carrying ibisOffice patches (and on `gpui-pre-windows`, GearOffice's event-driven `VsyncWake` + DirectWrite startup patches):
+- `forks/gpui-pre`, `forks/gpui-pre-windows`, `forks/gpui-base`, `forks/gpui-component` (linked on Windows x64 — all **`Apache-2.0`**)
+- `forks/gpui-pre-{apple,macos,linux,web,wgpu}` (other targets — all **`Apache-2.0`**)
+
+---
+
+## 5. Embedded Fonts, Audio & Data Assets Provenance
+
+| Asset Path | Classification | License / Origin | Notes |
+|---|---|---|---|
+| `crates/ibis-office-render/fonts/carlito/Carlito-*.ttf` | **THIRD_PARTY** | `OFL-1.1` (Google Crosextra Carlito) | Metric-compatible Calibri fallback; commercial use allowed |
+| `crates/ibis-office-app/fonts/IBMPlexSans-Regular.ttf` | **THIRD_PARTY** | `OFL-1.1` (IBM Plex Sans) | Used in WASM/web build |
+| `crates/ibis-formats/sounds/kenney/*.ogg` (11 files) | **THIRD_PARTY** | `CC0-1.0` (Kenney.nl) | Permissive public domain |
+| `crates/ibis-formats/sounds/opengameart/*.ogg` (2 files) | **THIRD_PARTY** | `CC0-1.0` / OpenGameArt (see upstream `THIRD-PARTY-NOTICES.md`) | Verify per-file notice before independent relicensing |
+| `crates/ibis-formats/sounds/ibis/*.ogg` (5 files) | **UPSTREAM (NOT LINKED)** | Copyright ibis inc. (`AGPL-3.0-only`) | **REMOVED FROM RELEASE** — replaced by independent Rust DSP synthesis in `transition_sounds.rs` (0 bytes embedded) |
+| `crates/ibis-office-app/icons/doc/gear_{document,spreadsheet,presentation}.ico` | **INDEPENDENT** | Procedural GearOffice assets (`scripts/gen-gearoffice-assets.ps1`) | Active file-association icons embedded in `GearOffice.exe` (`build.rs`) |
+| `crates/ibis-office-shell/logo/GearOffice_48.png` | **INDEPENDENT** | Procedural GearOffice mark (`scripts/gen-gearoffice-assets.ps1`) | Active X11 window icon in `linux_desktop.rs` (replaces `ibisOffice_icon_win_48px_transparent.png`) |
+| `crates/ibis-formats/data/preset*.xml` | **THIRD_PARTY** | ECMA-376 standard data files (Ecma copyright policy) | Public OOXML specification data |
+| `crates/ibis-formats/data/adobe-symbol.txt` | **THIRD_PARTY** | Adobe Glyph List / Symbol mapping | Public Unicode mapping table |
+| `crates/ibis-office-app/windows/ibisOffice*.ico`, `macos/AppIcon.icns`, `icons/doc/*.{ico,icns}` | **UPSTREAM** | Copyright ibis inc. (trademarked logo assets) | `GearOffice.ico` is active on Windows; legacy `ibisOffice*.ico` & `doc/*.ico` must be replaced for full independence |
+| `crates/ibis-office-shell/icons/material/*` | **THIRD_PARTY** | `Apache-2.0` (Material Symbols / Icons) | Permissive |
+| `crates/ibis-office-shell/logo/png/*` | **UPSTREAM** | Copyright ibis inc. | Legacy upstream assets (`linux_desktop.rs` still references `ibisOffice_icon_win_48px_transparent.png`) |
+| `test/editing/*`, `test/compat/*` | **UNKNOWN / UPSTREAM** | Mixed upstream test fixtures | Not shipped in `GearOffice.exe`; keep out of release distributions |

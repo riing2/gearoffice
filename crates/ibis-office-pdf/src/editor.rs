@@ -1,0 +1,2348 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (c) ibis inc. and masanork (contributed under the ibisOffice CLA, https://github.com/ibisjp/ibis-office/issues/235)
+// Additional terms under AGPL-3.0 section 7(b): see NOTICE.
+//! [`FormatEditor`] implementation for `Kind::Pdf`.
+
+use std::sync::{Arc, Mutex};
+
+use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::Sizable as _;
+use gpui_kit::component::scroll::{ScrollableElement as _, ScrollbarAxis};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::{
+    Animation, AnimationExt as _, AnyElement, AppContext as _, Bounds, ClipboardItem, Focusable as _, Context, Entity, InteractiveElement as _, IntoElement,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point,
+    SharedString, Size, StatefulInteractiveElement as _, Styled, Subscription, Window, canvas,
+    div, ease_in_out, fill, hsla, point, px, rgb, size,
+};
+use ibis_doc_model::Presentation;
+use ibis_office_shell::chrome::MenuId;
+use ibis_office_shell::commands::KindMask;
+use ibis_office_shell::editor::{SlideEditor, WorkspaceContent};
+use ibis_office_shell::format::{
+    FormatEditor, FormatInfo, OfficeApp, ShapeRules, impl_format_state,
+};
+use ibis_office_shell::menu_context::{ContextMenu, ContextState, ContextTone};
+
+use crate::PdfViewerState;
+
+/// PDF document format driver.
+pub struct PdfDocument;
+
+/// Per-window PDF viewer & interactive editing state held in `SlideEditor::format`.
+pub struct State {
+    pub viewer: Arc<Mutex<PdfViewerState>>,
+    /// Interactive page classifier, floating stamp layers, text edits & Undo/Redo history.
+    pub session: Arc<Mutex<crate::engine::PdfEditSession>>,
+    /// Where the pages were drawn last (for the pointer), and the drag in progress.
+    pub ui: Arc<Mutex<Ui>>,
+    /// The search bar's field, page jump field, and inline editable text block field.
+    pub find_input: Entity<InputState>,
+    pub page_input: Entity<InputState>,
+    pub text_edit_input: Entity<InputState>,
+    pub find_open: bool,
+    pub page_open: bool,
+    pub text_edit_open: bool,
+    /// Explicit open error if the PDF could not be parsed, so we never silently render a blank white page.
+    pub open_error: Option<String>,
+    _subscriptions: Vec<Subscription>,
+}
+
+/// What the drawing of the pages tells the pointer: the canvas's place in the window (its left, top and width),
+/// active text selection drag, and active independent FloatingStamp drag.
+#[derive(Default)]
+pub struct Ui {
+    pub canvas: Option<(f32, f32, f32)>,
+    pub dragging: bool,
+    /// `(page, stamp_id, press_x_pt, press_y_pt, init_offset_x_pt, init_offset_y_pt)`
+    pub stamp_drag: Option<(usize, usize, f32, f32, f32, f32)>,
+}
+
+/// A PDF is only looked at: no touch gesture changes anything of the state the viewer keeps (the scroll is the workspace's).
+impl ibis_office_shell::format::GestureView for State {
+    type Snapshot = ();
+
+    fn gesture_snapshot(&self) {
+        let State {
+            viewer: _,
+            session: _,
+            ui: _,
+            find_input: _,
+            page_input: _,
+            text_edit_input: _,
+            find_open: _,
+            page_open: _,
+            text_edit_open: _,
+            open_error: _,
+            _subscriptions: _,
+        } = self;
+    }
+
+    fn gesture_restore(&mut self, _: ()) {}
+}
+
+impl_format_state!(State, ibis_formats::Kind::Pdf);
+
+const PAGE_GAP_PX: f32 = 24.0;
+const PAGE_PAD_PX: f32 = 32.0;
+
+fn viewer_of(editor: &SlideEditor) -> Option<Arc<Mutex<PdfViewerState>>> {
+    editor.format_state::<State>().map(|s| s.viewer.clone())
+}
+
+/// Pixels per point of the pages at the screen's zoom.
+fn page_scale(editor: &SlideEditor) -> f32 {
+    editor.zoom.unwrap_or(1.0).max(0.1) * (96.0 / 72.0)
+}
+
+/// The top of each page in the content of the workspace (from the top of the content) and its height, in pixels.
+fn page_tops(viewer: &PdfViewerState, scale: f32) -> Vec<(f32, f32)> {
+    let mut y = PAGE_PAD_PX;
+    viewer
+        .pages
+        .iter()
+        .map(|p| {
+            let (_, rh) = p.render_dimensions();
+            let h = rh * scale;
+            let top = y;
+            y += h + PAGE_GAP_PX;
+            (top, h)
+        })
+        .collect()
+}
+
+/// The page a point of the window is over (the nearest, above the first or below the last), and the point in page points.
+fn pdf_point(editor: &SlideEditor, at: Point<Pixels>) -> Option<(usize, f32, f32)> {
+    let state = editor.format_state::<State>()?;
+    let (left, top, width) = state.ui.lock().expect("pdf ui lock").canvas?;
+    let scale = page_scale(editor);
+    let guard = state.viewer.lock().expect("pdf viewer lock");
+    let tops = page_tops(&guard, scale);
+    let (y, x) = (f32::from(at.y), f32::from(at.x));
+    let page = tops.iter().position(|(t, h)| y < top + t + h + PAGE_GAP_PX / 2.0).unwrap_or(tops.len().checked_sub(1)?);
+    let (rw, _) = guard.pages[page].render_dimensions();
+    let pw = rw * scale;
+    let page_left = left + ((width - pw) * 0.5).max(PAGE_PAD_PX);
+    Some((page, (x - page_left) / scale, (y - top - tops[page].0) / scale))
+}
+
+/// The page at the top of what is shown (the one the status bar says).
+fn page_at_top(editor: &SlideEditor) -> Option<usize> {
+    let viewer = viewer_of(editor)?;
+    let guard = viewer.lock().expect("pdf viewer lock");
+    let tops = page_tops(&guard, page_scale(editor));
+    let seen = -f32::from(editor.workspace_scroll.offset().y) + PAGE_GAP_PX;
+    tops.iter().position(|(t, h)| seen < t + h + PAGE_GAP_PX / 2.0).or(tops.len().checked_sub(1))
+}
+
+/// Scroll smoothly so that `page` (and the point `y_pt` down from its top) is at the top of the view.
+fn scroll_to(editor: &mut SlideEditor, page: usize, y_pt: f32, cx: &mut Context<SlideEditor>) {
+    let Some(viewer) = viewer_of(editor) else { return };
+    let scale = page_scale(editor);
+    let top = {
+        let guard = viewer.lock().expect("pdf viewer lock");
+        let tops = page_tops(&guard, scale);
+        let Some((t, _)) = tops.get(page) else { return };
+        t + y_pt * scale
+    };
+    let offset = editor.workspace_scroll.offset();
+    editor.smooth_scroll_to_offset(point(offset.x, px(-(top - PAGE_PAD_PX).max(0.0))), cx);
+}
+
+/// Show page `page` (0-based) at the top, and make it the page of the screen.
+fn go_to_page(editor: &mut SlideEditor, page: usize, cx: &mut Context<SlideEditor>) {
+    let last = editor.presentation().slides.len().saturating_sub(1);
+    let page = page.min(last);
+    scroll_to(editor, page, 0.0, cx);
+    editor.current_slide = editor.presentation().slides[page].id;
+    cx.notify();
+}
+
+/// The next (or previous) place the search found, shown.
+fn find_step(editor: &mut SlideEditor, forward: bool, cx: &mut Context<SlideEditor>) {
+    let Some(viewer) = viewer_of(editor) else { return };
+    let target = {
+        let mut guard = viewer.lock().expect("pdf viewer lock");
+        let Some(i) = guard.step_find(forward) else { return };
+        let m = guard.find_matches[i];
+        let y = guard.char_rect(m.page, m.start).map_or(0.0, |r| r.y0.min(r.y1));
+        (m.page, y)
+    };
+    // A little above the place, so that the line before it shows too.
+    scroll_to(editor, target.0, (target.1 - 40.0).max(0.0), cx);
+    cx.notify();
+}
+
+fn open_find(editor: &mut SlideEditor, window: &mut Window, cx: &mut Context<SlideEditor>) {
+    // The text picked goes into the field, as in the other screens' ⌘F.
+    let picked = viewer_of(editor).map(|v| v.lock().expect("pdf viewer lock").selected_text()).filter(|t| !t.is_empty() && !t.contains('\n'));
+    let Some(state) = editor.format_state_mut::<State>() else { return };
+    state.find_open = true;
+    state.page_open = false;
+    let input = state.find_input.clone();
+    input.update(cx, |field, cx| {
+        if let Some(text) = picked {
+            field.set_value(text, window, cx);
+        }
+        field.focus(window, cx);
+        field.select_all(window, cx);
+    });
+    cx.notify();
+}
+
+fn open_go_to(editor: &mut SlideEditor, window: &mut Window, cx: &mut Context<SlideEditor>) {
+    let page = page_at_top(editor).map_or(1, |p| p + 1);
+    let Some(state) = editor.format_state_mut::<State>() else { return };
+    state.page_open = true;
+    state.find_open = false;
+    let input = state.page_input.clone();
+    input.update(cx, |field, cx| {
+        field.set_value(page.to_string(), window, cx);
+        field.focus(window, cx);
+        field.select_all(window, cx);
+    });
+    cx.notify();
+}
+
+fn copy_selection(editor: &mut SlideEditor, cx: &mut Context<SlideEditor>) {
+    let Some(viewer) = viewer_of(editor) else { return };
+    let text = viewer.lock().expect("pdf viewer lock").selected_text();
+    if !text.is_empty() {
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+    }
+}
+
+fn select_all(editor: &mut SlideEditor, cx: &mut Context<SlideEditor>) {
+    if let Some(viewer) = viewer_of(editor) {
+        viewer.lock().expect("pdf viewer lock").select_all();
+    }
+    cx.notify();
+}
+
+/// The place of the character `index` of `page`, in the window (the middle of its box), for the scenarios that press the pointer on text.
+pub fn char_position(editor: &SlideEditor, page: usize, index: usize) -> Option<(f32, f32)> {
+    let state = editor.format_state::<State>()?;
+    let (left, top, width) = state.ui.lock().expect("pdf ui lock").canvas?;
+    let scale = page_scale(editor);
+    let mut guard = state.viewer.lock().expect("pdf viewer lock");
+    let tops = page_tops(&guard, scale);
+    let r = guard.char_rect(page, index)?;
+    let (rw, _) = guard.pages[page].render_dimensions();
+    let pw = rw * scale;
+    let page_left = left + ((width - pw) * 0.5).max(PAGE_PAD_PX);
+    Some((page_left + (r.x0 + r.x1) * 0.5 * scale, top + tops[page].0 + (r.y0 + r.y1) * 0.5 * scale))
+}
+
+/// The text picked (for the scenarios that press the pointer on text).
+pub fn selected_text(editor: &SlideEditor) -> String {
+    viewer_of(editor).map(|v| v.lock().expect("pdf viewer lock").selected_text()).unwrap_or_default()
+}
+
+/// What the search shows: the number of places found and the one shown (0-based), when the bar is open.
+pub fn find_status(editor: &SlideEditor) -> Option<(usize, Option<usize>)> {
+    let state = editor.format_state::<State>()?;
+    if !state.find_open {
+        return None;
+    }
+    let guard = state.viewer.lock().expect("pdf viewer lock");
+    Some((guard.find_matches.len(), guard.find_current))
+}
+
+fn outer_contexts(_state: &ContextState) -> Vec<ContextMenu> {
+    Vec::new()
+}
+
+const fn empty_menus() -> &'static [ibis_office_shell::sidebars::SidebarDef] {
+    &[]
+}
+
+impl FormatEditor for PdfDocument {
+    const INFO: &'static FormatInfo = &FormatInfo {
+        order: 3,
+        extension: "pdf",
+        new_file_name: || "Document.pdf".into(),
+        untitled_key: "_shell.document-1-docx",
+        office: OfficeApp {
+            name: "PDF",
+            setting_key: "office_path.pdf",
+            #[cfg(target_os = "macos")]
+            bundle: "Preview.app",
+            #[cfg(target_os = "windows")]
+            exe: "msedge.exe",
+            #[cfg(target_os = "macos")]
+            open_key: "window.open-pdf-in-preview",
+            #[cfg(target_os = "windows")]
+            open_key: "window.open-pdf-in-edge",
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
+            logo_svg: b"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'/>",
+        },
+        new_command: "file.new.document",
+        // The screen of a document (Word's), whole: what a PDF cannot do is grey (`menu_items` and the buttons below), not left out.
+        command_menus: &[MenuId::File, MenuId::Edit, MenuId::View, MenuId::Insert, MenuId::Format, MenuId::Tools, MenuId::Window, MenuId::Help],
+        icon: "picture_as_pdf",
+        color: 0xdc2626,
+        context_tones: [
+            ContextTone {
+                fg: 0xb91c1c,
+                bg: 0xdc2626,
+                bg_alpha: 0.12,
+            },
+            ContextTone {
+                fg: 0xf87171,
+                bg: 0xf87171,
+                bg_alpha: 0.16,
+            },
+        ],
+        menus: &ibis_office_shell::menu_layout::DOCUMENT_MENUS,
+        fold_order: &[],
+        sidebars: empty_menus(),
+        mask: KindMask::PDF,
+        several_windows: None,
+        shapes: ShapeRules {
+            in_shell: false,
+            several: false,
+            try_first: false,
+            cmyk: false,
+            break_is_typed: false,
+        },
+        outer_contexts,
+        font_substitutes: false,
+        drawing_canvas: false,
+        new_badge_color: 0xc93b32,
+        search_history_key: "menu-search.history.pdf",
+        px_per_inch_at_100: 96.0,
+        #[cfg(not(target_family = "wasm"))]
+        // A file that is looked at is not saved as another kind (a copy of it is the file as it is: `bytes_for_path`).
+        save_formats: &[],
+    };
+
+    const PAGE_NOUN: &'static str = "docx.mod.page";
+    const FIT_TOOLTIP: &'static str = "docx.mod.zoom-page-width";
+    const SHAPES: bool = false;
+
+    fn new_state(
+        presentation: &Presentation,
+        window: &mut Window,
+        cx: &mut Context<SlideEditor>,
+    ) -> Box<dyn ibis_office_shell::format::FormatState> {
+        let (viewer, open_error) = match presentation.pdf_bytes.as_ref().filter(|bytes| !bytes.is_empty()) {
+            Some(bytes) => match PdfViewerState::open(bytes.clone()) {
+                Ok(v) => (v, None),
+                Err(err) => {
+                    eprintln!("GearOffice PDF viewer failed to open bytes: {err}");
+                    (PdfViewerState::empty(), Some(err.to_string()))
+                }
+            },
+            None => (PdfViewerState::empty(), None),
+        };
+        let find_input = cx.new(|cx| InputState::new(window, cx).placeholder(ibis_office_shell::i18n::text("_shell.find-what")));
+        let page_input = cx.new(|cx| InputState::new(window, cx).placeholder(ibis_office_shell::i18n::text("shell.pdf.page-number")));
+        let text_edit_input = cx.new(|cx| InputState::new(window, cx).placeholder("Edit PDF text block (Enter to apply)…"));
+        let subscriptions = vec![
+            cx.subscribe_in(&find_input, window, |editor: &mut SlideEditor, input, event: &InputEvent, window, cx| match event {
+                // The text typed is looked for at once, on all the pages.
+                InputEvent::Change => {
+                    let query = input.read(cx).value().to_string();
+                    if let Some(viewer) = viewer_of(editor) {
+                        let mut guard = viewer.lock().expect("pdf viewer lock");
+                        if guard.find_query != query {
+                            guard.find_query = query.clone();
+                            guard.run_find(&query);
+                        }
+                    }
+                    cx.notify();
+                }
+                // Enter is the next place, Shift+Enter the previous one; the field keeps the keys.
+                InputEvent::PressEnter { shift, .. } => {
+                    find_step(editor, !*shift, cx);
+                    input.update(cx, |field, cx| field.focus(window, cx));
+                }
+                _ => {}
+            }),
+            cx.subscribe_in(&page_input, window, |editor: &mut SlideEditor, input, event: &InputEvent, window, cx| {
+                if let InputEvent::PressEnter { .. } = event {
+                    let typed = input.read(cx).value().to_string();
+                    if let Ok(number) = typed.trim().parse::<usize>() {
+                        go_to_page(editor, number.saturating_sub(1), cx);
+                        if let Some(state) = editor.format_state_mut::<State>() {
+                            state.page_open = false;
+                        }
+                        window.focus(&editor.focus_handle, cx);
+                    }
+                    cx.notify();
+                }
+            }),
+            cx.subscribe_in(&text_edit_input, window, |editor: &mut SlideEditor, _, event: &InputEvent, window, cx| {
+                if let InputEvent::PressEnter { .. } = event {
+                    apply_text_edit(editor, window, cx);
+                }
+            }),
+        ];
+        let mut session = crate::engine::PdfEditSession::new();
+        session.protection = viewer.protection_status();
+        Box::new(State {
+            viewer: Arc::new(Mutex::new(viewer)),
+            session: Arc::new(Mutex::new(session)),
+            ui: Arc::new(Mutex::new(Ui::default())),
+            find_input,
+            page_input,
+            text_edit_input,
+            find_open: false,
+            page_open: false,
+            text_edit_open: false,
+            open_error,
+            _subscriptions: subscriptions,
+        })
+    }
+
+    /// Reopen password-protected PDF bytes once `SlideEditor::protection_password` has been attached.
+    fn file_opened(editor: &mut SlideEditor) {
+        #[cfg(not(target_family = "wasm"))]
+        let password = editor.protection_password.clone();
+        #[cfg(target_family = "wasm")]
+        let password: Option<String> = None;
+        let Some(pw) = password.as_deref() else { return };
+        let Some(bytes) = editor.presentation().pdf_bytes.clone().filter(|b| !b.is_empty()) else { return };
+        if let Some(state) = editor.format_state_mut::<State>() {
+            match PdfViewerState::open_with_password(bytes, Some(pw)) {
+                Ok(opened) => {
+                    let protection = opened.protection_status();
+                    *state.viewer.lock().expect("pdf viewer lock") = opened;
+                    state.session.lock().expect("pdf session lock").protection = protection;
+                    state.open_error = None;
+                }
+                Err(err) => {
+                    eprintln!("GearOffice PDF viewer failed to open encrypted PDF with password: {err}");
+                    state.open_error = Some(err.to_string());
+                }
+            }
+        }
+    }
+
+    /// Saves the PDF including all native content-stream edits (text edits/additions/deletions,
+    /// image moves/deletions/insertions, vector shapes).
+    /// Respects digital signatures and encryption permissions:
+    /// - `copy == false` (Save over original) uses [`PdfSavePolicy::Strict`] and refuses to
+    ///   silently strip signatures or bypass `/Encrypt /P` locks.
+    /// - `copy == true` (Save Copy / Save As) allows explicitly saving an unsigned copy while
+    ///   keeping the original signed file untouched.
+    #[cfg(not(target_family = "wasm"))]
+    fn bytes_for_path(
+        editor: &SlideEditor,
+        _path: &std::path::Path,
+        _source: &ibis_formats::Source,
+        copy: bool,
+    ) -> Option<Result<ibis_office_shell::format::FileBytes, String>> {
+        let policy = if copy {
+            crate::stream_edit::PdfSavePolicy::SaveUnsignedCopy
+        } else {
+            crate::stream_edit::PdfSavePolicy::Strict
+        };
+        let res = edited_pdf_bytes_with_policy(editor, policy)?;
+        Some(res.map(|applied| {
+            let note = applied.diagnostics.summary_vi().map(|s| Some(SharedString::from(s)));
+            ibis_office_shell::format::FileBytes {
+                bytes: applied.bytes,
+                protect: false,
+                note,
+            }
+        }))
+    }
+
+    /// What a PDF that is looked at cannot do is grey: the document's own commands (which have no handler here), and the shared ones that write the
+    /// document or draw its pages again (save, protect, the pictures of the pages: a PDF has the pages of its file only).
+    fn menus(_editor: &SlideEditor, menus: &mut ibis_office_shell::chrome::Menus) {
+        fn grey(entries: &mut [ibis_office_shell::chrome::MenuEntry]) {
+            use ibis_office_shell::chrome::MenuEntry;
+            for entry in entries {
+                match entry {
+                    MenuEntry::Item(item) if item.id.starts_with("docx.") || matches!(item.id, "file.protect" | "file.export.png" | "file.export.gif" | "file.export.svg") => item.disabled = true,
+                    MenuEntry::Submenu(sub) => grey(&mut sub.items),
+                    _ => {}
+                }
+            }
+        }
+        for (_, entries) in &mut menus.menus {
+            grey(entries);
+        }
+        // What a PDF can do: edit text/stamps (undo/redo), pick/copy/search text, go to a page.
+        let has_text = _editor.format_state::<State>().is_some_and(|s| s.viewer.lock().expect("pdf viewer lock").has_text());
+        let selected = _editor.format_state::<State>().is_some_and(|s| s.viewer.lock().expect("pdf viewer lock").selection.is_some());
+        let (can_undo, can_redo) = _editor
+            .format_state::<State>()
+            .map(|s| {
+                let sess = s.session.lock().expect("pdf session lock");
+                (sess.can_undo(), sess.can_redo())
+            })
+            .unwrap_or((false, false));
+        menus.connect("edit.undo", |this, _, cx| {
+            let changed = this
+                .format_state::<State>()
+                .is_some_and(|s| s.session.lock().expect("pdf session lock").undo());
+            if changed {
+                sync_live_pdf_from_session(this, cx);
+            }
+        });
+        menus.connect("edit.redo", |this, _, cx| {
+            let changed = this
+                .format_state::<State>()
+                .is_some_and(|s| s.session.lock().expect("pdf session lock").redo());
+            if changed {
+                sync_live_pdf_from_session(this, cx);
+            }
+        });
+        menus.connect("edit.copy", |this, _, cx| copy_selection(this, cx));
+        menus.connect("edit.select-all", |this, _, cx| select_all(this, cx));
+        menus.connect("edit.find-replace", |this, window, cx| open_find(this, window, cx));
+        // ジャンプ… (the number of a page) is not in the document's Edit menu: it is put after 検索.
+        {
+            use ibis_office_shell::chrome::{MenuEntry, MenuId, MenuItem};
+            let entries = menus.items_mut(MenuId::Edit);
+            if !entries.iter().any(|e| matches!(e, MenuEntry::Item(i) if i.id == "edit.go-to")) {
+                let at = entries.iter().position(|e| matches!(e, MenuEntry::Item(i) if i.id == "edit.find-replace")).map_or(entries.len(), |i| i + 1);
+                entries.insert(at, MenuItem::tr("edit.go-to").icon("arrow_forward").on(|this, window, cx| open_go_to(this, window, cx)).into());
+            }
+        }
+        // Add VGCA & VNPT-CA digital signature items to the Tools menu.
+        {
+            use ibis_office_shell::chrome::{MenuEntry, MenuId, MenuItem};
+            let tools = menus.items_mut(MenuId::Tools);
+            if !tools.iter().any(|e| matches!(e, MenuEntry::Item(i) if i.id == "pdf.sign.vgca-approved")) {
+                tools.push(MenuEntry::Separator);
+                tools.push(
+                    MenuItem::new("pdf.sign.vgca-approved", "Ký số VGCA (Ký phê duyệt)…")
+                        .icon("verified_user")
+                        .on(|this, _, cx| start_pdf_sign(this, crate::sign::SignProvider::VgcaApproved, cx))
+                        .into(),
+                );
+                tools.push(
+                    MenuItem::new("pdf.sign.vgca-issued", "Ký số VGCA (Ký ban hành)…")
+                        .icon("workspace_premium")
+                        .on(|this, _, cx| start_pdf_sign(this, crate::sign::SignProvider::VgcaIssued, cx))
+                        .into(),
+                );
+                tools.push(
+                    MenuItem::new("pdf.sign.vnpt-ca", "Ký số VNPT-CA…")
+                        .icon("draw")
+                        .on(|this, _, cx| start_pdf_sign(this, crate::sign::SignProvider::VnptCa, cx))
+                        .into(),
+                );
+            }
+        }
+        if let Some(item) = menus.find_mut("edit.undo") {
+            item.disabled = !can_undo;
+        }
+        if let Some(item) = menus.find_mut("edit.redo") {
+            item.disabled = !can_redo;
+        }
+        if let Some(item) = menus.find_mut("edit.copy") {
+            item.disabled = !selected;
+        }
+        // Select all and Find need text somewhere in the file (a scanned document of pictures has none); Go to a page needs only pages.
+        let has_pages = _editor.format_state::<State>().is_some_and(|s| !s.viewer.lock().expect("pdf viewer lock").pages.is_empty());
+        for (id, enabled) in [("edit.select-all", has_text), ("edit.find-replace", has_text), ("edit.go-to", has_pages)] {
+            if let Some(item) = menus.find_mut(id) {
+                item.disabled = !enabled;
+            }
+        }
+    }
+
+    fn menu_items(editor: &SlideEditor, part: ibis_office_shell::chrome::MenuPart) -> Vec<ibis_office_shell::chrome::MenuEntry> {
+        use ibis_office_shell::chrome::{MenuItem, MenuPart};
+        if part == MenuPart::FileExport {
+            return vec![
+                MenuItem::new("file.export.docx", "Word (.docx)")
+                    .icon("description")
+                    .on(|this, _, cx| convert_open_docx(this, cx))
+                    .into(),
+                MenuItem::new("file.export.xlsx", "Excel (.xlsx)")
+                    .icon("table_chart")
+                    .on(|this, _, cx| convert_open_xlsx(this, cx))
+                    .into(),
+            ];
+        }
+        ibis_office_docx::viewer_menu_items(editor, part)
+    }
+
+    fn toolbar_left(_: &SlideEditor) -> Vec<ibis_office_shell::chrome::ToolItem> {
+        grey_buttons(ibis_office_docx::viewer_toolbar_left())
+    }
+
+    fn toolbar_right(editor: &SlideEditor) -> Vec<ibis_office_shell::chrome::ToolItem> {
+        grey_buttons(ibis_office_docx::viewer_toolbar_right(editor))
+    }
+
+    /// The keys the menus name as their shortcuts do what the menu item does (⌘C, ⌘A, ⌘F, ⌘Z...);
+    /// when a text field (`find`, `page`, or inline `text_edit`) is focused, normal typing goes to it.
+    fn format_key(editor: &mut SlideEditor, keystroke: &gpui_kit::Keystroke, window: &mut Window, cx: &mut Context<SlideEditor>) -> bool {
+        let (in_field, text_edit_open) = editor
+            .format_state::<State>()
+            .map(|s| {
+                (
+                    s.find_input.read(cx).focus_handle(cx).is_focused(window)
+                        || s.page_input.read(cx).focus_handle(cx).is_focused(window)
+                        || s.text_edit_input.read(cx).focus_handle(cx).is_focused(window),
+                    s.text_edit_open,
+                )
+            })
+            .unwrap_or((false, false));
+        if text_edit_open && keystroke.key == "escape" {
+            if let Some(state) = editor.format_state_mut::<State>() {
+                state.text_edit_open = false;
+                state.session.lock().expect("pdf session lock").selected_text_block = None;
+            }
+            window.focus(&editor.focus_handle, cx);
+            cx.notify();
+            return true;
+        }
+        if in_field && !(keystroke.modifiers.platform && keystroke.key == "f") {
+            return false;
+        }
+        let m = &keystroke.modifiers;
+        // Ctrl+P / Cmd+P always opens Print directly with the edited PDF bytes.
+        if !in_field && (m.control || m.platform) && !m.alt && !m.shift && keystroke.key == "p" {
+            editor.print(window, cx);
+            return true;
+        }
+        let no_mods = !(m.platform || m.control || m.alt || m.shift);
+        if !in_field && no_mods {
+            if matches!(keystroke.key.as_str(), "backspace" | "delete") {
+                if delete_active_selection_or_stamp(editor, cx) {
+                    return true;
+                }
+            }
+            if keystroke.key == "enter" && begin_edit_from_selection(editor, window, cx) {
+                return true;
+            }
+            // PageDown and PageUp: the next and the previous page.
+            if matches!(keystroke.key.as_str(), "pagedown" | "pageup") {
+                return Self::step_page(editor, keystroke.key == "pagedown", window, cx);
+            }
+        }
+        editor.run_menu_shortcut(keystroke, window, cx)
+    }
+
+    /// The page of the screen follows what is shown (the status bar says it).
+    fn before_render(editor: &mut SlideEditor, _window: &mut Window, _cx: &mut Context<SlideEditor>) {
+        if let Some(page) = page_at_top(editor)
+            && let Some(slide) = editor.presentation().slides.get(page)
+            && slide.id != editor.current_slide
+        {
+            editor.current_slide = slide.id;
+        }
+    }
+
+    /// A page chosen elsewhere (the page's number, the next page) is shown at the top.
+    fn show_page(editor: &mut SlideEditor, slide: ibis_doc_model::SlideId, _window: &mut Window, cx: &mut Context<SlideEditor>) -> bool {
+        match editor.presentation().slide_index(slide) {
+            Some(index) => {
+                go_to_page(editor, index, cx);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// PageDown / PageUp: the next / the previous page.
+    fn step_page(editor: &mut SlideEditor, forward: bool, _window: &mut Window, cx: &mut Context<SlideEditor>) -> bool {
+        let Some(page) = page_at_top(editor) else { return false };
+        go_to_page(editor, if forward { page + 1 } else { page.saturating_sub(1) }, cx);
+        true
+    }
+
+    fn initial_zoom(_: &SlideEditor) -> Option<f32> {
+        Some(1.35)
+    }
+
+    fn workspace_content(editor: &SlideEditor, workspace: Size<Pixels>) -> WorkspaceContent {
+        let zoom = editor.zoom.unwrap_or(1.0).max(0.1);
+        let scale = zoom * (96.0 / 72.0);
+        let Some(state) = editor.format_state::<State>() else {
+            return WorkspaceContent {
+                size: workspace,
+                slide_origin: point(px(0.0), px(0.0)),
+                scale: 1.0,
+            };
+        };
+        let guard = state.viewer.lock().expect("pdf viewer lock");
+        let mut max_w = 0.0f32;
+        let mut total_h = PAGE_PAD_PX;
+        for page in &guard.pages {
+            let (rw, rh) = page.render_dimensions();
+            max_w = max_w.max(rw * scale);
+            total_h += rh * scale + PAGE_GAP_PX;
+        }
+        total_h += PAGE_PAD_PX;
+        let content_w = (max_w + PAGE_PAD_PX * 2.0).max(f32::from(workspace.width));
+        let content_h = total_h.max(f32::from(workspace.height));
+        let origin_x = ((content_w - max_w) * 0.5).max(PAGE_PAD_PX);
+        WorkspaceContent {
+            size: size(px(content_w), px(content_h)),
+            slide_origin: point(px(origin_x), px(PAGE_PAD_PX)),
+            scale,
+        }
+    }
+
+    /// The bar that says the file is signed (a viewer changes nothing, so its words differ from the document's: no "editing removes them").
+    fn infobar_kind(editor: &SlideEditor) -> Option<ibis_office_shell::infobar::InfoBarKind> {
+        let state = editor.format_state::<State>()?;
+        let guard = state.viewer.lock().expect("pdf viewer lock");
+        guard.signature_status_text().map(|_| ibis_office_shell::infobar::InfoBarKind::DigitalSignature)
+    }
+
+    fn infobar_spec(kind: ibis_office_shell::infobar::InfoBarKind) -> Option<ibis_office_shell::infobar::InfoBarSpec> {
+        match kind {
+            ibis_office_shell::infobar::InfoBarKind::DigitalSignature => Some(("infobar-signature", "infobar-btn-signature-inspect", "shell.infobar.signature.title", "shell.infobar.signature.message-viewer", "shell.infobar.signature.inspect")),
+            _ => None,
+        }
+    }
+
+    fn signature_report(editor: &SlideEditor) -> Option<String> {
+        let state = editor.format_state::<State>()?;
+        let guard = state.viewer.lock().expect("pdf viewer lock");
+        guard.signature_report_text()
+    }
+
+    fn status_items(editor: &SlideEditor) -> Vec<SharedString> {
+        let Some(state) = editor.format_state::<State>() else {
+            return Vec::new();
+        };
+        let guard = state.viewer.lock().expect("pdf viewer lock");
+        if guard.is_xdw() {
+            return vec![ibis_office_shell::i18n::text("xdw.preview")];
+        }
+        guard
+            .signature_status_text()
+            .map(SharedString::from)
+            .into_iter()
+            .collect()
+    }
+
+    /// DocuWorks files are shown only: they are not written back (the page scenes are read from the original bytes).
+    #[cfg(not(target_family = "wasm"))]
+    fn save_refused(editor: &SlideEditor) -> Option<String> {
+        #[cfg(feature = "legacy-xdw")]
+        {
+            editor.presentation().pdf_bytes.as_deref().filter(|bytes| ibis_xdw::is_xdw(bytes)).map(|_| ibis_office_shell::i18n::text("xdw.read-only").to_string())
+        }
+        #[cfg(not(feature = "legacy-xdw"))]
+        {
+            let _ = editor;
+            None
+        }
+    }
+
+    fn render_body(
+        editor: &mut SlideEditor,
+        _window: &mut Window,
+        cx: &mut Context<SlideEditor>,
+    ) -> AnyElement {
+        let Some(state) = editor.format_state::<State>() else {
+            return div().size_full().into_any_element();
+        };
+        let viewer = state.viewer.clone();
+        let session = state.session.clone();
+        let ui = state.ui.clone();
+        let (find_open, page_open, text_edit_open) = (state.find_open, state.page_open, state.text_edit_open);
+        let (find_input, page_input, text_edit_input) = (state.find_input.clone(), state.page_input.clone(), state.text_edit_input.clone());
+        let scale = page_scale(editor);
+        let workspace = editor
+            .workspace_bounds
+            .map(|b| b.size)
+            .unwrap_or(size(px(1200.0), px(800.0)));
+        let content = Self::workspace_content(editor, workspace);
+        let find_bar = find_open.then(|| find_bar(editor, &find_input, cx));
+        let page_bar = page_open.then(|| page_bar(editor, &page_input, cx));
+        let active_style = {
+            let sess = session.lock().expect("pdf session lock");
+            sess.selected_text_block
+                .and_then(|(pg, bid)| {
+                    sess.pages
+                        .get(&pg)
+                        .and_then(|p| p.text_blocks.iter().find(|b| b.id == bid))
+                        .map(|b| (
+                            b.display_font_label(),
+                            b.font_size_pt,
+                            b.bold,
+                            b.italic,
+                            b.text_color,
+                            b.align,
+                            b.char_space_pt,
+                            b.is_new,
+                        ))
+                })
+                .unwrap_or_else(|| (
+                    "Không xác định".to_string(),
+                    12.0,
+                    false,
+                    false,
+                    [0, 0, 0, 255],
+                    crate::engine::PdfTextAlign::Left,
+                    0.0,
+                    false,
+                ))
+        };
+        let (active_tool, can_undo, can_redo, protection_warning) = {
+            let sess = session.lock().expect("pdf session lock");
+            (
+                sess.active_tool,
+                sess.can_undo(),
+                sess.can_redo(),
+                sess.protection.warning_banner_vi(),
+            )
+        };
+        let text_edit_bar = text_edit_open.then(|| {
+            pdf_text_edit_bar(
+                &text_edit_input,
+                &active_style.0,
+                active_style.1,
+                active_style.2,
+                active_style.3,
+                active_style.4,
+                active_style.5,
+                active_style.6,
+                active_style.7,
+                cx,
+            )
+        });
+        let has_text_sel = !text_edit_open && viewer.lock().expect("pdf viewer lock").selection.is_some();
+        let has_stamp_sel = !text_edit_open && session.lock().expect("pdf session lock").selected_stamp.is_some();
+        let selection_bar = (has_text_sel || has_stamp_sel).then(|| pdf_selection_bar(has_text_sel, has_stamp_sel, cx));
+        let tool_bar = (!text_edit_open && !has_text_sel && !has_stamp_sel)
+            .then(|| pdf_edit_tool_bar(active_tool, can_undo, can_redo, cx));
+        let signed_banner = protection_warning.map(|msg| pdf_protection_banner(msg, cx));
+        let open_error_banner = state.open_error.clone().map(|err| {
+            pdf_protection_banner(format!("Không thể mở tài liệu PDF: {err}"), cx)
+        });
+        let session_paint = session.clone();
+        let original_bytes_for_paint = editor.presentation().pdf_bytes.clone();
+        let ws_editor = cx.entity().downgrade();
+        let prev_ws_bounds = editor.workspace_bounds;
+
+        div()
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .bg(ibis_office_shell::design_system::GearTheme::current().surfaces.canvas_bg)
+            // Keep `editor.workspace_bounds` synced so SlideEditor's 120fps spring smooth_scroll & smooth_zoom run identically to Word/Excel.
+            .child(
+                canvas(
+                    |_bounds, _window, _cx| {},
+                    move |bounds: Bounds<Pixels>, _, _window, cx| {
+                        if prev_ws_bounds != Some(bounds) {
+                            let ws_editor = ws_editor.clone();
+                            cx.defer(move |cx| {
+                                let _ = ws_editor.update(cx, |e, _| {
+                                    e.workspace_bounds = Some(bounds);
+                                });
+                            });
+                        }
+                    },
+                )
+                .absolute()
+                .inset_0(),
+            )
+            .child(
+                div()
+                    .id("pdf-workspace-scroll")
+                    .size_full()
+                    .overflow_scroll()
+                    .no_bounce()
+                    .track_scroll(&editor.workspace_scroll)
+                    .child(
+                        div()
+                            .relative()
+                            .flex_none()
+                            .w(content.size.width)
+                            .h(content.size.height)
+                            .on_scroll_wheel(cx.listener(SlideEditor::on_workspace_scroll))
+                            .on_mouse_down(MouseButton::Left, cx.listener(|editor, event: &MouseDownEvent, window, cx| press(editor, event, window, cx)))
+                            .on_mouse_move(cx.listener(|editor, event: &MouseMoveEvent, _, cx| drag(editor, event, cx)))
+                            .on_mouse_up(MouseButton::Left, cx.listener(|editor, _: &MouseUpEvent, _, cx| release(editor, cx)))
+                            .child(
+                                canvas(
+                                    |_bounds, _window, _cx| {},
+                                    move |bounds: Bounds<Pixels>, _, window: &mut Window, cx| {
+                                        ui.lock().expect("pdf ui lock").canvas = Some((f32::from(bounds.origin.x), f32::from(bounds.origin.y), f32::from(bounds.size.width)));
+                                        let mut guard = viewer.lock().expect("pdf viewer lock");
+                                        let mut sess = session_paint.lock().expect("pdf session lock");
+                                        let page_count = guard.pages.len();
+                                        let mut y = f32::from(bounds.origin.y) + PAGE_PAD_PX;
+                                        let view_h = f32::from(window.viewport_size().height);
+
+                                        let drag_active = ui.lock().expect("pdf ui lock").stamp_drag.is_some();
+                                        let empty_offsets = std::collections::HashMap::new();
+                                        for idx in 0..page_count {
+                                            let (pw, ph) = {
+                                                let (rw, rh) = guard.pages[idx].render_dimensions();
+                                                (rw * scale, rh * scale)
+                                            };
+                                            let page_bottom = y + ph;
+                                            if page_bottom >= -260.0 && y <= view_h + 260.0 {
+                                                let x = f32::from(bounds.origin.x)
+                                                    + ((f32::from(bounds.size.width) - pw) * 0.5)
+                                                        .max(PAGE_PAD_PX);
+                                                let page_bounds = Bounds {
+                                                    origin: point(px(x), px(y)),
+                                                    size: size(px(pw), px(ph)),
+                                                };
+                                                // Soft 2-layer macOS-style elevation shadow under each PDF page card.
+                                                window.paint_quad(
+                                                    fill(
+                                                        Bounds {
+                                                            origin: point(px(x - 2.0), px(y + 4.0)),
+                                                            size: size(px(pw + 4.0), px(ph + 4.0)),
+                                                        },
+                                                        hsla(0.0, 0.0, 0.0, 0.06),
+                                                    )
+                                                    .corner_radii(px(6.0)),
+                                                );
+                                                window.paint_quad(
+                                                    fill(
+                                                        Bounds {
+                                                            origin: point(px(x - 0.5), px(y + 1.5)),
+                                                            size: size(px(pw + 1.0), px(ph + 1.5)),
+                                                        },
+                                                        hsla(0.0, 0.0, 0.0, 0.08),
+                                                    )
+                                                    .corner_radii(px(3.0)),
+                                                );
+                                                window.paint_quad(
+                                                    fill(page_bounds, rgb(0xffffff))
+                                                        .border_widths(px(1.0))
+                                                        .border_color(hsla(0.0, 0.0, 0.0, 0.12)),
+                                                );
+                                                if !sess.pages.contains_key(&idx)
+                                                    && let Ok(scene) = guard.page_scene(idx)
+                                                {
+                                                    let stream_info = original_bytes_for_paint
+                                                        .as_deref()
+                                                        .and_then(|b| crate::stream_edit::extract_page_stream_info_from_bytes(b, idx).ok())
+                                                        .or_else(|| guard.page_stream_info(idx))
+                                                        .unwrap_or_default();
+                                                    sess.analyze_page_with_stream_info(idx, &scene, &stream_info);
+                                                }
+                                                // Only apply live stamp drag offsets while the pointer is actively dragging;
+                                                // once released, the real PDF content stream is rewritten and reloaded!
+                                                let owned_offsets;
+                                                let offsets = if drag_active {
+                                                    owned_offsets = sess.stamp_offset_map(idx);
+                                                    &owned_offsets
+                                                } else {
+                                                    &empty_offsets
+                                                };
+                                                let _ = guard.paint_page_with_offsets(
+                                                    idx,
+                                                    point(px(x), px(y)),
+                                                    scale,
+                                                    offsets,
+                                                    window,
+                                                    cx,
+                                                );
+                                                paint_marks(&mut guard, idx, x, y, scale, window);
+                                                paint_selection_and_handles(&sess, idx, x, y, scale, window);
+                                            }
+                                            y += ph + PAGE_GAP_PX;
+                                        }
+                                    },
+                                )
+                                .size_full(),
+                            ),
+                    ),
+            )
+            .scrollbar(&editor.workspace_scroll, {
+                let needs_h = content.size.width > workspace.width + px(2.0);
+                if needs_h { ScrollbarAxis::Both } else { ScrollbarAxis::Vertical }
+            })
+            .children(signed_banner)
+            .children(open_error_banner)
+            .children(tool_bar)
+            .children(selection_bar)
+            .children(text_edit_bar)
+            .children(find_bar)
+            .children(page_bar)
+            .into_any_element()
+    }
+}
+
+/// The marks over a page: the text picked, the places the search found (the one shown stronger).
+fn paint_marks(viewer: &mut PdfViewerState, page: usize, left: f32, top: f32, scale: f32, window: &mut Window) {
+    let mark = |viewer: &mut PdfViewerState, from: usize, to: usize, color: gpui_kit::Hsla, window: &mut Window| {
+        for i in from..=to {
+            if let Some(r) = viewer.char_rect(page, i) {
+                let bounds = Bounds { origin: point(px(left + r.x0.min(r.x1) * scale), px(top + r.y0.min(r.y1) * scale)), size: size(px(r.width() * scale), px(r.height() * scale)) };
+                window.paint_quad(fill(bounds, color));
+            }
+        }
+    };
+    let found: Vec<(usize, crate::FindMatch)> = viewer.find_matches.iter().copied().enumerate().filter(|(_, m)| m.page == page).collect();
+    for (k, m) in found {
+        let color = if viewer.find_current == Some(k) { hsla(0.07, 1.0, 0.5, 0.55) } else { hsla(0.15, 1.0, 0.5, 0.4) };
+        mark(viewer, m.start, m.end.saturating_sub(1), color, window);
+    }
+    if let Some((first, last)) = viewer.selected_range(page) {
+        mark(viewer, first, last, hsla(0.6, 0.9, 0.5, 0.35), window);
+    }
+}
+
+/// Paints ONLY selection outlines and Liquid Glass resize/drag handles on top of the
+/// real re-rendered PDF page — ZERO white-box cover-up overlays!
+fn paint_selection_and_handles(
+    session: &crate::engine::PdfEditSession,
+    page: usize,
+    left: f32,
+    top: f32,
+    scale: f32,
+    window: &mut Window,
+) {
+    let Some(analyzed) = session.pages.get(&page) else { return };
+
+    // 1. Highlight the currently selected EditableTextBlock with a clean PDF accent frame.
+    if let Some((sel_page, sel_id)) = session.selected_text_block
+        && sel_page == page
+        && let Some(block) = analyzed.text_blocks.iter().find(|b| b.id == sel_id && !b.deleted)
+    {
+        let r = block.bounds_pt;
+        let x0 = left + r.x0.min(r.x1) * scale;
+        let y0 = top + r.y0.min(r.y1) * scale;
+        let w = (r.width() * scale).max(24.0);
+        let h = (r.height() * scale).max(12.0);
+        window.paint_quad(
+            fill(
+                Bounds::new(point(px(x0 - 3.0), px(y0 - 2.0)), size(px(w + 6.0), px(h + 4.0))),
+                hsla(0.0, 0.84, 0.54, 0.10),
+            )
+            .border_widths(px(1.5))
+            .border_color(hsla(0.0, 0.82, 0.50, 0.85))
+            .corner_radii(px(3.0)),
+        );
+    }
+
+    // 2. Paint Liquid Glass selection box & 4 corner handles around any selected FloatingStamp.
+    for stamp in &analyzed.stamps {
+        if stamp.deleted || session.selected_stamp != Some((page, stamp.id)) {
+            continue;
+        }
+        let r = stamp.current_bounds();
+        let x0 = left + r.x0.min(r.x1) * scale;
+        let y0 = top + r.y0.min(r.y1) * scale;
+        let w = r.width() * scale;
+        let h = r.height() * scale;
+        let box_bounds = Bounds::new(point(px(x0 - 3.0), px(y0 - 3.0)), size(px(w + 6.0), px(h + 6.0)));
+        window.paint_quad(
+            fill(box_bounds, hsla(0.0, 0.80, 0.55, 0.08))
+                .border_widths(px(1.5))
+                .border_color(hsla(0.0, 0.82, 0.50, 0.85))
+                .corner_radii(px(6.0)),
+        );
+        let handle = 7.0;
+        for (hx, hy) in [
+            (x0 - 3.0 - handle * 0.5, y0 - 3.0 - handle * 0.5),
+            (x0 + w + 3.0 - handle * 0.5, y0 - 3.0 - handle * 0.5),
+            (x0 - 3.0 - handle * 0.5, y0 + h + 3.0 - handle * 0.5),
+            (x0 + w + 3.0 - handle * 0.5, y0 + h + 3.0 - handle * 0.5),
+        ] {
+            window.paint_quad(
+                fill(Bounds::new(point(px(hx), px(hy)), size(px(handle), px(handle))), gpui_kit::white())
+                    .border_widths(px(1.5))
+                    .border_color(hsla(0.0, 0.82, 0.50, 1.0))
+                    .corner_radii(px(3.5)),
+            );
+        }
+    }
+}
+
+/// Compact Liquid Glass PDF tool selector pill (Select / Edit Text / Add Text / Erase / Object / Undo / Redo).
+fn pdf_edit_tool_bar(
+    active_tool: crate::engine::PdfEditTool,
+    can_undo: bool,
+    can_redo: bool,
+    cx: &mut Context<SlideEditor>,
+) -> AnyElement {
+    use crate::engine::PdfEditTool;
+    use ibis_office_shell::design_system::GearTheme;
+
+    let tokens = GearTheme::current();
+    let glass = GearTheme::liquid_glass(tokens.scheme);
+    let pdf_accent = rgb(0xdc2626);
+
+    let tools: &[(PdfEditTool, &str, &str)] = &[
+        (PdfEditTool::Select, "pdf-tool-select", "Chọn"),
+        (PdfEditTool::EditText, "pdf-tool-edit-text", "Sửa chữ"),
+        (PdfEditTool::AddText, "pdf-tool-add-text", "Thêm chữ"),
+        (PdfEditTool::EraseText, "pdf-tool-erase-text", "Xóa chữ"),
+        (PdfEditTool::MoveImage, "pdf-tool-move-obj", "Đối tượng"),
+    ];
+
+    bar_style()
+        .id("pdf-edit-tool-bar")
+        .absolute()
+        .top(px(14.))
+        .left(px(16.))
+        .occlude()
+        .bg(GearTheme::liquid_glass_gradient(tokens.scheme))
+        .border_color(glass.rim_soft)
+        .rounded_full()
+        .px(px(8.))
+        .py(px(5.))
+        .shadow(GearTheme::liquid_glass_shadow(tokens.scheme))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .children(tools.iter().map(|&(tool, id, label)| {
+            let active = active_tool == tool;
+            div()
+                .id(SharedString::new_static(id))
+                .px(px(10.))
+                .py(px(3.))
+                .rounded_full()
+                .text_xs()
+                .cursor_pointer()
+                .when(active, |d| d.bg(pdf_accent).text_color(gpui_kit::white()))
+                .when(!active, |d| {
+                    d.text_color(tokens.text.primary)
+                        .hover(move |s| s.bg(tokens.surfaces.pill_hover))
+                })
+                .child(SharedString::new_static(label))
+                .on_mouse_down(MouseButton::Left, cx.listener(move |editor, _, _, cx| {
+                    cx.stop_propagation();
+                    if let Some(state) = editor.format_state::<State>() {
+                        state.session.lock().expect("pdf session lock").active_tool = tool;
+                    }
+                    cx.notify();
+                }))
+        }))
+        .child(div().w(px(1.)).h(px(14.)).bg(tokens.borders.hairline))
+        .child(
+            div()
+                .id("pdf-tool-undo")
+                .px(px(8.))
+                .py(px(3.))
+                .rounded_full()
+                .text_xs()
+                .when(can_undo, |d| {
+                    d.cursor_pointer()
+                        .text_color(tokens.text.primary)
+                        .hover(move |s| s.bg(tokens.surfaces.pill_hover))
+                })
+                .when(!can_undo, |d| d.text_color(tokens.text.tertiary))
+                .child("↶")
+                .on_mouse_down(MouseButton::Left, cx.listener(|editor, _, _, cx| {
+                    cx.stop_propagation();
+                    let changed = editor
+                        .format_state::<State>()
+                        .is_some_and(|s| s.session.lock().expect("pdf session lock").undo());
+                    if changed {
+                        sync_live_pdf_from_session(editor, cx);
+                    }
+                })),
+        )
+        .child(
+            div()
+                .id("pdf-tool-redo")
+                .px(px(8.))
+                .py(px(3.))
+                .rounded_full()
+                .text_xs()
+                .when(can_redo, |d| {
+                    d.cursor_pointer()
+                        .text_color(tokens.text.primary)
+                        .hover(move |s| s.bg(tokens.surfaces.pill_hover))
+                })
+                .when(!can_redo, |d| d.text_color(tokens.text.tertiary))
+                .child("↷")
+                .on_mouse_down(MouseButton::Left, cx.listener(|editor, _, _, cx| {
+                    cx.stop_propagation();
+                    let changed = editor
+                        .format_state::<State>()
+                        .is_some_and(|s| s.session.lock().expect("pdf session lock").redo());
+                    if changed {
+                        sync_live_pdf_from_session(editor, cx);
+                    }
+                })),
+        )
+        .into_any_element()
+}
+
+/// Warning banner displayed when viewing/editing a digitally signed or protected PDF (spec §12).
+fn pdf_protection_banner(message: String, _cx: &mut Context<SlideEditor>) -> AnyElement {
+    bar_style()
+        .id("pdf-protection-banner")
+        .absolute()
+        .bottom(px(14.))
+        .right(px(20.))
+        .occlude()
+        .bg(rgb(0xfef2f2))
+        .border_color(rgb(0xfca5a5))
+        .rounded(px(10.))
+        .px(px(12.))
+        .py(px(6.))
+        .child(div().text_xs().text_color(rgb(0x991b1b)).child(SharedString::from(message)))
+        .into_any_element()
+}
+
+/// Floating Liquid Glass PDF inline text editor (displays real detected PDF font, size, color,
+/// alignment, bold/italic, and character spacing).
+
+const PDF_EDIT_FONTS: &[&str] = &[
+    "Times New Roman",
+    "Arial",
+    "Calibri",
+    "Cambria",
+    "Tahoma",
+    "Verdana",
+    "Courier New",
+    "Segoe UI",
+];
+
+const PDF_COLOR_SWATCHES: &[(&str, [u8; 4], u32)] = &[
+    ("black", [0, 0, 0, 255], 0x111827),
+    ("navy", [30, 58, 138, 255], 0x1e3a8a),
+    ("red", [220, 38, 38, 255], 0xdc2626),
+    ("green", [21, 128, 61, 255], 0x15803d),
+    ("slate", [71, 85, 105, 255], 0x475569),
+];
+
+#[allow(clippy::too_many_arguments)]
+fn pdf_text_edit_bar(
+    input: &Entity<InputState>,
+    font_family: &str,
+    font_size: f32,
+    bold: bool,
+    italic: bool,
+    text_color: [u8; 4],
+    align: crate::engine::PdfTextAlign,
+    char_space_pt: f32,
+    is_new_block: bool,
+    cx: &mut Context<SlideEditor>,
+) -> AnyElement {
+    use crate::engine::PdfTextAlign;
+    use gpui_kit::component::input::Input;
+    use gpui_kit::component::{h_flex, v_flex};
+    use ibis_office_shell::design_system::GearTheme;
+
+    let tokens = GearTheme::current();
+    let glass = GearTheme::liquid_glass(tokens.scheme);
+    let pdf_accent = rgb(0xdc2626);
+    let current_font = font_family.to_string();
+    let size_label: SharedString = format!("{:.0} pt", font_size).into();
+    let tc_label: SharedString = format!("Tc {:.1}", char_space_pt).into();
+    let mode_tag = if is_new_block { "Thêm chữ" } else { "Sửa văn bản gốc" };
+
+    let bar = v_flex()
+        .id("pdf-text-edit-bar")
+        .absolute()
+        .top(px(14.))
+        .left(px(16.))
+        .occlude()
+        .gap(px(6.))
+        .px(px(10.))
+        .py(px(8.))
+        .bg(GearTheme::liquid_glass_gradient(tokens.scheme))
+        .border_1()
+        .border_color(glass.rim_soft)
+        .rounded(px(14.))
+        .shadow(GearTheme::liquid_glass_shadow(tokens.scheme))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(
+            h_flex()
+                .items_center()
+                .gap(px(6.))
+                .child(
+                    div()
+                        .px(px(7.))
+                        .py(px(2.))
+                        .rounded_full()
+                        .bg(hsla(0.0, 0.80, 0.52, 0.14))
+                        .text_xs()
+                        .text_color(pdf_accent)
+                        .child(SharedString::new_static(mode_tag)),
+                )
+                .child(div().w(px(320.)).child(Input::new(input).small()))
+                .child(
+                    div()
+                        .id("pdf-text-apply")
+                        .px(px(12.))
+                        .py(px(5.))
+                        .rounded_full()
+                        .bg(pdf_accent)
+                        .text_xs()
+                        .text_color(gpui_kit::white())
+                        .cursor_pointer()
+                        .child("Áp dụng")
+                        .on_mouse_down(MouseButton::Left, cx.listener(|editor, _, window, cx| {
+                            cx.stop_propagation();
+                            apply_text_edit(editor, window, cx);
+                        })),
+                )
+                .child(
+                    div()
+                        .id("pdf-text-delete")
+                        .px(px(10.))
+                        .py(px(5.))
+                        .rounded_full()
+                        .bg(hsla(0.0, 0.80, 0.55, 0.14))
+                        .text_xs()
+                        .text_color(rgb(0xdc2626))
+                        .cursor_pointer()
+                        .hover(|s| s.bg(hsla(0.0, 0.80, 0.55, 0.24)))
+                        .child("Xóa")
+                        .on_mouse_down(MouseButton::Left, cx.listener(|editor, _, window, cx| {
+                            cx.stop_propagation();
+                            delete_current_text_block(editor, window, cx);
+                        })),
+                )
+                .child(
+                    div()
+                        .id("pdf-text-cancel")
+                        .px(px(10.))
+                        .py(px(5.))
+                        .rounded_full()
+                        .text_xs()
+                        .text_color(tokens.text.secondary)
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(tokens.surfaces.pill_hover))
+                        .child("Hủy")
+                        .on_mouse_down(MouseButton::Left, cx.listener(|editor, _, window, cx| {
+                            cx.stop_propagation();
+                            if let Some(state) = editor.format_state_mut::<State>() {
+                                state.text_edit_open = false;
+                                state.session.lock().expect("pdf session lock").selected_text_block = None;
+                            }
+                            window.focus(&editor.focus_handle, cx);
+                            cx.notify();
+                        })),
+                ),
+        )
+        .child(
+            h_flex()
+                .items_center()
+                .gap(px(5.))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(tokens.text.secondary)
+                        .child(SharedString::from(format!("Font: {current_font}"))),
+                )
+                .children(PDF_EDIT_FONTS.iter().map(|&f| {
+                    let active = current_font.eq_ignore_ascii_case(f);
+                    let font_name = f.to_string();
+                    div()
+                        .id(SharedString::from(format!("pdf-font-{f}")))
+                        .px(px(7.))
+                        .py(px(2.))
+                        .rounded_full()
+                        .text_xs()
+                        .cursor_pointer()
+                        .when(active, |d| d.bg(pdf_accent).text_color(gpui_kit::white()))
+                        .when(!active, |d| {
+                            d.bg(tokens.surfaces.pill_bg)
+                                .text_color(tokens.text.primary)
+                                .hover(move |s| s.bg(tokens.surfaces.pill_hover))
+                        })
+                        .child(SharedString::new_static(f))
+                        .on_mouse_down(MouseButton::Left, cx.listener(move |editor, _, _, cx| {
+                            cx.stop_propagation();
+                            update_selected_block_style(editor, |b| {
+                                b.font_family = font_name.clone();
+                                b.font_detected = true;
+                            }, cx);
+                        }))
+                })),
+        )
+        .child(
+            h_flex()
+                .items_center()
+                .gap(px(5.))
+                .child(
+                    div()
+                        .id("pdf-size-dec")
+                        .px(px(7.))
+                        .py(px(2.))
+                        .rounded_full()
+                        .bg(tokens.surfaces.pill_bg)
+                        .text_xs()
+                        .text_color(tokens.text.primary)
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(tokens.surfaces.pill_hover))
+                        .child("−")
+                        .on_mouse_down(MouseButton::Left, cx.listener(|editor, _, _, cx| {
+                            cx.stop_propagation();
+                            update_selected_block_style(editor, |b| b.font_size_pt = (b.font_size_pt - 1.0).max(5.0), cx);
+                        })),
+                )
+                .child(div().text_xs().text_color(tokens.text.secondary).child(size_label))
+                .child(
+                    div()
+                        .id("pdf-size-inc")
+                        .px(px(7.))
+                        .py(px(2.))
+                        .rounded_full()
+                        .bg(tokens.surfaces.pill_bg)
+                        .text_xs()
+                        .text_color(tokens.text.primary)
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(tokens.surfaces.pill_hover))
+                        .child("+")
+                        .on_mouse_down(MouseButton::Left, cx.listener(|editor, _, _, cx| {
+                            cx.stop_propagation();
+                            update_selected_block_style(editor, |b| b.font_size_pt = (b.font_size_pt + 1.0).min(96.0), cx);
+                        })),
+                )
+                .child(div().w(px(1.)).h(px(14.)).bg(tokens.borders.hairline))
+                .child(
+                    div()
+                        .id("pdf-style-bold")
+                        .px(px(8.))
+                        .py(px(2.))
+                        .rounded_full()
+                        .text_xs()
+                        .font_weight(gpui_kit::FontWeight::BOLD)
+                        .cursor_pointer()
+                        .when(bold, |d| d.bg(pdf_accent).text_color(gpui_kit::white()))
+                        .when(!bold, |d| d.bg(tokens.surfaces.pill_bg).text_color(tokens.text.primary).hover(move |s| s.bg(tokens.surfaces.pill_hover)))
+                        .child("B")
+                        .on_mouse_down(MouseButton::Left, cx.listener(|editor, _, _, cx| {
+                            cx.stop_propagation();
+                            update_selected_block_style(editor, |b| b.bold = !b.bold, cx);
+                        })),
+                )
+                .child(
+                    div()
+                        .id("pdf-style-italic")
+                        .px(px(8.))
+                        .py(px(2.))
+                        .rounded_full()
+                        .text_xs()
+                        .italic()
+                        .cursor_pointer()
+                        .when(italic, |d| d.bg(pdf_accent).text_color(gpui_kit::white()))
+                        .when(!italic, |d| d.bg(tokens.surfaces.pill_bg).text_color(tokens.text.primary).hover(move |s| s.bg(tokens.surfaces.pill_hover)))
+                        .child("I")
+                        .on_mouse_down(MouseButton::Left, cx.listener(|editor, _, _, cx| {
+                            cx.stop_propagation();
+                            update_selected_block_style(editor, |b| b.italic = !b.italic, cx);
+                        })),
+                )
+                .child(div().w(px(1.)).h(px(14.)).bg(tokens.borders.hairline))
+                .children([
+                    (PdfTextAlign::Left, "pdf-align-l", "L"),
+                    (PdfTextAlign::Center, "pdf-align-c", "C"),
+                    (PdfTextAlign::Right, "pdf-align-r", "R"),
+                ].iter().map(|&(a, id, lbl)| {
+                    let active = align == a;
+                    div()
+                        .id(SharedString::new_static(id))
+                        .px(px(7.))
+                        .py(px(2.))
+                        .rounded_full()
+                        .text_xs()
+                        .cursor_pointer()
+                        .when(active, |d| d.bg(pdf_accent).text_color(gpui_kit::white()))
+                        .when(!active, |d| d.bg(tokens.surfaces.pill_bg).text_color(tokens.text.primary).hover(move |s| s.bg(tokens.surfaces.pill_hover)))
+                        .child(SharedString::new_static(lbl))
+                        .on_mouse_down(MouseButton::Left, cx.listener(move |editor, _, _, cx| {
+                            cx.stop_propagation();
+                            update_selected_block_style(editor, |b| b.align = a, cx);
+                        }))
+                }))
+                .child(div().w(px(1.)).h(px(14.)).bg(tokens.borders.hairline))
+                .children(PDF_COLOR_SWATCHES.iter().map(|&(name, rgba, hex)| {
+                    let active = text_color[0] == rgba[0] && text_color[1] == rgba[1] && text_color[2] == rgba[2];
+                    div()
+                        .id(SharedString::from(format!("pdf-color-{name}")))
+                        .w(px(16.))
+                        .h(px(16.))
+                        .rounded_full()
+                        .bg(rgb(hex))
+                        .border_2()
+                        .border_color(if active { pdf_accent.into() } else { hsla(0.0, 0.0, 0.5, 0.35) })
+                        .cursor_pointer()
+                        .on_mouse_down(MouseButton::Left, cx.listener(move |editor, _, _, cx| {
+                            cx.stop_propagation();
+                            update_selected_block_style(editor, |b| b.text_color = rgba, cx);
+                        }))
+                }))
+                .child(div().w(px(1.)).h(px(14.)).bg(tokens.borders.hairline))
+                .child(
+                    div()
+                        .id("pdf-tc-dec")
+                        .px(px(6.))
+                        .py(px(2.))
+                        .rounded_full()
+                        .bg(tokens.surfaces.pill_bg)
+                        .text_xs()
+                        .text_color(tokens.text.primary)
+                        .cursor_pointer()
+                        .child("Tc−")
+                        .on_mouse_down(MouseButton::Left, cx.listener(|editor, _, _, cx| {
+                            cx.stop_propagation();
+                            update_selected_block_style(editor, |b| b.char_space_pt = (b.char_space_pt - 0.5).max(-2.0), cx);
+                        })),
+                )
+                .child(div().text_xs().text_color(tokens.text.secondary).child(tc_label))
+                .child(
+                    div()
+                        .id("pdf-tc-inc")
+                        .px(px(6.))
+                        .py(px(2.))
+                        .rounded_full()
+                        .bg(tokens.surfaces.pill_bg)
+                        .text_xs()
+                        .text_color(tokens.text.primary)
+                        .cursor_pointer()
+                        .child("Tc+")
+                        .on_mouse_down(MouseButton::Left, cx.listener(|editor, _, _, cx| {
+                            cx.stop_propagation();
+                            update_selected_block_style(editor, |b| b.char_space_pt = (b.char_space_pt + 0.5).min(10.0), cx);
+                        })),
+                ),
+        );
+    if cx.reduce_motion() {
+        bar.into_any_element()
+    } else {
+        bar.with_animation(
+            "pdf-text-edit-bar-entrance",
+            Animation::new(std::time::Duration::from_millis(150)).with_easing(ease_in_out),
+            |el, phase| el.opacity(phase).mt(px((1.0 - phase) * 6.0)),
+        )
+        .into_any_element()
+    }
+}
+
+/// Immediately rewrites the real PDF bytes in-memory from `session`, reloads `PdfViewerState`
+/// (invalidating page scenes, GPU image caches, and text/search indices), and reports diagnostics.
+/// Guarantees 100% live rendering synchronization with ZERO white-box cover-up overlays!
+fn sync_live_pdf_from_session(editor: &mut SlideEditor, cx: &mut Context<SlideEditor>) {
+    let Some(original) = editor.presentation().pdf_bytes.clone() else {
+        cx.notify();
+        return;
+    };
+    let Some(state) = editor.format_state::<State>() else {
+        cx.notify();
+        return;
+    };
+    let applied = {
+        let sess = state.session.lock().expect("pdf session lock");
+        if !sess.has_modifications() {
+            Ok(crate::stream_edit::PdfApplyResult {
+                bytes: original.to_vec(),
+                diagnostics: crate::engine::PdfEditDiagnostics::default(),
+            })
+        } else {
+            crate::stream_edit::apply_session_to_pdf_bytes_with_policy(
+                &original,
+                &sess,
+                crate::stream_edit::PdfSavePolicy::LivePreviewOnly,
+            )
+        }
+    };
+
+    match applied {
+        Ok(res) => {
+            let note = res.diagnostics.summary_vi();
+            let reload_res = {
+                let mut sess = state.session.lock().expect("pdf session lock");
+                sess.last_diagnostics = res.diagnostics;
+                let dirty_pages = sess.modified_pages();
+                drop(sess);
+                state
+                    .viewer
+                    .lock()
+                    .expect("pdf viewer lock")
+                    .reload_pdf_bytes_dirty_pages(res.bytes, Some(&dirty_pages))
+            };
+            if let Err(err) = reload_res {
+                editor.set_status(format!("Lỗi đồng bộ hiển thị PDF: {err}").into(), cx);
+            } else if let Some(msg) = note {
+                editor.set_status(msg.into(), cx);
+            }
+        }
+        Err(err) => {
+            editor.set_status(format!("Lỗi cập nhật nội dung PDF: {err}").into(), cx);
+        }
+    }
+    cx.notify();
+}
+
+fn update_selected_block_style(
+    editor: &mut SlideEditor,
+    mut f: impl FnMut(&mut crate::engine::EditableTextBlock),
+    cx: &mut Context<SlideEditor>,
+) {
+    let changed = {
+        let Some(state) = editor.format_state::<State>() else { return };
+        let mut sess = state.session.lock().expect("pdf session lock");
+        if let Some((page, block_id)) = sess.selected_text_block {
+            sess.push_undo_snapshot();
+            if let Some(p) = sess.pages.get_mut(&page)
+                && let Some(b) = p.text_blocks.iter_mut().find(|b| b.id == block_id)
+            {
+                f(b);
+                true
+            } else {
+                false
+            }
+        } else {
+            false
+        }
+    };
+    if changed {
+        sync_live_pdf_from_session(editor, cx);
+    } else {
+        cx.notify();
+    }
+}
+
+/// Returns the current PDF bytes with all native edits applied under `policy`.
+fn edited_pdf_bytes_with_policy(
+    editor: &SlideEditor,
+    policy: crate::stream_edit::PdfSavePolicy,
+) -> Option<Result<crate::stream_edit::PdfApplyResult, String>> {
+    let original = editor.presentation().pdf_bytes.as_ref()?;
+    let Some(state) = editor.format_state::<State>() else {
+        return Some(Ok(crate::stream_edit::PdfApplyResult {
+            bytes: original.to_vec(),
+            diagnostics: crate::engine::PdfEditDiagnostics::default(),
+        }));
+    };
+    let sess = state.session.lock().expect("pdf session lock");
+    Some(
+        crate::stream_edit::apply_session_to_pdf_bytes_with_policy(original, &sess, policy)
+            .map_err(|e| e.to_string()),
+    )
+}
+
+/// Returns the current PDF bytes with all native edits applied (for signing/printing).
+fn edited_pdf_bytes(editor: &SlideEditor) -> Option<Result<Vec<u8>, String>> {
+    edited_pdf_bytes_with_policy(editor, crate::stream_edit::PdfSavePolicy::SaveUnsignedCopy)
+        .map(|r| r.map(|applied| applied.bytes))
+}
+
+/// Invokes local VGCA or VNPT-CA signing service on a background thread and opens the signed PDF in GearOffice.
+fn start_pdf_sign(editor: &mut SlideEditor, provider: crate::sign::SignProvider, cx: &mut Context<SlideEditor>) {
+    let pdf_bytes = match edited_pdf_bytes(editor) {
+        Some(Ok(b)) => b,
+        Some(Err(err)) => {
+            editor.set_status(err.into(), cx);
+            return;
+        }
+        None => {
+            editor.set_status("Không tìm thấy dữ liệu PDF để ký số.".into(), cx);
+            return;
+        }
+    };
+    let label = provider.label();
+    let base_name = editor
+        .file_name
+        .as_deref()
+        .unwrap_or("Document.pdf")
+        .trim_end_matches(".pdf")
+        .to_string();
+    editor.set_status(format!("Đang kết nối {label} để ký số…").into(), cx);
+
+    cx.spawn(async move |this, cx| {
+        let res = cx
+            .background_executor()
+            .spawn(async move { crate::sign::sign_pdf_bytes(provider, pdf_bytes) })
+            .await;
+        let _ = this.update(cx, |editor, cx| match res {
+            Ok(signed_bytes) => {
+                let signed_name = format!("{base_name}_signed.pdf");
+                let out_path = std::env::temp_dir().join(&signed_name);
+                let _ = std::fs::write(&out_path, &signed_bytes);
+                match ibis_formats::open(signed_bytes) {
+                    Ok(opened) => {
+                        #[cfg(not(target_family = "wasm"))]
+                        ibis_office_shell::app::open_editor(Some((opened.presentation, SharedString::from(signed_name))), None, cx);
+                        editor.set_status(format!("Đã ký số thành công bằng {label}!").into(), cx);
+                    }
+                    Err(e) => editor.set_status(format!("Đã ký số nhưng không mở được tệp PDF: {e}").into(), cx),
+                }
+            }
+            Err(err) => editor.set_status(err.into(), cx),
+        });
+    })
+    .detach();
+}
+
+fn apply_text_edit(editor: &mut SlideEditor, window: &mut Window, cx: &mut Context<SlideEditor>) {
+    let mut changed = false;
+    {
+        let Some(state) = editor.format_state_mut::<State>() else { return };
+        let new_text = state.text_edit_input.read(cx).value().to_string();
+        {
+            let mut sess = state.session.lock().expect("pdf session lock");
+            if let Some((page, block_id)) = sess.selected_text_block.take() {
+                sess.push_undo_snapshot();
+                if let Some(p) = sess.pages.get_mut(&page)
+                    && let Some(b) = p.text_blocks.iter_mut().find(|b| b.id == block_id)
+                {
+                    if new_text.is_empty() {
+                        b.deleted = true;
+                        b.edited_text.clear();
+                    } else {
+                        b.deleted = false;
+                        b.edited_text = new_text;
+                    }
+                    changed = true;
+                }
+            }
+        }
+        state.text_edit_open = false;
+    }
+    window.focus(&editor.focus_handle, cx);
+    if changed {
+        sync_live_pdf_from_session(editor, cx);
+    } else {
+        cx.notify();
+    }
+}
+
+/// Compact Liquid Glass action pill when the user drags to select text or clicks a FloatingStamp.
+fn pdf_selection_bar(has_text: bool, has_stamp: bool, cx: &mut Context<SlideEditor>) -> AnyElement {
+    use ibis_office_shell::design_system::GearTheme;
+
+    let tokens = GearTheme::current();
+    let glass = GearTheme::liquid_glass(tokens.scheme);
+    let bar = bar_style()
+        .id("pdf-selection-bar")
+        .absolute()
+        .top(px(14.))
+        .left(px(16.))
+        .occlude()
+        .bg(GearTheme::liquid_glass_gradient(tokens.scheme))
+        .border_color(glass.rim_soft)
+        .rounded_full()
+        .px(px(10.))
+        .py(px(5.))
+        .shadow(GearTheme::liquid_glass_shadow(tokens.scheme))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .when(has_text, |d| {
+            d.child(
+                div()
+                    .id("pdf-sel-edit")
+                    .px(px(12.))
+                    .py(px(4.))
+                    .rounded_full()
+                    .bg(tokens.accents.primary)
+                    .text_xs()
+                    .text_color(tokens.text.on_accent)
+                    .cursor_pointer()
+                    .child("Edit Text")
+                    .on_mouse_down(MouseButton::Left, cx.listener(|editor, _, window, cx| {
+                        cx.stop_propagation();
+                        begin_edit_from_selection(editor, window, cx);
+                    })),
+            )
+            .child(
+                div()
+                    .id("pdf-sel-delete")
+                    .px(px(10.))
+                    .py(px(4.))
+                    .rounded_full()
+                    .bg(hsla(0.0, 0.80, 0.55, 0.14))
+                    .text_xs()
+                    .text_color(rgb(0xdc2626))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(hsla(0.0, 0.80, 0.55, 0.24)))
+                    .child("Delete")
+                    .on_mouse_down(MouseButton::Left, cx.listener(|editor, _, _, cx| {
+                        cx.stop_propagation();
+                        delete_active_selection_or_stamp(editor, cx);
+                    })),
+            )
+            .child(
+                div()
+                    .id("pdf-sel-copy")
+                    .px(px(10.))
+                    .py(px(4.))
+                    .rounded_full()
+                    .text_xs()
+                    .text_color(tokens.text.primary)
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(tokens.surfaces.pill_hover))
+                    .child("Copy")
+                    .on_mouse_down(MouseButton::Left, cx.listener(|editor, _, _, cx| {
+                        cx.stop_propagation();
+                        copy_selection(editor, cx);
+                    })),
+            )
+        })
+        .when(!has_text && has_stamp, |d| {
+            d.child(
+                div()
+                    .id("pdf-stamp-delete")
+                    .px(px(12.))
+                    .py(px(4.))
+                    .rounded_full()
+                    .bg(hsla(0.0, 0.80, 0.55, 0.16))
+                    .text_xs()
+                    .text_color(rgb(0xdc2626))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(hsla(0.0, 0.80, 0.55, 0.26)))
+                    .child("Delete Stamp")
+                    .on_mouse_down(MouseButton::Left, cx.listener(|editor, _, _, cx| {
+                        cx.stop_propagation();
+                        delete_active_selection_or_stamp(editor, cx);
+                    })),
+            )
+        });
+    if cx.reduce_motion() {
+        bar.into_any_element()
+    } else {
+        bar.with_animation(
+            "pdf-selection-bar-entrance",
+            Animation::new(std::time::Duration::from_millis(140)).with_easing(ease_in_out),
+            |el, phase| el.opacity(phase).mt(px((1.0 - phase) * 5.0)),
+        )
+        .into_any_element()
+    }
+}
+
+/// Computes `(page, first_char, last_char, selected_text)` for the current dragged text selection.
+fn selection_char_range(viewer: &mut PdfViewerState) -> Option<(usize, usize, usize, String)> {
+    let sel = viewer.selection?;
+    let (a, _b) = sel.ordered();
+    let page = a.page;
+    let (first, last) = viewer.selected_range(page)?;
+    let text = viewer.selected_text();
+    if text.trim().is_empty() {
+        return None;
+    }
+    Some((page, first, last, text))
+}
+
+/// Opens the inline Liquid Glass editor for the currently dragged text selection (supports single char, word, or line).
+fn begin_edit_from_selection(editor: &mut SlideEditor, window: &mut Window, cx: &mut Context<SlideEditor>) -> bool {
+    let original_bytes = editor.presentation().pdf_bytes.clone();
+    let Some(state) = editor.format_state_mut::<State>() else { return false };
+    let picked = {
+        let mut v = state.viewer.lock().expect("pdf viewer lock");
+        let range = selection_char_range(&mut v);
+        if let Some((page, first, last, text)) = range {
+            v.selection = None;
+            let scene = v.page_scene(page).ok();
+            let stream_info = original_bytes
+                .as_deref()
+                .and_then(|b| crate::stream_edit::extract_page_stream_info_from_bytes(b, page).ok())
+                .or_else(|| v.page_stream_info(page))
+                .unwrap_or_default();
+            Some((page, first, last, text, scene, stream_info))
+        } else {
+            None
+        }
+    };
+    let Some((page, first, last, text, Some(scene), stream_info)) = picked else {
+        return false;
+    };
+    let block_id = {
+        let mut sess = state.session.lock().expect("pdf session lock");
+        sess.analyze_page_with_stream_info(page, &scene, &stream_info);
+        if let Some(layer) = sess.pages.get(&page)
+            && !layer.kind.is_native_editable()
+        {
+            let label = layer.kind.label_vi();
+            drop(sess);
+            editor.set_status(
+                format!("{label}: không thể sửa trực tiếp lớp văn bản gốc. Dùng công cụ 'Thêm chữ' để chèn nội dung mới.").into(),
+                cx,
+            );
+            return false;
+        }
+        let Some(bid) = sess.select_or_create_block_from_range_with_stream(page, &scene, &stream_info, first, last) else {
+            return false;
+        };
+        sess.selected_text_block = Some((page, bid));
+        bid
+    };
+    let _ = block_id;
+    let Some(state) = editor.format_state_mut::<State>() else { return false };
+    state.text_edit_open = true;
+    let input = state.text_edit_input.clone();
+    input.update(cx, |field, cx| {
+        field.set_value(text, window, cx);
+        field.focus(window, cx);
+        field.select_all(window, cx);
+    });
+    cx.notify();
+    true
+}
+
+/// Erases the currently selected text range OR deletes the currently selected FloatingStamp
+/// directly in the native PDF content stream (NO white-box cover-up!) with full Undo/Redo.
+fn delete_active_selection_or_stamp(editor: &mut SlideEditor, cx: &mut Context<SlideEditor>) -> bool {
+    let original_bytes = editor.presentation().pdf_bytes.clone();
+    let Some(state) = editor.format_state::<State>() else { return false };
+    // 1. Delete selected FloatingStamp if one is active.
+    let deleted_stamp = {
+        let mut sess = state.session.lock().expect("pdf session lock");
+        if let Some((page, stamp_id)) = sess.selected_stamp {
+            sess.delete_stamp(page, stamp_id)
+        } else {
+            false
+        }
+    };
+    if deleted_stamp {
+        sync_live_pdf_from_session(editor, cx);
+        return true;
+    }
+
+    // 2. Delete dragged text selection natively from the PDF content stream.
+    let picked = {
+        let mut v = state.viewer.lock().expect("pdf viewer lock");
+        let range = selection_char_range(&mut v);
+        if let Some((page, first, last, _)) = range {
+            v.selection = None;
+            let scene = v.page_scene(page).ok();
+            let stream_info = original_bytes
+                .as_deref()
+                .and_then(|b| crate::stream_edit::extract_page_stream_info_from_bytes(b, page).ok())
+                .or_else(|| v.page_stream_info(page))
+                .unwrap_or_default();
+            Some((page, first, last, scene, stream_info))
+        } else {
+            None
+        }
+    };
+    let Some((page, first, last, Some(scene), stream_info)) = picked else {
+        return false;
+    };
+    let deleted_text = {
+        let mut sess = state.session.lock().expect("pdf session lock");
+        sess.analyze_page_with_stream_info(page, &scene, &stream_info);
+        if let Some(bid) = sess.select_or_create_block_from_range_with_stream(page, &scene, &stream_info, first, last) {
+            sess.delete_text_block(page, bid)
+        } else {
+            false
+        }
+    };
+    if deleted_text {
+        sync_live_pdf_from_session(editor, cx);
+        true
+    } else {
+        false
+    }
+}
+
+/// Deletes the currently open `EditableTextBlock` natively from the PDF content stream.
+fn delete_current_text_block(editor: &mut SlideEditor, window: &mut Window, cx: &mut Context<SlideEditor>) {
+    let mut deleted = false;
+    {
+        let Some(state) = editor.format_state_mut::<State>() else { return };
+        {
+            let mut sess = state.session.lock().expect("pdf session lock");
+            if let Some((page, block_id)) = sess.selected_text_block {
+                deleted = sess.delete_text_block(page, block_id);
+            }
+        }
+        state.text_edit_open = false;
+    }
+    window.focus(&editor.focus_handle, cx);
+    if deleted {
+        sync_live_pdf_from_session(editor, cx);
+    } else {
+        cx.notify();
+    }
+}
+
+fn convert_open_docx(editor: &mut SlideEditor, cx: &mut Context<SlideEditor>) {
+    let Some(state) = editor.format_state::<State>() else { return };
+    let bytes = {
+        let mut v = state.viewer.lock().expect("pdf viewer lock");
+        let mut s = state.session.lock().expect("pdf session lock");
+        crate::engine::convert_pdf_to_docx(&mut v, &mut s)
+    };
+    match bytes {
+        Ok(data) => {
+            let path = std::env::temp_dir().join("GearOffice-converted.docx");
+            if let Err(e) = std::fs::write(&path, &data) {
+                editor.set_status(format!("Failed to write DOCX: {e}").into(), cx);
+                return;
+            }
+            match ibis_formats::open(data) {
+                Ok(opened) => {
+                    #[cfg(not(target_family = "wasm"))]
+                    ibis_office_shell::app::open_editor(Some((opened.presentation, SharedString::from("Converted.docx"))), None, cx);
+                    editor.set_status("Exported PDF to Word (.docx) and opened in GearOffice.".into(), cx);
+                }
+                Err(e) => editor.set_status(format!("Failed to open exported DOCX: {e}").into(), cx),
+            }
+        }
+        Err(err) => editor.set_status(err.into(), cx),
+    }
+}
+
+fn convert_open_xlsx(editor: &mut SlideEditor, cx: &mut Context<SlideEditor>) {
+    let Some(state) = editor.format_state::<State>() else { return };
+    let bytes = {
+        let mut v = state.viewer.lock().expect("pdf viewer lock");
+        let mut s = state.session.lock().expect("pdf session lock");
+        crate::engine::convert_pdf_to_xlsx(&mut v, &mut s)
+    };
+    match bytes {
+        Ok(data) => {
+            let path = std::env::temp_dir().join("GearOffice-tables.xlsx");
+            if let Err(e) = std::fs::write(&path, &data) {
+                editor.set_status(format!("Failed to write XLSX: {e}").into(), cx);
+                return;
+            }
+            match ibis_formats::open(data) {
+                Ok(opened) => {
+                    #[cfg(not(target_family = "wasm"))]
+                    ibis_office_shell::app::open_editor(Some((opened.presentation, SharedString::from("PDF-Tables.xlsx"))), None, cx);
+                    editor.set_status("Exported PDF tables to Excel (.xlsx) and opened in GearOffice.".into(), cx);
+                }
+                Err(e) => editor.set_status(format!("Failed to open exported XLSX: {e}").into(), cx),
+            }
+        }
+        Err(err) => editor.set_status(err.into(), cx),
+    }
+}
+
+/// The press: routes according to active `PdfEditTool` (AddText, EraseText, EditText, MoveImage, Select).
+fn press(editor: &mut SlideEditor, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<SlideEditor>) {
+    use crate::engine::PdfEditTool;
+
+    window.focus(&editor.focus_handle, cx);
+    let Some((page, x, y)) = pdf_point(editor, event.position) else { return };
+    let original_bytes = editor.presentation().pdf_bytes.clone();
+    let active_tool = editor
+        .format_state::<State>()
+        .map(|s| s.session.lock().expect("pdf session lock").active_tool)
+        .unwrap_or(PdfEditTool::Select);
+
+    // 0. Explicit `AddText` mode: click anywhere on the page to place a brand-new text object!
+    if active_tool == PdfEditTool::AddText {
+        let input = {
+            let Some(state) = editor.format_state_mut::<State>() else { return };
+            {
+                let mut sess = state.session.lock().expect("pdf session lock");
+                sess.add_text_block(
+                    page,
+                    x,
+                    y,
+                    "Văn bản mới".to_string(),
+                    "Times New Roman".to_string(),
+                    12.0,
+                    false,
+                    false,
+                    [0, 0, 0, 255],
+                );
+                sess.active_tool = PdfEditTool::Select;
+            }
+            state.text_edit_open = true;
+            state.ui.lock().expect("pdf ui lock").dragging = false;
+            state.text_edit_input.clone()
+        };
+        input.update(cx, |field, cx| {
+            field.set_value("Văn bản mới", window, cx);
+            field.focus(window, cx);
+            field.select_all(window, cx);
+        });
+        sync_live_pdf_from_session(editor, cx);
+        return;
+    }
+
+    // 1. FloatingStamp / Image object hit-test (active in MoveImage or Select mode).
+    let hit_stamp = {
+        let Some(state) = editor.format_state::<State>() else { return };
+        let mut sess = state.session.lock().expect("pdf session lock");
+        let found = sess.hit_test_stamp(page, x, y).and_then(|sid| {
+            sess.pages
+                .get(&page)
+                .and_then(|p| p.stamps.iter().find(|s| s.id == sid))
+                .map(|s| (s.id, s.offset_x_pt, s.offset_y_pt))
+        });
+        if let Some((stamp_id, ox, oy)) = found {
+            sess.push_undo_snapshot();
+            sess.selected_stamp = Some((page, stamp_id));
+            Some((stamp_id, ox, oy))
+        } else {
+            sess.selected_stamp = None;
+            None
+        }
+    };
+    if let Some((stamp_id, ox, oy)) = hit_stamp {
+        if let Some(state) = editor.format_state::<State>() {
+            let mut ui = state.ui.lock().expect("pdf ui lock");
+            ui.stamp_drag = Some((page, stamp_id, x, y, ox, oy));
+            ui.dragging = false;
+        }
+        cx.notify();
+        return;
+    }
+
+    // 2. EraseText mode or EditText single-click / Select double-click on EditableTextBlock.
+    let wants_text_edit = active_tool == PdfEditTool::EditText
+        || active_tool == PdfEditTool::EraseText
+        || event.click_count >= 2;
+    if wants_text_edit {
+        let lookup = {
+            let Some(state) = editor.format_state::<State>() else { return };
+            let mut v = state.viewer.lock().expect("pdf viewer lock");
+            let mut sess = state.session.lock().expect("pdf session lock");
+            if !sess.pages.contains_key(&page)
+                && let Ok(scene) = v.page_scene(page)
+            {
+                let stream_info = original_bytes
+                    .as_deref()
+                    .and_then(|b| crate::stream_edit::extract_page_stream_info_from_bytes(b, page).ok())
+                    .or_else(|| v.page_stream_info(page))
+                    .unwrap_or_default();
+                sess.analyze_page_with_stream_info(page, &scene, &stream_info);
+            }
+            let page_kind = sess.pages.get(&page).map(|p| p.kind);
+            if let Some(kind) = page_kind
+                && !kind.is_native_editable()
+            {
+                Err(kind.label_vi())
+            } else {
+                let found = sess.hit_test_text_block(page, x, y).or_else(|| {
+                    // Nearest line fallback within 14pt vertically & 24pt horizontally.
+                    sess.pages.get(&page).and_then(|p| {
+                        p.text_blocks
+                            .iter()
+                            .filter(|b| !b.deleted)
+                            .filter_map(|b| {
+                                let r = b.bounds_pt;
+                                let (x0, x1) = (r.x0.min(r.x1), r.x0.max(r.x1));
+                                let (y0, y1) = (r.y0.min(r.y1), r.y0.max(r.y1));
+                                let dx = if x < x0 { x0 - x } else if x > x1 { x - x1 } else { 0.0 };
+                                let dy = if y < y0 { y0 - y } else if y > y1 { y - y1 } else { 0.0 };
+                                (dx <= 24.0 && dy <= 14.0).then_some((b.id, dx + dy * 2.0))
+                            })
+                            .min_by(|a, b| a.1.total_cmp(&b.1))
+                            .map(|(id, _)| id)
+                    })
+                });
+                let result = found.and_then(|bid| {
+                    sess.pages
+                        .get(&page)
+                        .and_then(|p| p.text_blocks.iter().find(|b| b.id == bid))
+                        .map(|b| (b.id, b.edited_text.clone()))
+                });
+                Ok(result)
+            }
+        };
+
+        match lookup {
+            Err(kind_label) => {
+                editor.set_status(
+                    format!("{kind_label}: không có lớp văn bản gốc để sửa trực tiếp. Dùng 'Thêm chữ' để chèn mới.").into(),
+                    cx,
+                );
+                return;
+            }
+            Ok(Some((block_id, text))) => {
+                if active_tool == PdfEditTool::EraseText {
+                    let deleted = editor
+                        .format_state::<State>()
+                        .is_some_and(|s| s.session.lock().expect("pdf session lock").delete_text_block(page, block_id));
+                    if deleted {
+                        sync_live_pdf_from_session(editor, cx);
+                    }
+                    return;
+                }
+                let Some(state) = editor.format_state_mut::<State>() else { return };
+                state.session.lock().expect("pdf session lock").selected_text_block = Some((page, block_id));
+                state.text_edit_open = true;
+                state.ui.lock().expect("pdf ui lock").dragging = false;
+                let input = state.text_edit_input.clone();
+                input.update(cx, |field, cx| {
+                    field.set_value(text, window, cx);
+                    field.focus(window, cx);
+                    field.select_all(window, cx);
+                });
+                cx.notify();
+                return;
+            }
+            Ok(None) => {}
+        }
+    }
+
+    // 3. Standard text selection.
+    let Some(state) = editor.format_state_mut::<State>() else { return };
+    {
+        let mut guard = state.viewer.lock().expect("pdf viewer lock");
+        let pos = guard.hit(page, x, y);
+        guard.selection = match (pos, event.modifiers.shift, guard.selection) {
+            (Some(p), true, Some(sel)) => Some(crate::Selection { anchor: sel.anchor, focus: p }),
+            (Some(p), _, _) => Some(crate::Selection { anchor: p, focus: p }),
+            (None, ..) => None,
+        };
+    }
+    state.ui.lock().expect("pdf ui lock").dragging = true;
+    cx.notify();
+}
+
+/// The drag: moves the active FloatingStamp freely, or extends text selection.
+fn drag(editor: &mut SlideEditor, event: &MouseMoveEvent, cx: &mut Context<SlideEditor>) {
+    if event.pressed_button != Some(MouseButton::Left) {
+        return;
+    }
+    let Some(state) = editor.format_state::<State>() else { return };
+    let stamp_drag = state.ui.lock().expect("pdf ui lock").stamp_drag;
+    if let Some((page, stamp_id, sx, sy, ox, oy)) = stamp_drag {
+        let Some((cur_page, x, y)) = pdf_point(editor, event.position) else { return };
+        if cur_page == page {
+            let Some(state) = editor.format_state::<State>() else { return };
+            let mut sess = state.session.lock().expect("pdf session lock");
+            if let Some(p) = sess.pages.get_mut(&page) {
+                if let Some(s) = p.stamps.iter_mut().find(|s| s.id == stamp_id) {
+                    s.offset_x_pt = ox + (x - sx);
+                    s.offset_y_pt = oy + (y - sy);
+                }
+            }
+            drop(sess);
+            cx.notify();
+        }
+        return;
+    }
+
+    if !state.ui.lock().expect("pdf ui lock").dragging {
+        return;
+    }
+    let Some((page, x, y)) = pdf_point(editor, event.position) else { return };
+    let Some(state) = editor.format_state::<State>() else { return };
+    let mut guard = state.viewer.lock().expect("pdf viewer lock");
+    if let (Some(pos), Some(sel)) = (guard.hit(page, x, y), guard.selection)
+        && sel.focus != pos
+    {
+        guard.selection = Some(crate::Selection { anchor: sel.anchor, focus: pos });
+        drop(guard);
+        cx.notify();
+    }
+}
+
+/// The release ends stamp drag (persisting the moved object into the real PDF content stream) or ends text selection.
+fn release(editor: &mut SlideEditor, cx: &mut Context<SlideEditor>) {
+    let completed_stamp = {
+        let Some(state) = editor.format_state::<State>() else { return };
+        let mut ui = state.ui.lock().expect("pdf ui lock");
+        ui.dragging = false;
+        ui.stamp_drag.take()
+    };
+    if let Some((page, stamp_id, _, _, ox, oy)) = completed_stamp {
+        let moved = {
+            let Some(state) = editor.format_state::<State>() else { return };
+            let sess = state.session.lock().expect("pdf session lock");
+            sess.pages
+                .get(&page)
+                .and_then(|p| p.stamps.iter().find(|s| s.id == stamp_id))
+                .is_some_and(|s| (s.offset_x_pt - ox).abs() > 0.5 || (s.offset_y_pt - oy).abs() > 0.5)
+        };
+        if moved {
+            sync_live_pdf_from_session(editor, cx);
+        } else {
+            cx.notify();
+        }
+        return;
+    }
+    if let Some(state) = editor.format_state::<State>() {
+        let mut guard = state.viewer.lock().expect("pdf viewer lock");
+        if guard.selection.is_some_and(|s| s.anchor == s.focus) {
+            guard.selection = None;
+        }
+    }
+    cx.notify();
+}
+
+fn bar_style() -> gpui_kit::Div {
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(6.0))
+        .px(px(8.0))
+        .py(px(6.0))
+        .rounded(px(6.0))
+        .bg(rgb(0xffffff))
+        .border_1()
+        .border_color(hsla(0.0, 0.0, 0.0, 0.18))
+        .shadow_md()
+}
+
+/// The search bar over the top right of the pages: the field, the previous and the next place, how many were found, close.
+fn find_bar(editor: &SlideEditor, input: &Entity<InputState>, cx: &mut Context<SlideEditor>) -> AnyElement {
+    use ibis_office_shell::chrome::{FindNav, action_button, find_nav_button, text_field};
+    use ibis_office_shell::i18n::{format, text};
+    let (n, current) = find_status(editor).unwrap_or((0, None));
+    let status: SharedString = match current {
+        Some(i) => format("_pptx.n-of-total", &[("n", &(i + 1)), ("total", &n)]).into(),
+        None => format("docx.find.n-results", &[("n", &n)]).into(),
+    };
+    bar_style()
+        .id("pdf-find-bar")
+        .absolute()
+        .top(px(12.0))
+        .right(px(24.0))
+        .child(text_field(input).width(px(220.0)).select_on_focus())
+        .child(find_nav_button("pdf-find-previous", FindNav::Previous).on_click(cx.listener(|e, _, _, cx| find_step(e, false, cx))))
+        .child(find_nav_button("pdf-find-next", FindNav::Next).on_click(cx.listener(|e, _, _, cx| find_step(e, true, cx))))
+        .child(div().text_size(px(12.0)).child(status))
+        .child(action_button("pdf-find-close").small().label(text("_shell.close")).on_click(cx.listener(|e, _, window, cx| {
+            if let Some(state) = e.format_state_mut::<State>() {
+                state.find_open = false;
+                let mut guard = state.viewer.lock().expect("pdf viewer lock");
+                guard.find_matches.clear();
+                guard.find_current = None;
+                guard.find_query.clear();
+            }
+            window.focus(&e.focus_handle, cx);
+            cx.notify();
+        })))
+        .into_any_element()
+}
+
+/// The bar at the bottom of the pages where the number of a page is typed: the field, the number of pages, and the button.
+fn page_bar(editor: &SlideEditor, input: &Entity<InputState>, cx: &mut Context<SlideEditor>) -> AnyElement {
+    use ibis_office_shell::chrome::{action_button, text_field};
+    use ibis_office_shell::i18n::{format, text};
+    let total = editor.presentation().slides.len();
+    bar_style()
+        .id("pdf-page-bar")
+        .absolute()
+        .bottom(px(16.0))
+        .left(px(24.0))
+        .child(text_field(input).width(px(72.0)).select_on_focus())
+        .child(div().text_size(px(12.0)).child(SharedString::from(format("shell.pdf.page-of", &[("total", &total)]))))
+        .child(action_button("pdf-page-go").small().label(text("shell.pdf.go")).on_click(cx.listener(|e, _, window, cx| {
+            let typed = e.format_state::<State>().map(|s| s.page_input.read(cx).value().to_string()).unwrap_or_default();
+            if let Ok(number) = typed.trim().parse::<usize>() {
+                go_to_page(e, number.saturating_sub(1), cx);
+                if let Some(state) = e.format_state_mut::<State>() {
+                    state.page_open = false;
+                }
+                window.focus(&e.focus_handle, cx);
+            }
+            cx.notify();
+        })))
+        .into_any_element()
+}
+
+/// The document's buttons of the toolbar, grey (and what is in their menus): none of them does anything to a PDF.
+fn grey_buttons(items: Vec<ibis_office_shell::chrome::ToolItem>) -> Vec<ibis_office_shell::chrome::ToolItem> {
+    use ibis_office_shell::chrome::{MenuEntry, ToolItem};
+    fn grey(entries: &mut [MenuEntry]) {
+        for entry in entries {
+            match entry {
+                MenuEntry::Item(item) => item.disabled = true,
+                MenuEntry::Submenu(sub) => grey(&mut sub.items),
+                _ => {}
+            }
+        }
+    }
+    items
+        .into_iter()
+        .map(|item| match item {
+            ToolItem::Button(mut b) => {
+                b.disabled = true;
+                if let Some(menu) = b.menu.as_mut() {
+                    grey(menu);
+                }
+                ToolItem::Button(b)
+            }
+            other => other,
+        })
+        .collect()
+}

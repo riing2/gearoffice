@@ -1,0 +1,143 @@
+id	code	value	kind	date1904	expected
+ampm-409-AM-PM	[$-409]hh:mm AM/PM	46000.75	n	0	06:00 PM
+ampm-409-am-pm	[$-409]hh:mm am/pm	46000.75	n	0	06:00 PM
+ampm-409-A-P	[$-409]hh:mm A/P	46000.75	n	0	06:00 PM
+ampm-409-a-p	[$-409]hh:mm a/p	46000.75	n	0	06:00 PM
+ampm-411-AM-PM	[$-411]hh:mm AM/PM	46000.75	n	0	06:00 午後
+ampm-411-am-pm	[$-411]hh:mm am/pm	46000.75	n	0	06:00 午後
+ampm-411-A-P	[$-411]hh:mm A/P	46000.75	n	0	06:00 午後
+ampm-411-a-p	[$-411]hh:mm a/p	46000.75	n	0	06:00 午後
+ampm-804-AM-PM	[$-804]hh:mm AM/PM	46000.75	n	0	06:00 下午
+ampm-804-am-pm	[$-804]hh:mm am/pm	46000.75	n	0	06:00 下午
+ampm-804-A-P	[$-804]hh:mm A/P	46000.75	n	0	06:00 下午
+ampm-804-a-p	[$-804]hh:mm a/p	46000.75	n	0	06:00 下午
+ampm-401-AM-PM	[$-401]hh:mm AM/PM	46000.75	n	0	06:00 م
+ampm-401-am-pm	[$-401]hh:mm am/pm	46000.75	n	0	06:00 م
+ampm-401-A-P	[$-401]hh:mm A/P	46000.75	n	0	06:00 م
+ampm-401-a-p	[$-401]hh:mm a/p	46000.75	n	0	06:00 م
+ampm-439-AM-PM	[$-439]hh:mm AM/PM	46000.75	n	0	06:00 अपराह्न
+ampm-439-am-pm	[$-439]hh:mm am/pm	46000.75	n	0	06:00 अपराह्न
+ampm-439-A-P	[$-439]hh:mm A/P	46000.75	n	0	06:00 अपराह्न
+ampm-439-a-p	[$-439]hh:mm a/p	46000.75	n	0	06:00 अपराह्न
+ampm-407-AM-PM	[$-407]hh:mm AM/PM	46000.75	n	0	06:00 PM
+ampm-407-am-pm	[$-407]hh:mm am/pm	46000.75	n	0	06:00 PM
+ampm-407-A-P	[$-407]hh:mm A/P	46000.75	n	0	06:00 PM
+ampm-407-a-p	[$-407]hh:mm a/p	46000.75	n	0	06:00 PM
+ampm-42A-AM-PM	[$-42A]hh:mm AM/PM	46000.75	n	0	06:00 CH
+ampm-42A-am-pm	[$-42A]hh:mm am/pm	46000.75	n	0	06:00 CH
+ampm-42A-A-P	[$-42A]hh:mm A/P	46000.75	n	0	06:00 CH
+ampm-42A-a-p	[$-42A]hh:mm a/p	46000.75	n	0	06:00 CH
+vi-month-1-0	[$-42A]mmm	45292	n	0	Thg1
+vi-month-1-1	[$-vi-VN]mmmm	45292	n	0	Tháng Giêng
+vi-month-1-2	[$-042a]mmmmm	45292	n	0	T
+vi-month-2-3	[$-42A]mmm	45323	n	0	Thg2
+vi-month-2-4	[$-vi-VN]mmmm	45323	n	0	Tháng Hai
+vi-month-2-5	[$-042a]mmmmm	45323	n	0	T
+vi-month-3-6	[$-42A]mmm	45352	n	0	Thg3
+vi-month-3-7	[$-vi-VN]mmmm	45352	n	0	Tháng Ba
+vi-month-3-8	[$-042a]mmmmm	45352	n	0	T
+vi-month-4-9	[$-42A]mmm	45383	n	0	Thg4
+vi-month-4-10	[$-vi-VN]mmmm	45383	n	0	Tháng Tư
+vi-month-4-11	[$-042a]mmmmm	45383	n	0	T
+vi-month-5-12	[$-42A]mmm	45413	n	0	Thg5
+vi-month-5-13	[$-vi-VN]mmmm	45413	n	0	Tháng Năm
+vi-month-5-14	[$-042a]mmmmm	45413	n	0	T
+vi-month-6-15	[$-42A]mmm	45444	n	0	Thg6
+vi-month-6-16	[$-vi-VN]mmmm	45444	n	0	Tháng Sáu
+vi-month-6-17	[$-042a]mmmmm	45444	n	0	T
+vi-month-7-18	[$-42A]mmm	45474	n	0	Thg7
+vi-month-7-19	[$-vi-VN]mmmm	45474	n	0	Tháng Bảy
+vi-month-7-20	[$-042a]mmmmm	45474	n	0	T
+vi-month-8-21	[$-42A]mmm	45505	n	0	Thg8
+vi-month-8-22	[$-vi-VN]mmmm	45505	n	0	Tháng Tám
+vi-month-8-23	[$-042a]mmmmm	45505	n	0	T
+vi-month-9-24	[$-42A]mmm	45536	n	0	Thg9
+vi-month-9-25	[$-vi-VN]mmmm	45536	n	0	Tháng Chín
+vi-month-9-26	[$-042a]mmmmm	45536	n	0	T
+vi-month-10-27	[$-42A]mmm	45566	n	0	Thg10
+vi-month-10-28	[$-vi-VN]mmmm	45566	n	0	Tháng Mười
+vi-month-10-29	[$-042a]mmmmm	45566	n	0	T
+vi-month-11-30	[$-42A]mmm	45597	n	0	Thg11
+vi-month-11-31	[$-vi-VN]mmmm	45597	n	0	Tháng Mười Một
+vi-month-11-32	[$-042a]mmmmm	45597	n	0	T
+vi-month-12-33	[$-42A]mmm	45627	n	0	Thg12
+vi-month-12-34	[$-vi-VN]mmmm	45627	n	0	Tháng Mười Hai
+vi-month-12-35	[$-042a]mmmmm	45627	n	0	T
+vi-day-0-36	[$-42A]ddd	45298	n	0	CN
+vi-day-0-37	[$-vi-VN]dddd	45298	n	0	Chủ Nhật
+vi-day-0-38	[$-1042A]aaa aaaa	45298	n	0	CN Chủ Nhật
+vi-day-1-39	[$-42A]ddd	45299	n	0	T2
+vi-day-1-40	[$-vi-VN]dddd	45299	n	0	Thứ Hai
+vi-day-1-41	[$-1042A]aaa aaaa	45299	n	0	T2 Thứ Hai
+vi-day-2-42	[$-42A]ddd	45300	n	0	T3
+vi-day-2-43	[$-vi-VN]dddd	45300	n	0	Thứ Ba
+vi-day-2-44	[$-1042A]aaa aaaa	45300	n	0	T3 Thứ Ba
+vi-day-3-45	[$-42A]ddd	45301	n	0	T4
+vi-day-3-46	[$-vi-VN]dddd	45301	n	0	Thứ Tư
+vi-day-3-47	[$-1042A]aaa aaaa	45301	n	0	T4 Thứ Tư
+vi-day-4-48	[$-42A]ddd	45302	n	0	T5
+vi-day-4-49	[$-vi-VN]dddd	45302	n	0	Thứ Năm
+vi-day-4-50	[$-1042A]aaa aaaa	45302	n	0	T5 Thứ Năm
+vi-day-5-51	[$-42A]ddd	45303	n	0	T6
+vi-day-5-52	[$-vi-VN]dddd	45303	n	0	Thứ Sáu
+vi-day-5-53	[$-1042A]aaa aaaa	45303	n	0	T6 Thứ Sáu
+vi-day-6-54	[$-42A]ddd	45304	n	0	T7
+vi-day-6-55	[$-vi-VN]dddd	45304	n	0	Thứ Bảy
+vi-day-6-56	[$-1042A]aaa aaaa	45304	n	0	T7 Thứ Bảy
+vi-hour-0-57	[$-42A]hh:mm AM/PM	45292	n	0	12:00 SA
+vi-hour-0-58	[$-vi-VN]h:mm am/pm	45292	n	0	12:00 SA
+vi-hour-0-59	[$-42A]hh:mm A/P	45292	n	0	12:00 SA
+vi-hour-6-60	[$-42A]hh:mm AM/PM	45292.25	n	0	06:00 SA
+vi-hour-6-61	[$-vi-VN]h:mm am/pm	45292.25	n	0	6:00 SA
+vi-hour-6-62	[$-42A]hh:mm A/P	45292.25	n	0	06:00 SA
+vi-hour-12-63	[$-42A]hh:mm AM/PM	45292.5	n	0	12:00 CH
+vi-hour-12-64	[$-vi-VN]h:mm am/pm	45292.5	n	0	12:00 CH
+vi-hour-12-65	[$-42A]hh:mm A/P	45292.5	n	0	12:00 CH
+vi-hour-18-66	[$-42A]hh:mm AM/PM	45292.75	n	0	06:00 CH
+vi-hour-18-67	[$-vi-VN]h:mm am/pm	45292.75	n	0	6:00 CH
+vi-hour-18-68	[$-42A]hh:mm A/P	45292.75	n	0	06:00 CH
+vi-hour-23-69	[$-42A]hh:mm AM/PM	45292.958333333336	n	0	11:00 CH
+vi-hour-23-70	[$-vi-VN]h:mm am/pm	45292.958333333336	n	0	11:00 CH
+vi-hour-23-71	[$-42A]hh:mm A/P	45292.958333333336	n	0	11:00 CH
+control-72	[$-vi-VN]dddd, dd mmmm yyyy	0	n	0	Thứ Bảy, 00 Tháng Giêng 1900
+control-73	[$-vi-VN]dddd, dd mmmm yyyy	1.25	n	0	Chủ Nhật, 01 Tháng Giêng 1900
+control-74	[$-vi-VN]dddd, dd mmmm yyyy	46000.75	n	0	Thứ Ba, 09 Tháng Mười Hai 2025
+control-75	[$-42A]yyyy-mm-dd	0	n	0	1900-01-00
+control-76	[$-42A]yyyy-mm-dd	1.25	n	0	1900-01-01
+control-77	[$-42A]yyyy-mm-dd	46000.75	n	0	2025-12-09
+control-78	[$-409]dddd, dd mmmm yyyy	0	n	0	Saturday, 00 January 1900
+control-79	[$-409]dddd, dd mmmm yyyy	1.25	n	0	Sunday, 01 January 1900
+control-80	[$-409]dddd, dd mmmm yyyy	46000.75	n	0	Tuesday, 09 December 2025
+control-81	[$-407]ddd mmmm	0	n	0	Sa Januar
+control-82	[$-407]ddd mmmm	1.25	n	0	So Januar
+control-83	[$-407]ddd mmmm	46000.75	n	0	Di Dezember
+control-84	[$-411]aaa yyyy/m/d	0	n	0	土 1900/1/0
+control-85	[$-411]aaa yyyy/m/d	1.25	n	0	日 1900/1/1
+control-86	[$-411]aaa yyyy/m/d	46000.75	n	0	火 2025/12/9
+control-87	0.00	0	n	0	0.00
+control-88	0.00	1.25	n	0	1.25
+control-89	0.00	46000.75	n	0	46000.75
+control-90	#,##0.00	0	n	0	0.00
+control-91	#,##0.00	1.25	n	0	1.25
+control-92	#,##0.00	46000.75	n	0	46,000.75
+control-93	0.00%	0	n	0	0.00%
+control-94	0.00%	1.25	n	0	125.00%
+control-95	0.00%	46000.75	n	0	4600075.00%
+control-96	0.00E+00	0	n	0	0.00E+00
+control-97	0.00E+00	1.25	n	0	1.25E+00
+control-98	0.00E+00	46000.75	n	0	4.60E+04
+control-99	# ?/?	0	n	0	0    
+control-100	# ?/?	1.25	n	0	1 1/4
+control-101	# ?/?	46000.75	n	0	46000 3/4
+date-system-0-0	yyyy-mm-dd hh:mm	0	n	0	1900-01-00 00:00
+date-system-0-1	yyyy-mm-dd hh:mm	1	n	0	1900-01-01 00:00
+date-system-0-59	yyyy-mm-dd hh:mm	59	n	0	1900-02-28 00:00
+date-system-0-60	yyyy-mm-dd hh:mm	60	n	0	1900-02-29 00:00
+date-system-0-61	yyyy-mm-dd hh:mm	61	n	0	1900-03-01 00:00
+date-system-0-46000.75	yyyy-mm-dd hh:mm	46000.75	n	0	2025-12-09 18:00
+date-system-1-0	yyyy-mm-dd hh:mm	0	n	1	1904-01-01 00:00
+date-system-1-1	yyyy-mm-dd hh:mm	1	n	1	1904-01-02 00:00
+date-system-1-59	yyyy-mm-dd hh:mm	59	n	1	1904-02-29 00:00
+date-system-1-60	yyyy-mm-dd hh:mm	60	n	1	1904-03-01 00:00
+date-system-1-61	yyyy-mm-dd hh:mm	61	n	1	1904-03-02 00:00
+date-system-1-46000.75	yyyy-mm-dd hh:mm	46000.75	n	1	2029-12-10 18:00

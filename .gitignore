@@ -1,0 +1,14 @@
+/target
+/dist
+/GearOffice-Windows
+/www/pkg
+/www/assets
+/www/*.js
+/www/*.d.ts
+/node_modules
+/test/private/
+__pycache__/
+.DS_Store
+*.tmp
+*.bak
+*.log

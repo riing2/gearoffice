@@ -1,0 +1,3366 @@
+// Copyright (c) 2026 GearOffice Contributors (2Gear).
+// Hosted inside ibis-doc-service pending Phase F/G gear-model transition.
+//! GearOffice Structured Document Generation, Smart Formatting Engine,
+//! Signature Block Engine, and Document Quality Gate.
+//!
+//! Decouples semantic document structure (produced by DeepSeek via JSON schema
+//! or legacy fallback text) from native WordprocessingML (`ibis_doc_model::FlowDocument`)
+//! building, layout-safe typography, and post-build verification.
+
+use std::sync::Arc;
+
+use ibis_doc_model::{
+    AutoFit, Block, BorderStyle, Emu, FlowAlign, FlowBorder, FlowCell, FlowDocument, FlowParagraph,
+    FlowRow, FlowRun, FlowRunKind, FlowStyles, FlowTable, LineHeight, PageSetup, ParaFormat,
+    PreferredWidth, Rgb, RunFormat,
+};
+
+const PT: i64 = 12_700;
+const MM: i64 = 36_000;
+const TWIP: i64 = 635;
+
+fn pt(v: f32) -> i64 {
+    (v * PT as f32).round() as i64
+}
+
+fn cm(v: f32) -> i64 {
+    (v * 360_000.0).round() as i64
+}
+
+fn snap_twip(emu: i64) -> i64 {
+    (emu / TWIP) * TWIP
+}
+
+// ---------------------------------------------------------------------------
+// 1. Structured Document Schema (JSON-first, semantic objects)
+// ---------------------------------------------------------------------------
+
+/// High-level semantic document category used by the Smart Formatting Engine
+/// to choose page margins and typographic defaults without forcing state-admin
+/// formatting onto informal or personal documents.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DocType {
+    PersonalApplication,
+    Administrative,
+    OfficialDispatch,
+    Decision,
+    Report,
+    Plan,
+    Proposal,
+    Minutes,
+    Contract,
+    #[default]
+    General,
+}
+
+impl DocType {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::PersonalApplication => "personal_application",
+            Self::Administrative => "administrative",
+            Self::OfficialDispatch => "official_dispatch",
+            Self::Decision => "decision",
+            Self::Report => "report",
+            Self::Plan => "plan",
+            Self::Proposal => "proposal",
+            Self::Minutes => "minutes",
+            Self::Contract => "contract",
+            Self::General => "general",
+        }
+    }
+
+    /// Whether Vietnamese Nghị định 30/2020/NĐ-CP A4 page margins (20/20/30/20 mm) apply.
+    pub fn uses_vn_admin_margins(self) -> bool {
+        matches!(
+            self,
+            Self::Administrative
+                | Self::OfficialDispatch
+                | Self::Decision
+                | Self::Proposal
+                | Self::Minutes
+                | Self::Report
+                | Self::Plan
+        )
+    }
+
+    pub fn from_str_loose(s: &str) -> Self {
+        let low = crate::legal::kb::fold_vietnamese(s);
+        if low.contains("don xin") || low.contains("don de nghi") || low.contains("personal") {
+            Self::PersonalApplication
+        } else if low.contains("cong van") || low.contains("dispatch") {
+            Self::OfficialDispatch
+        } else if low.contains("quyet dinh") || low.contains("decision") {
+            Self::Decision
+        } else if low.contains("bao cao") || low.contains("report") {
+            Self::Report
+        } else if low.contains("ke hoach") || low.contains("plan") {
+            Self::Plan
+        } else if low.contains("to trinh") || low.contains("proposal") {
+            Self::Proposal
+        } else if low.contains("bien ban") || low.contains("minutes") {
+            Self::Minutes
+        } else if low.contains("hop dong") || low.contains("contract") {
+            Self::Contract
+        } else if low.contains("hanh chinh") || low.contains("admin") {
+            Self::Administrative
+        } else {
+            Self::General
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextAlignSpec {
+    Left,
+    Center,
+    Right,
+    Justify,
+}
+
+impl From<TextAlignSpec> for FlowAlign {
+    fn from(v: TextAlignSpec) -> Self {
+        match v {
+            TextAlignSpec::Left => FlowAlign::Left,
+            TextAlignSpec::Center => FlowAlign::Center,
+            TextAlignSpec::Right => FlowAlign::Right,
+            TextAlignSpec::Justify => FlowAlign::Justify,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PageMarginsMm {
+    pub top: Option<f32>,
+    pub bottom: Option<f32>,
+    pub left: Option<f32>,
+    pub right: Option<f32>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TextRunSpec {
+    pub text: String,
+    pub bold: bool,
+    pub italic: bool,
+    pub underline: bool,
+    pub font_size_pt: Option<f32>,
+}
+
+impl TextRunSpec {
+    pub fn plain(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            bold: false,
+            italic: false,
+            underline: false,
+            font_size_pt: None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SignerSpec {
+    /// Signer role / title (e.g. `"NGƯỜI LÀM ĐƠN"`, `"GIÁM ĐỐC"`, `"ĐẠI DIỆN BÊN A"`).
+    pub role: String,
+    /// Optional subtitle under role (e.g. `"TM. BAN GIÁM ĐỐC"` or department).
+    pub subtitle: Option<String>,
+    /// Optional instruction line (e.g. `"(Ký và ghi rõ họ tên)"`).
+    pub instruction: Option<String>,
+    /// Optional date/location directly above role (for right-side personal application signature).
+    pub date_location: Option<String>,
+    /// Signer name or placeholder (e.g. `"[Họ và tên]"`). Never fabricated by engine.
+    pub name: Option<String>,
+    /// Extra blank vertical signing space in points (default 48pt ≈ 3.5 lines).
+    pub sign_space_pt: Option<f32>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SignatureLayout {
+    #[default]
+    Auto,
+    Right,
+    Left,
+    Center,
+    Columns,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ListItemSpec {
+    pub runs: Vec<TextRunSpec>,
+    pub level: u8,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum DocBlock {
+    /// Vietnamese National Header (Quốc hiệu & Tiêu ngữ), optionally paired on the left
+    /// with Issuing Organization & Document Number (for OfficialDispatch / Decision / Proposal).
+    NationalHeader {
+        parent_org: Option<String>,
+        issuing_org: Option<String>,
+        doc_number: Option<String>,
+        motto_top: String,
+        motto_bottom: String,
+        date_location: Option<String>,
+    },
+    DateLocation {
+        text: String,
+        align: Option<TextAlignSpec>,
+    },
+    Heading {
+        level: u8,
+        text: String,
+        subtitle: Option<String>,
+        align: Option<TextAlignSpec>,
+    },
+    Paragraph {
+        runs: Vec<TextRunSpec>,
+        align: Option<TextAlignSpec>,
+        first_line_indent_cm: Option<f32>,
+        left_indent_cm: Option<f32>,
+        space_before_pt: Option<f32>,
+        space_after_pt: Option<f32>,
+        font_size_pt: Option<f32>,
+    },
+    /// Key-value form line (`Họ và tên: [Họ và tên]`, `Kính gửi: ...`) — ALWAYS left-aligned!
+    FormField {
+        label: String,
+        value: String,
+        bold_label: bool,
+        indent_cm: Option<f32>,
+    },
+    List {
+        ordered: bool,
+        items: Vec<ListItemSpec>,
+    },
+    Table {
+        headers: Vec<String>,
+        rows: Vec<Vec<String>>,
+        col_widths_pct: Vec<f32>,
+        bordered: bool,
+    },
+    /// Structured Signature Block Engine: supports 1 right/left/center signer,
+    /// 2 signers, 3+ multi-column signers, and optional left-side `Nơi nhận:` block.
+    SignatureBlock {
+        signers: Vec<SignerSpec>,
+        layout: SignatureLayout,
+        recipients_title: Option<String>,
+        recipients: Vec<String>,
+    },
+    HorizontalRule,
+    PageBreak,
+}
+
+fn default_quoc_hieu() -> String {
+    "CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM".to_string()
+}
+
+fn default_tieu_ngu() -> String {
+    "Độc lập - Tự do - Hạnh phúc".to_string()
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct StructuredDocument {
+    pub doc_type: DocType,
+    pub font_family: Option<String>,
+    pub font_size_pt: Option<f32>,
+    pub margins_mm: Option<PageMarginsMm>,
+    pub header: Option<String>,
+    pub footer: Option<String>,
+    pub blocks: Vec<DocBlock>,
+}
+
+// ---------------------------------------------------------------------------
+// 2. Known Internal Control Markers (never allowed to leak into document text)
+// ---------------------------------------------------------------------------
+
+/// Exhaustive list of legacy internal control tags that GearOffice's prompt used previously
+/// or LLMs commonly invent in paired form. Legitimate Vietnamese/English user placeholders
+/// like `[Họ và tên]`, `[Địa danh]`, `[Tên công ty]` are intentionally NOT in this list.
+const CONTROL_TAGS: &[&str] = &[
+    "[split_sign]",
+    "[/split_sign]",
+    "[2col]",
+    "[/2col]",
+    "[center]",
+    "[/center]",
+    "[right]",
+    "[/right]",
+    "[left]",
+    "[/left]",
+    "[justify]",
+    "[/justify]",
+    "[tab]",
+    "[/tab]",
+    "[bold]",
+    "[/bold]",
+    "[italic]",
+    "[/italic]",
+    "[underline]",
+    "[/underline]",
+    "[sig]",
+    "[/sig]",
+    "[sign]",
+    "[/sign]",
+    "[signature]",
+    "[/signature]",
+    "[header]",
+    "[/header]",
+    "[footer]",
+    "[/footer]",
+    "[title]",
+    "[/title]",
+    "[h1]",
+    "[/h1]",
+    "[h2]",
+    "[/h2]",
+    "[h3]",
+    "[/h3]",
+    "[table]",
+    "[/table]",
+    "[pagebreak]",
+    "[page_break]",
+    "[br]",
+];
+
+fn strip_ci_tag(input: &mut String, tag: &str) -> usize {
+    let mut count = 0;
+    let tag_lower = tag.to_ascii_lowercase();
+    loop {
+        let lower = input.to_ascii_lowercase();
+        let Some(pos) = lower.find(&tag_lower) else { break };
+        input.replace_range(pos..pos + tag.len(), "");
+        count += 1;
+    }
+    count
+}
+
+/// Detects whether a text string contains any leaked internal formatting control marker
+/// or fake column pipe (`||` / `|||`). Never flags user placeholders like `[Họ và tên]`.
+pub fn find_leaked_control_markers(text: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let lower = text.to_ascii_lowercase();
+    for &tag in CONTROL_TAGS {
+        if lower.contains(tag) {
+            found.push(tag.to_string());
+        }
+    }
+    if text.contains("|||") {
+        found.push("|||".to_string());
+    } else if text.contains("||") {
+        found.push("||".to_string());
+    }
+    found
+}
+
+/// Strips any leaked internal control tags from a text string while preserving all real content
+/// and legitimate placeholders such as `[Họ và tên]`.
+pub fn strip_all_control_markers(input: &str) -> String {
+    let mut out = input.to_string();
+    for &tag in CONTROL_TAGS {
+        strip_ci_tag(&mut out, tag);
+    }
+    if out.contains("|||") {
+        out = out.replace("|||", " ");
+    }
+    if out.contains("||") {
+        out = out.replace("||", " ");
+    }
+    collapse_excess_spaces(&out).trim().to_string()
+}
+
+fn collapse_excess_spaces(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut space_run = 0usize;
+    for ch in s.chars() {
+        if ch == ' ' {
+            space_run += 1;
+            if space_run <= 1 {
+                out.push(' ');
+            }
+        } else {
+            space_run = 0;
+            out.push(ch);
+        }
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------
+// 3. Inline Markdown Parser (**bold**, *italic*, ***bold+italic***)
+// ---------------------------------------------------------------------------
+
+pub fn parse_inline_markdown(raw: &str) -> Vec<TextRunSpec> {
+    let mut runs: Vec<TextRunSpec> = Vec::new();
+    let mut buf = String::new();
+    let mut rest = raw;
+
+    let flush = |buf: &mut String, runs: &mut Vec<TextRunSpec>| {
+        if !buf.is_empty() {
+            runs.push(TextRunSpec::plain(std::mem::take(buf)));
+        }
+    };
+
+    while !rest.is_empty() {
+        if let Some(after) = rest.strip_prefix("***")
+            && let Some(end) = after.find("***")
+            && end > 0
+        {
+            flush(&mut buf, &mut runs);
+            runs.push(TextRunSpec {
+                text: after[..end].to_string(),
+                bold: true,
+                italic: true,
+                underline: false,
+                font_size_pt: None,
+            });
+            rest = &after[end + 3..];
+            continue;
+        }
+        if let Some(after) = rest.strip_prefix("**")
+            && let Some(end) = after.find("**")
+            && end > 0
+        {
+            flush(&mut buf, &mut runs);
+            runs.push(TextRunSpec {
+                text: after[..end].to_string(),
+                bold: true,
+                italic: false,
+                underline: false,
+                font_size_pt: None,
+            });
+            rest = &after[end + 2..];
+            continue;
+        }
+        if let Some(after) = rest.strip_prefix('*')
+            && !after.starts_with('*')
+            && !after.starts_with(' ')
+            && let Some(end) = after.find('*')
+            && end > 0
+        {
+            flush(&mut buf, &mut runs);
+            runs.push(TextRunSpec {
+                text: after[..end].to_string(),
+                bold: false,
+                italic: true,
+                underline: false,
+                font_size_pt: None,
+            });
+            rest = &after[end + 1..];
+            continue;
+        }
+        let mut chars = rest.chars();
+        if let Some(ch) = chars.next() {
+            buf.push(ch);
+            rest = chars.as_str();
+        } else {
+            break;
+        }
+    }
+    flush(&mut buf, &mut runs);
+    runs
+}
+
+fn runs_plain_text(runs: &[TextRunSpec]) -> String {
+    runs.iter().map(|r| r.text.as_str()).collect()
+}
+
+// ---------------------------------------------------------------------------
+// 4. Unified Parser: Structured JSON First + Zero-Leak Legacy Fallback
+// ---------------------------------------------------------------------------
+
+/// Parses either a Structured Document JSON payload OR legacy text/Markdown/marker content
+/// into a clean, normalized, deduplicated [`StructuredDocument`] with ZERO leaked control markers.
+pub fn parse_document_spec(raw: &str) -> StructuredDocument {
+    let trimmed = raw.trim();
+    if let Some(mut doc) = try_parse_structured_json(trimmed) {
+        normalize_and_deduplicate(&mut doc);
+        return doc;
+    }
+    let mut doc = parse_legacy_text_to_structured(trimmed);
+    normalize_and_deduplicate(&mut doc);
+    doc
+}
+
+fn try_parse_structured_json(trimmed: &str) -> Option<StructuredDocument> {
+    let candidate = if trimmed.starts_with('{') {
+        trimmed
+    } else if let Some(inner) = strip_single_json_fence(trimmed) {
+        inner
+    } else {
+        return None;
+    };
+    let val: serde_json::Value = serde_json::from_str(candidate).ok()?;
+    let obj = val.as_object()?;
+    if !obj.contains_key("blocks") {
+        return None;
+    }
+    parse_tolerant_json_document(obj)
+}
+
+fn strip_single_json_fence(s: &str) -> Option<&str> {
+    for prefix in ["```gearoffice-document", "```json", "```"] {
+        if let Some(rest) = s.strip_prefix(prefix)
+            && let Some(nl) = rest.find('\n')
+        {
+            let body = &rest[nl + 1..];
+            if let Some(end) = body.rfind("```") {
+                let inner = body[..end].trim();
+                if inner.starts_with('{') {
+                    return Some(inner);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn json_opt_f32(v: &serde_json::Map<String, serde_json::Value>, key: &str) -> Option<f32> {
+    v.get(key).and_then(|x| x.as_f64()).map(|x| x as f32)
+}
+
+fn json_opt_clean_str(v: &serde_json::Map<String, serde_json::Value>, key: &str) -> Option<String> {
+    v.get(key)
+        .and_then(|x| x.as_str())
+        .map(strip_all_control_markers)
+        .filter(|s| !s.is_empty())
+}
+
+fn parse_text_run_value(v: &serde_json::Value) -> Option<TextRunSpec> {
+    if let Some(s) = v.as_str() {
+        let clean = strip_all_control_markers(s);
+        return (!clean.is_empty()).then(|| TextRunSpec::plain(clean));
+    }
+    let obj = v.as_object()?;
+    let text = strip_all_control_markers(obj.get("text").and_then(|x| x.as_str()).unwrap_or(""));
+    if text.is_empty() {
+        return None;
+    }
+    Some(TextRunSpec {
+        text,
+        bold: obj.get("bold").and_then(|x| x.as_bool()).unwrap_or(false),
+        italic: obj.get("italic").and_then(|x| x.as_bool()).unwrap_or(false),
+        underline: obj.get("underline").and_then(|x| x.as_bool()).unwrap_or(false),
+        font_size_pt: json_opt_f32(obj, "font_size_pt"),
+    })
+}
+
+fn parse_signer_value(v: &serde_json::Value) -> Option<SignerSpec> {
+    let obj = v.as_object()?;
+    let role = strip_all_control_markers(obj.get("role").and_then(|x| x.as_str()).unwrap_or(""));
+    let subtitle = json_opt_clean_str(obj, "subtitle");
+    let instruction = json_opt_clean_str(obj, "instruction");
+    let date_location = json_opt_clean_str(obj, "date_location");
+    let name = json_opt_clean_str(obj, "name");
+    let sign_space_pt = json_opt_f32(obj, "sign_space_pt");
+    if role.is_empty() && name.is_none() && instruction.is_none() {
+        return None;
+    }
+    Some(SignerSpec {
+        role,
+        subtitle,
+        instruction,
+        date_location,
+        name,
+        sign_space_pt,
+    })
+}
+
+fn parse_tolerant_json_document(
+    obj: &serde_json::Map<String, serde_json::Value>,
+) -> Option<StructuredDocument> {
+    let doc_type = obj
+        .get("doc_type")
+        .and_then(|v| v.as_str())
+        .map(DocType::from_str_loose)
+        .unwrap_or(DocType::General);
+    let font_family = obj.get("font_family").and_then(|v| v.as_str()).map(str::to_string);
+    let font_size_pt = json_opt_f32(obj, "font_size_pt");
+    let header = obj.get("header").and_then(|v| v.as_str()).map(str::to_string);
+    let footer = obj.get("footer").and_then(|v| v.as_str()).map(str::to_string);
+    let margins_mm = obj.get("margins_mm").and_then(|v| v.as_object()).map(|m| PageMarginsMm {
+        top: json_opt_f32(m, "top"),
+        bottom: json_opt_f32(m, "bottom"),
+        left: json_opt_f32(m, "left"),
+        right: json_opt_f32(m, "right"),
+    });
+
+    let arr = obj.get("blocks")?.as_array()?;
+    let mut blocks = Vec::new();
+    for item in arr {
+        let Some(bobj) = item.as_object() else { continue };
+        let kind = bobj
+            .get("type")
+            .and_then(|v| v.as_str())
+            .unwrap_or("paragraph")
+            .to_ascii_lowercase();
+        let align = bobj
+            .get("align")
+            .and_then(|v| v.as_str())
+            .and_then(|a| match a.to_ascii_lowercase().as_str() {
+                "left" => Some(TextAlignSpec::Left),
+                "center" => Some(TextAlignSpec::Center),
+                "right" => Some(TextAlignSpec::Right),
+                "justify" => Some(TextAlignSpec::Justify),
+                _ => None,
+            });
+        match kind.as_str() {
+            "national_header" => {
+                blocks.push(DocBlock::NationalHeader {
+                    parent_org: json_opt_clean_str(bobj, "parent_org"),
+                    issuing_org: json_opt_clean_str(bobj, "issuing_org"),
+                    doc_number: json_opt_clean_str(bobj, "doc_number"),
+                    motto_top: json_opt_clean_str(bobj, "motto_top").unwrap_or_else(default_quoc_hieu),
+                    motto_bottom: json_opt_clean_str(bobj, "motto_bottom").unwrap_or_else(default_tieu_ngu),
+                    date_location: json_opt_clean_str(bobj, "date_location"),
+                });
+            }
+            "date_location" | "date" => {
+                if let Some(text) = json_opt_clean_str(bobj, "text") {
+                    blocks.push(DocBlock::DateLocation { text, align });
+                }
+            }
+            "heading" => {
+                let text = strip_all_control_markers(
+                    bobj.get("text").and_then(|v| v.as_str()).unwrap_or(""),
+                );
+                if !text.is_empty() {
+                    blocks.push(DocBlock::Heading {
+                        level: bobj.get("level").and_then(|v| v.as_u64()).unwrap_or(1) as u8,
+                        text,
+                        subtitle: json_opt_clean_str(bobj, "subtitle"),
+                        align,
+                    });
+                }
+            }
+            "paragraph" => {
+                let text = bobj.get("text").and_then(|v| v.as_str()).unwrap_or("");
+                let runs: Vec<TextRunSpec> = if let Some(rarr) = bobj.get("runs").and_then(|v| v.as_array()) {
+                    rarr.iter().filter_map(parse_text_run_value).collect()
+                } else {
+                    parse_inline_markdown(&strip_all_control_markers(text))
+                };
+                if !runs.is_empty() {
+                    blocks.push(DocBlock::Paragraph {
+                        runs,
+                        align,
+                        first_line_indent_cm: json_opt_f32(bobj, "first_line_indent_cm"),
+                        left_indent_cm: json_opt_f32(bobj, "left_indent_cm"),
+                        space_before_pt: json_opt_f32(bobj, "space_before_pt"),
+                        space_after_pt: json_opt_f32(bobj, "space_after_pt"),
+                        font_size_pt: json_opt_f32(bobj, "font_size_pt"),
+                    });
+                }
+            }
+            "form_field" | "field" => {
+                let label = strip_all_control_markers(
+                    bobj.get("label").and_then(|v| v.as_str()).unwrap_or(""),
+                );
+                let value = strip_all_control_markers(
+                    bobj.get("value").and_then(|v| v.as_str()).unwrap_or(""),
+                );
+                if !label.is_empty() || !value.is_empty() {
+                    blocks.push(DocBlock::FormField {
+                        label: label.trim_end_matches(':').trim().to_string(),
+                        value,
+                        bold_label: bobj.get("bold_label").and_then(|v| v.as_bool()).unwrap_or(true),
+                        indent_cm: json_opt_f32(bobj, "indent_cm"),
+                    });
+                }
+            }
+            "list" => {
+                let ordered = bobj.get("ordered").and_then(|v| v.as_bool()).unwrap_or(false);
+                let mut items = Vec::new();
+                if let Some(iarr) = bobj.get("items").and_then(|v| v.as_array()) {
+                    for it in iarr {
+                        if let Some(s) = it.as_str() {
+                            items.push(ListItemSpec {
+                                runs: parse_inline_markdown(&strip_all_control_markers(s)),
+                                level: 0,
+                            });
+                        } else if let Some(iobj) = it.as_object() {
+                            let level = iobj.get("level").and_then(|v| v.as_u64()).unwrap_or(0) as u8;
+                            let runs = if let Some(rarr) = iobj.get("runs").and_then(|v| v.as_array()) {
+                                rarr.iter().filter_map(parse_text_run_value).collect()
+                            } else if let Some(txt) = iobj.get("text").and_then(|v| v.as_str()) {
+                                parse_inline_markdown(&strip_all_control_markers(txt))
+                            } else {
+                                Vec::new()
+                            };
+                            if !runs.is_empty() {
+                                items.push(ListItemSpec { runs, level });
+                            }
+                        }
+                    }
+                }
+                if !items.is_empty() {
+                    blocks.push(DocBlock::List { ordered, items });
+                }
+            }
+            "table" => {
+                let headers: Vec<String> = bobj
+                    .get("headers")
+                    .and_then(|v| v.as_array())
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|v| v.as_str().map(strip_all_control_markers))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let rows: Vec<Vec<String>> = bobj
+                    .get("rows")
+                    .and_then(|v| v.as_array())
+                    .map(|ra| {
+                        ra.iter()
+                            .filter_map(|r| {
+                                r.as_array().map(|ca| {
+                                    ca.iter()
+                                        .map(|c| {
+                                            c.as_str()
+                                                .map(strip_all_control_markers)
+                                                .unwrap_or_else(|| c.to_string())
+                                        })
+                                        .collect()
+                                })
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let col_widths_pct: Vec<f32> = bobj
+                    .get("col_widths_pct")
+                    .and_then(|v| v.as_array())
+                    .map(|a| a.iter().filter_map(|x| x.as_f64().map(|f| f as f32)).collect())
+                    .unwrap_or_default();
+                let bordered = bobj.get("bordered").and_then(|v| v.as_bool()).unwrap_or(true);
+                if !headers.is_empty() || !rows.is_empty() {
+                    blocks.push(DocBlock::Table {
+                        headers,
+                        rows,
+                        col_widths_pct,
+                        bordered,
+                    });
+                }
+            }
+            "signature" | "signature_block" => {
+                let signers: Vec<SignerSpec> = bobj
+                    .get("signers")
+                    .and_then(|v| v.as_array())
+                    .map(|arr| arr.iter().filter_map(parse_signer_value).collect())
+                    .unwrap_or_default();
+                let layout = match bobj
+                    .get("layout")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_ascii_lowercase())
+                    .as_deref()
+                {
+                    Some("right") => SignatureLayout::Right,
+                    Some("left") => SignatureLayout::Left,
+                    Some("center") => SignatureLayout::Center,
+                    Some("columns") => SignatureLayout::Columns,
+                    _ => SignatureLayout::Auto,
+                };
+                if !signers.is_empty() {
+                    blocks.push(DocBlock::SignatureBlock {
+                        signers,
+                        layout,
+                        recipients_title: json_opt_clean_str(bobj, "recipients_title"),
+                        recipients: bobj
+                            .get("recipients")
+                            .and_then(|v| v.as_array())
+                            .map(|a| {
+                                a.iter()
+                                    .filter_map(|v| v.as_str().map(strip_all_control_markers))
+                                    .filter(|s| !s.is_empty())
+                                    .collect()
+                            })
+                            .unwrap_or_default(),
+                    });
+                }
+            }
+            "horizontal_rule" | "hr" | "divider" => {
+                blocks.push(DocBlock::HorizontalRule);
+            }
+            "page_break" | "pagebreak" => {
+                blocks.push(DocBlock::PageBreak);
+            }
+            _ => {}
+        }
+    }
+    if blocks.is_empty() {
+        return None;
+    }
+    Some(StructuredDocument {
+        doc_type,
+        font_family,
+        font_size_pt,
+        margins_mm,
+        header,
+        footer,
+        blocks,
+    })
+}
+
+/// Converts legacy Markdown / bracket-tagged AI output into a clean [`StructuredDocument`],
+/// properly grouping multi-line `[SPLIT_SIGN]...[/SPLIT_SIGN]`, `[2col]...|||...[/2col]`,
+/// Markdown tables, bullet/numbered lists, form fields, and signatures with ZERO leaked markers.
+fn parse_legacy_text_to_structured(raw_text: &str) -> StructuredDocument {
+    let mut blocks: Vec<DocBlock> = Vec::new();
+    let mut rest = raw_text.trim();
+
+    // Pre-pass: extract `[2col]...[/2col]` and multi-line `[SPLIT_SIGN]...[/SPLIT_SIGN]` blocks cleanly.
+    while !rest.is_empty() {
+        let next_2col = find_ci(rest, "[2col]");
+        let next_split_pair = find_paired_split_sign(rest);
+
+        match (next_2col, next_split_pair) {
+            (Some(pos2), s_opt) if s_opt.is_none_or(|(ps, _)| pos2 <= ps) => {
+                let before = rest[..pos2].trim();
+                if !before.is_empty() {
+                    parse_legacy_lines_into_blocks(before, &mut blocks);
+                }
+                let after_open = &rest[pos2 + "[2col]".len()..];
+                if let Some(end) = find_ci(after_open, "[/2col]") {
+                    let inner = &after_open[..end];
+                    blocks.push(parse_two_col_legacy_block(inner));
+                    rest = after_open[end + "[/2col]".len()..].trim();
+                } else {
+                    // Unclosed [2col]: still parse cleanly without leaking the tag!
+                    blocks.push(parse_two_col_legacy_block(after_open));
+                    break;
+                }
+            }
+            (_, Some((pos_s, end_s))) => {
+                let before = rest[..pos_s].trim();
+                if !before.is_empty() {
+                    parse_legacy_lines_into_blocks(before, &mut blocks);
+                }
+                let inner = &rest[pos_s + "[split_sign]".len()..end_s];
+                if let Some(sig_blk) = parse_split_sign_block(inner) {
+                    blocks.push(sig_blk);
+                }
+                rest = rest[end_s + "[/split_sign]".len()..].trim();
+            }
+            _ => {
+                parse_legacy_lines_into_blocks(rest, &mut blocks);
+                break;
+            }
+        }
+    }
+
+    let doc_type = infer_doc_type(&blocks);
+    StructuredDocument {
+        doc_type,
+        font_family: Some("Times New Roman".to_string()),
+        font_size_pt: Some(13.5),
+        margins_mm: None,
+        header: None,
+        footer: None,
+        blocks,
+    }
+}
+
+fn find_ci(haystack: &str, needle_lower: &str) -> Option<usize> {
+    haystack.to_ascii_lowercase().find(needle_lower)
+}
+
+/// Finds a paired `[split_sign] ... [/split_sign]` block (case-insensitive).
+fn find_paired_split_sign(s: &str) -> Option<(usize, usize)> {
+    let low = s.to_ascii_lowercase();
+    let start = low.find("[split_sign]")?;
+    let after = start + "[split_sign]".len();
+    let end_rel = low[after..].find("[/split_sign]")?;
+    Some((start, after + end_rel))
+}
+
+fn parse_two_col_legacy_block(inner: &str) -> DocBlock {
+    let (left_raw, right_raw) = inner
+        .split_once("|||")
+        .or_else(|| inner.split_once("||"))
+        .unwrap_or((inner, ""));
+    let left_clean: Vec<String> = left_raw
+        .lines()
+        .map(strip_all_control_markers)
+        .filter(|s| !s.is_empty())
+        .collect();
+    let right_clean: Vec<String> = right_raw
+        .lines()
+        .map(strip_all_control_markers)
+        .filter(|s| !s.is_empty())
+        .collect();
+
+    let right_joined_upper = right_clean.join(" ").to_uppercase();
+    let left_joined_lower = left_clean.join(" ").to_lowercase();
+
+    if right_joined_upper.contains("CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM") {
+        let mut parent_org = None;
+        let mut issuing_org = None;
+        let mut doc_number = None;
+        for (i, line) in left_clean.iter().enumerate() {
+            let low = line.to_lowercase();
+            if low.starts_with("số:") || low.starts_with("số ") {
+                doc_number = Some(line.clone());
+            } else if i == 0 && left_clean.len() >= 3 {
+                parent_org = Some(line.clone());
+            } else if issuing_org.is_none() {
+                issuing_org = Some(line.clone());
+            } else if doc_number.is_none() {
+                doc_number = Some(line.clone());
+            }
+        }
+        let date_location = right_clean
+            .iter()
+            .find(|l| is_date_location_line(l))
+            .cloned();
+        return DocBlock::NationalHeader {
+            parent_org,
+            issuing_org,
+            doc_number,
+            motto_top: default_quoc_hieu(),
+            motto_bottom: default_tieu_ngu(),
+            date_location,
+        };
+    }
+
+    if left_joined_lower.contains("nơi nhận") {
+        let title = left_clean
+            .first()
+            .cloned()
+            .unwrap_or_else(|| "Nơi nhận:".to_string());
+        let recipients = left_clean.into_iter().skip(1).collect();
+        let signer = parse_signer_lines(&right_clean);
+        return DocBlock::SignatureBlock {
+            signers: vec![signer],
+            layout: SignatureLayout::Columns,
+            recipients_title: Some(title),
+            recipients,
+        };
+    }
+
+    // Default: 2-column signature block (e.g. Bên A ||| Bên B or Người lập ||| Người duyệt).
+    let left_signer = parse_signer_lines(&left_clean);
+    let right_signer = parse_signer_lines(&right_clean);
+    DocBlock::SignatureBlock {
+        signers: vec![left_signer, right_signer],
+        layout: SignatureLayout::Columns,
+        recipients_title: None,
+        recipients: Vec::new(),
+    }
+}
+
+/// Parses a `[SPLIT_SIGN]...[/SPLIT_SIGN]` block (single-line or multi-line with `|`, `||`, or `|||`)
+/// into a single unified [`DocBlock::SignatureBlock`].
+fn parse_split_sign_block(inner: &str) -> Option<DocBlock> {
+    let mut left_lines = Vec::new();
+    let mut right_lines = Vec::new();
+
+    if inner.contains("|||") || inner.contains("||") {
+        let (l, r) = inner
+            .split_once("|||")
+            .or_else(|| inner.split_once("||"))
+            .unwrap_or((inner, ""));
+        for line in l.lines() {
+            let clean = strip_all_control_markers(line);
+            if !clean.is_empty() {
+                left_lines.push(clean);
+            }
+        }
+        for line in r.lines() {
+            let clean = strip_all_control_markers(line);
+            if !clean.is_empty() {
+                right_lines.push(clean);
+            }
+        }
+    } else {
+        for raw_line in inner.lines() {
+            let clean_line = strip_all_control_markers(raw_line);
+            if clean_line.is_empty() {
+                continue;
+            }
+            if let Some((l, r)) = clean_line.split_once('|') {
+                let lt = l.trim().to_string();
+                let rt = r.trim().to_string();
+                if !lt.is_empty() {
+                    left_lines.push(lt);
+                }
+                if !rt.is_empty() {
+                    right_lines.push(rt);
+                }
+            } else {
+                // Single-column line inside [SPLIT_SIGN] (e.g. a single right-side signer!)
+                right_lines.push(clean_line);
+            }
+        }
+    }
+
+    if left_lines.is_empty() && right_lines.is_empty() {
+        return None;
+    }
+    if left_lines.is_empty() {
+        return Some(DocBlock::SignatureBlock {
+            signers: vec![parse_signer_lines(&right_lines)],
+            layout: SignatureLayout::Right,
+            recipients_title: None,
+            recipients: Vec::new(),
+        });
+    }
+    if right_lines.is_empty() {
+        return Some(DocBlock::SignatureBlock {
+            signers: vec![parse_signer_lines(&left_lines)],
+            layout: SignatureLayout::Right,
+            recipients_title: None,
+            recipients: Vec::new(),
+        });
+    }
+    Some(DocBlock::SignatureBlock {
+        signers: vec![
+            parse_signer_lines(&left_lines),
+            parse_signer_lines(&right_lines),
+        ],
+        layout: SignatureLayout::Columns,
+        recipients_title: None,
+        recipients: Vec::new(),
+    })
+}
+
+fn parse_signer_lines(lines: &[String]) -> SignerSpec {
+    let mut date_location = None;
+    let mut role = String::new();
+    let mut subtitle = None;
+    let mut instruction = None;
+    let mut name = None;
+
+    for raw in lines {
+        let s = strip_inline_md_plain(raw);
+        let trimmed = s.trim();
+        if trimmed.is_empty() || is_horizontal_rule_line(trimmed) {
+            continue;
+        }
+        let low = trimmed.to_lowercase();
+        if date_location.is_none() && role.is_empty() && is_date_location_line(trimmed) {
+            date_location = Some(trimmed.to_string());
+        } else if is_sig_instruction_line(&low) {
+            instruction = Some(trimmed.to_string());
+        } else if role.is_empty() {
+            role = trimmed.to_string();
+        } else if instruction.is_none() && subtitle.is_none() && trimmed.chars().all(|c| !c.is_lowercase()) {
+            subtitle = Some(trimmed.to_string());
+        } else {
+            name = Some(trimmed.to_string());
+        }
+    }
+
+    SignerSpec {
+        role,
+        subtitle,
+        instruction,
+        date_location,
+        name,
+        sign_space_pt: None,
+    }
+}
+
+fn strip_inline_md_plain(raw: &str) -> String {
+    runs_plain_text(&parse_inline_markdown(raw))
+}
+
+fn parse_legacy_lines_into_blocks(raw_text: &str, out: &mut Vec<DocBlock>) {
+    let lines: Vec<&str> = raw_text.lines().collect();
+    let mut i = 0usize;
+    let mut in_sig_section = false;
+    let mut pending_sig_lines: Vec<String> = Vec::new();
+    let mut pending_split_left: Vec<String> = Vec::new();
+    let mut pending_split_right: Vec<String> = Vec::new();
+
+    let flush_pending_sigs = |out: &mut Vec<DocBlock>,
+                              pending_sig: &mut Vec<String>,
+                              pending_l: &mut Vec<String>,
+                              pending_r: &mut Vec<String>| {
+        if !pending_l.is_empty() || !pending_r.is_empty() {
+            let mut signers = Vec::new();
+            if !pending_l.is_empty() {
+                signers.push(parse_signer_lines(pending_l));
+            }
+            if !pending_r.is_empty() {
+                signers.push(parse_signer_lines(pending_r));
+            }
+            let layout = if signers.len() >= 2 {
+                SignatureLayout::Columns
+            } else {
+                SignatureLayout::Right
+            };
+            out.push(DocBlock::SignatureBlock {
+                signers,
+                layout,
+                recipients_title: None,
+                recipients: Vec::new(),
+            });
+            pending_l.clear();
+            pending_r.clear();
+        }
+        if !pending_sig.is_empty() {
+            out.push(DocBlock::SignatureBlock {
+                signers: vec![parse_signer_lines(pending_sig)],
+                layout: SignatureLayout::Right,
+                recipients_title: None,
+                recipients: Vec::new(),
+            });
+            pending_sig.clear();
+        }
+    };
+
+    while i < lines.len() {
+        let mut line_str = lines[i].trim().to_string();
+        i += 1;
+
+        // Detect Markdown table (`| col1 | col2 |` followed by `|---|---|`)
+        if line_str.starts_with('|') && line_str.ends_with('|') && line_str.matches('|').count() >= 3 {
+            flush_pending_sigs(out, &mut pending_sig_lines, &mut pending_split_left, &mut pending_split_right);
+            in_sig_section = false;
+            let mut tbl_lines = vec![line_str];
+            while i < lines.len() {
+                let nxt = lines[i].trim();
+                if nxt.starts_with('|') && nxt.ends_with('|') {
+                    tbl_lines.push(nxt.to_string());
+                    i += 1;
+                } else {
+                    break;
+                }
+            }
+            if let Some(tbl) = parse_markdown_table(&tbl_lines) {
+                out.push(tbl);
+                continue;
+            }
+            // Fall through if not a real table
+            line_str = tbl_lines.into_iter().next().unwrap_or_default();
+        }
+
+        let mut had_tag = false;
+        let mut explicit_align: Option<TextAlignSpec> = None;
+        let mut tag_bold = false;
+        let mut tag_italic = false;
+        let mut tab_count: usize = 0;
+        let mut is_split_sign = false;
+        let mut is_page_break = false;
+
+        if strip_ci_tag(&mut line_str, "[split_sign]") > 0 {
+            is_split_sign = true;
+            had_tag = true;
+        }
+        if strip_ci_tag(&mut line_str, "[/split_sign]") > 0 {
+            had_tag = true;
+            flush_pending_sigs(out, &mut pending_sig_lines, &mut pending_split_left, &mut pending_split_right);
+        }
+        if strip_ci_tag(&mut line_str, "[sig]") > 0 || strip_ci_tag(&mut line_str, "[signature]") > 0 {
+            in_sig_section = true;
+            had_tag = true;
+        }
+        if strip_ci_tag(&mut line_str, "[/sig]") > 0 || strip_ci_tag(&mut line_str, "[/signature]") > 0 {
+            in_sig_section = false;
+            had_tag = true;
+            flush_pending_sigs(out, &mut pending_sig_lines, &mut pending_split_left, &mut pending_split_right);
+        }
+        if strip_ci_tag(&mut line_str, "[pagebreak]") > 0 || strip_ci_tag(&mut line_str, "[page_break]") > 0 {
+            is_page_break = true;
+            had_tag = true;
+        }
+        for (tag, align_val) in [
+            ("[center]", TextAlignSpec::Center),
+            ("[right]", TextAlignSpec::Right),
+            ("[justify]", TextAlignSpec::Justify),
+            ("[left]", TextAlignSpec::Left),
+        ] {
+            if strip_ci_tag(&mut line_str, tag) > 0 {
+                explicit_align = Some(align_val);
+                had_tag = true;
+            }
+        }
+        let tabs_found = strip_ci_tag(&mut line_str, "[tab]");
+        if tabs_found > 0 {
+            tab_count = tabs_found.min(3);
+            had_tag = true;
+        }
+        if strip_ci_tag(&mut line_str, "[bold]") > 0 {
+            tag_bold = true;
+            had_tag = true;
+        }
+        if strip_ci_tag(&mut line_str, "[italic]") > 0 {
+            tag_italic = true;
+            had_tag = true;
+        }
+        // Strip every remaining control tag so ZERO tags can ever leak into content!
+        for &tag in CONTROL_TAGS {
+            if strip_ci_tag(&mut line_str, tag) > 0 {
+                had_tag = true;
+            }
+        }
+
+        if is_page_break {
+            flush_pending_sigs(out, &mut pending_sig_lines, &mut pending_split_left, &mut pending_split_right);
+            out.push(DocBlock::PageBreak);
+            continue;
+        }
+
+        let trimmed_raw = line_str.trim();
+        if trimmed_raw.is_empty() {
+            if had_tag {
+                continue;
+            }
+            continue;
+        }
+
+        // Accumulate consecutive `[SPLIT_SIGN]` lines or `||` split-signature lines into ONE unified SignatureBlock!
+        if is_split_sign
+            || ((in_sig_section || !pending_split_left.is_empty())
+                && (trimmed_raw.contains("|||") || trimmed_raw.contains("||") || trimmed_raw.contains('|')))
+        {
+            let pair = trimmed_raw
+                .split_once("|||")
+                .or_else(|| trimmed_raw.split_once("||"))
+                .or_else(|| trimmed_raw.split_once('|'));
+            if let Some((l, r)) = pair {
+                let lt = strip_all_control_markers(l);
+                let rt = strip_all_control_markers(r);
+                if !lt.is_empty() {
+                    pending_split_left.push(lt);
+                }
+                if !rt.is_empty() {
+                    pending_split_right.push(rt);
+                }
+                continue;
+            }
+        }
+
+        // Clean any stray `||` or `|||` if not a split signature.
+        let cleaned_str = strip_all_control_markers(trimmed_raw);
+        let mut s = cleaned_str.as_str();
+        if s.is_empty() {
+            continue;
+        }
+
+        // Detect Markdown headings (`# `, `## `, `### `)
+        let mut md_heading_level: Option<u8> = None;
+        if let Some(h) = s.strip_prefix("### ") {
+            md_heading_level = Some(3);
+            s = h.trim();
+        } else if let Some(h) = s.strip_prefix("## ") {
+            md_heading_level = Some(2);
+            s = h.trim();
+        } else if let Some(h) = s.strip_prefix("# ") {
+            md_heading_level = Some(1);
+            s = h.trim();
+        }
+
+        let plain = strip_inline_md_plain(s);
+        let trimmed = plain.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let upper = trimmed.to_uppercase();
+        let lower = trimmed.to_lowercase();
+
+        // Detect Quốc hiệu & Tiêu ngữ pair and combine into a single semantic NationalHeader.
+        if upper.contains("CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM") {
+            flush_pending_sigs(out, &mut pending_sig_lines, &mut pending_split_left, &mut pending_split_right);
+            in_sig_section = false;
+            let mut motto_bottom = default_tieu_ngu();
+            // Peek ahead for Tiêu ngữ and optional rule line so they merge cleanly.
+            if i < lines.len() {
+                let nxt_plain = strip_inline_md_plain(&strip_all_control_markers(lines[i]));
+                let nxt_low = nxt_plain.to_lowercase();
+                if nxt_low.contains("độc lập") && nxt_low.contains("tự do") && nxt_low.contains("hạnh phúc") {
+                    motto_bottom = nxt_plain.trim().to_string();
+                    i += 1;
+                    if i < lines.len() {
+                        let rule_plain = strip_inline_md_plain(&strip_all_control_markers(lines[i]));
+                        if is_horizontal_rule_line(rule_plain.trim()) {
+                            i += 1;
+                        }
+                    }
+                }
+            }
+            out.push(DocBlock::NationalHeader {
+                parent_org: None,
+                issuing_org: None,
+                doc_number: None,
+                motto_top: trimmed.to_string(),
+                motto_bottom,
+                date_location: None,
+            });
+            continue;
+        }
+        if lower.contains("độc lập") && lower.contains("tự do") && lower.contains("hạnh phúc") {
+            // Standalone Tiêu ngữ (if Quốc hiệu wasn't immediately above)
+            if matches!(out.last(), Some(DocBlock::NationalHeader { .. })) {
+                continue;
+            }
+        }
+
+        if is_horizontal_rule_line(trimmed) {
+            // Avoid double divider under NationalHeader
+            if matches!(out.last(), Some(DocBlock::NationalHeader { .. })) {
+                continue;
+            }
+            flush_pending_sigs(out, &mut pending_sig_lines, &mut pending_split_left, &mut pending_split_right);
+            out.push(DocBlock::HorizontalRule);
+            continue;
+        }
+
+        // Detect signature section start or continuation
+        if is_sig_role_line(&upper) || is_sig_instruction_line(&lower) {
+            in_sig_section = true;
+            pending_sig_lines.push(trimmed.to_string());
+            continue;
+        }
+        if in_sig_section {
+            if trimmed.chars().count() <= 55 && !trimmed.contains(':') {
+                pending_sig_lines.push(trimmed.to_string());
+                continue;
+            } else {
+                in_sig_section = false;
+                flush_pending_sigs(out, &mut pending_sig_lines, &mut pending_split_left, &mut pending_split_right);
+            }
+        }
+
+        // Flush any pending split signature if we moved back to ordinary content
+        if !pending_split_left.is_empty() || !pending_split_right.is_empty() {
+            flush_pending_sigs(out, &mut pending_sig_lines, &mut pending_split_left, &mut pending_split_right);
+        }
+
+        // Date/Location line (e.g. "Hà Nội, ngày 09 tháng 12 năm 2026" or "[Địa danh], ngày ... tháng ... năm ...")
+        if is_date_location_line(trimmed) {
+            // If immediately followed by a signature role, attach date_location to the signature block!
+            let next_non_empty = lines[i..]
+                .iter()
+                .map(|l| strip_inline_md_plain(&strip_all_control_markers(l)))
+                .find(|l| !l.trim().is_empty());
+            if next_non_empty
+                .as_deref()
+                .is_some_and(|n| is_sig_role_line(&n.trim().to_uppercase()))
+            {
+                in_sig_section = true;
+                pending_sig_lines.push(trimmed.to_string());
+                continue;
+            }
+            out.push(DocBlock::DateLocation {
+                text: trimmed.to_string(),
+                align: explicit_align.or(Some(TextAlignSpec::Right)),
+            });
+            continue;
+        }
+
+        // Main document title / Heading
+        if let Some(level) = md_heading_level {
+            out.push(DocBlock::Heading {
+                level,
+                text: trimmed.to_string(),
+                subtitle: None,
+                align: explicit_align.or(if level == 1 {
+                    Some(TextAlignSpec::Center)
+                } else {
+                    Some(TextAlignSpec::Left)
+                }),
+            });
+            continue;
+        }
+        if is_doc_title_line(&upper, trimmed) {
+            out.push(DocBlock::Heading {
+                level: 1,
+                text: trimmed.to_string(),
+                subtitle: None,
+                align: Some(TextAlignSpec::Center),
+            });
+            continue;
+        }
+
+        // Bullet or numbered list items — group consecutive list items into one DocBlock::List
+        if let Some((ordered, item_text)) = parse_list_prefix(s) {
+            let runs = apply_line_style(parse_inline_markdown(item_text), tag_bold, tag_italic);
+            if let Some(DocBlock::List {
+                ordered: prev_ord,
+                items,
+            }) = out.last_mut()
+                && *prev_ord == ordered
+            {
+                items.push(ListItemSpec { runs, level: 0 });
+            } else {
+                out.push(DocBlock::List {
+                    ordered,
+                    items: vec![ListItemSpec { runs, level: 0 }],
+                });
+            }
+            continue;
+        }
+
+        // Form field (`Kính gửi: ...`, `Họ và tên: ...`, `Ngày sinh: ...`, `Điện thoại: ...`, `Email: ...`)
+        if let Some((label, value)) = detect_form_field(trimmed)
+            && explicit_align != Some(TextAlignSpec::Center)
+            && explicit_align != Some(TextAlignSpec::Right)
+        {
+            out.push(DocBlock::FormField {
+                label: label.to_string(),
+                value: value.to_string(),
+                bold_label: true,
+                indent_cm: (tab_count > 0).then(|| tab_count as f32 * 1.0),
+            });
+            continue;
+        }
+
+        // Regular paragraph with smart semantic alignment!
+        let runs = apply_line_style(parse_inline_markdown(s), tag_bold, tag_italic);
+        let smart_align = explicit_align.unwrap_or_else(|| choose_smart_paragraph_align(trimmed));
+        let first_line_indent_cm = if tab_count > 0 {
+            Some(tab_count as f32 * 1.27)
+        } else if smart_align == TextAlignSpec::Justify && trimmed.chars().count() >= 90 {
+            Some(1.0)
+        } else {
+            None
+        };
+        out.push(DocBlock::Paragraph {
+            runs,
+            align: Some(smart_align),
+            first_line_indent_cm,
+            left_indent_cm: None,
+            space_before_pt: None,
+            space_after_pt: None,
+            font_size_pt: None,
+        });
+    }
+
+    flush_pending_sigs(out, &mut pending_sig_lines, &mut pending_split_left, &mut pending_split_right);
+}
+
+fn apply_line_style(mut runs: Vec<TextRunSpec>, bold: bool, italic: bool) -> Vec<TextRunSpec> {
+    if bold || italic {
+        for r in &mut runs {
+            r.bold |= bold;
+            r.italic |= italic;
+        }
+    }
+    runs
+}
+
+fn parse_markdown_table(lines: &[String]) -> Option<DocBlock> {
+    if lines.len() < 2 {
+        return None;
+    }
+    let split_row = |line: &str| -> Vec<String> {
+        line.trim()
+            .trim_start_matches('|')
+            .trim_end_matches('|')
+            .split('|')
+            .map(|c| strip_inline_md_plain(&strip_all_control_markers(c)))
+            .collect()
+    };
+    let is_sep = |line: &str| -> bool {
+        let cells = split_row(line);
+        !cells.is_empty()
+            && cells.iter().all(|c| {
+                let t = c.trim();
+                !t.is_empty() && t.chars().all(|ch| matches!(ch, '-' | ':' | ' '))
+            })
+    };
+    let (headers, data_start) = if is_sep(&lines[1]) {
+        (split_row(&lines[0]), 2)
+    } else {
+        (Vec::new(), 0)
+    };
+    let mut rows = Vec::new();
+    for line in &lines[data_start..] {
+        if is_sep(line) {
+            continue;
+        }
+        let r = split_row(line);
+        if !r.is_empty() {
+            rows.push(r);
+        }
+    }
+    if headers.is_empty() && rows.is_empty() {
+        return None;
+    }
+    Some(DocBlock::Table {
+        headers,
+        rows,
+        col_widths_pct: Vec::new(),
+        bordered: true,
+    })
+}
+
+fn parse_list_prefix(s: &str) -> Option<(bool, &str)> {
+    if let Some(rest) = s
+        .strip_prefix("- ")
+        .or_else(|| s.strip_prefix("• "))
+        .or_else(|| s.strip_prefix("* "))
+        .or_else(|| s.strip_prefix("+ "))
+    {
+        return Some((false, rest.trim()));
+    }
+    // Numbered list `1. ...`, `2. ...` (not `1.2` decimal)
+    let bytes = s.as_bytes();
+    let mut idx = 0;
+    while idx < bytes.len() && idx < 3 && bytes[idx].is_ascii_digit() {
+        idx += 1;
+    }
+    if idx > 0 && idx + 1 < bytes.len() && bytes[idx] == b'.' && bytes[idx + 1] == b' ' {
+        return Some((true, s[idx + 2..].trim()));
+    }
+    None
+}
+
+fn detect_form_field(trimmed: &str) -> Option<(&str, &str)> {
+    // Only treat short/medium `Label: Value` lines as form fields (never long narrative paragraphs).
+    if trimmed.chars().count() > 140 {
+        return None;
+    }
+    let (label, value) = trimmed.split_once(':')?;
+    let label_t = label.trim();
+    if label_t.is_empty() || label_t.chars().count() > 40 || label_t.contains('.') {
+        return None;
+    }
+    let low = crate::legal::kb::fold_vietnamese(label_t);
+    let known_prefix = [
+        "kinh gui",
+        "ho va ten",
+        "toi ten la",
+        "ten toi la",
+        "ngay sinh",
+        "sinh ngay",
+        "gioi tinh",
+        "cccd",
+        "so cccd",
+        "cmnd",
+        "so cmnd",
+        "ngay cap",
+        "noi cap",
+        "dia chi",
+        "cho o",
+        "ho khau",
+        "dien thoai",
+        "so dien thoai",
+        "sdt",
+        "email",
+        "thu dien tu",
+        "chuc vu",
+        "bo phan",
+        "phong ban",
+        "don vi",
+        "vi tri ung tuyen",
+        "vi tri",
+        "trinh do",
+        "chuyen nganh",
+        "thoi gian",
+        "dia diem",
+        "ly do",
+        "nguoi ban giao",
+        "nguoi nhan",
+        "so tai khoan",
+        "ma so thue",
+        "dai dien",
+        "noi nhan",
+        "can cu",
+        "ve viec",
+        "v/v",
+    ];
+    if known_prefix.iter().any(|k| low.starts_with(k) || low == *k)
+        || (value.contains("...") && label_t.split_whitespace().count() <= 6)
+    {
+        return Some((label_t, value.trim()));
+    }
+    None
+}
+
+/// Smart paragraph alignment: ONLY multi-sentence narrative prose is justified;
+/// short greetings, sign-offs, labels, and single-line statements stay cleanly Left-aligned.
+fn choose_smart_paragraph_align(trimmed: &str) -> TextAlignSpec {
+    let char_len = trimmed.chars().count();
+    let word_count = trimmed.split_whitespace().count();
+    if char_len < 75 || word_count < 14 {
+        return TextAlignSpec::Left;
+    }
+    // Dotted fill-in lines or key-value colon lines should never be stretched.
+    if trimmed.contains("......") || trimmed.contains("……") {
+        return TextAlignSpec::Left;
+    }
+    TextAlignSpec::Justify
+}
+
+fn is_horizontal_rule_line(trimmed: &str) -> bool {
+    let low = trimmed.to_lowercase();
+    (!trimmed.is_empty()
+        && trimmed.chars().count() >= 3
+        && trimmed
+            .chars()
+            .all(|c| matches!(c, '-' | '─' | '—' | '–' | '_' | '*' | '=' | ' ')))
+        || low == "o0o"
+}
+
+fn is_date_location_line(trimmed: &str) -> bool {
+    let low = trimmed.to_lowercase();
+    low.contains("ngày")
+        && low.contains("tháng")
+        && low.contains("năm")
+        && !low.contains("sinh ngày")
+        && !low.contains("ngày sinh")
+        && !low.contains("ngày cấp")
+        && !low.contains("từ ngày")
+        && !trimmed.contains(':')
+        && trimmed.chars().count() <= 80
+}
+
+fn is_doc_title_line(upper: &str, trimmed: &str) -> bool {
+    if upper.contains("CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM") || trimmed.chars().count() > 95 {
+        return false;
+    }
+    // Must not look like a body sentence with colon/period at end.
+    if trimmed.ends_with('.') || trimmed.contains(':') {
+        return false;
+    }
+    let prefixes = [
+        "ĐƠN ",
+        "CÔNG VĂN",
+        "TỜ TRÌNH",
+        "BÁO CÁO",
+        "QUYẾT ĐỊNH",
+        "KẾ HOẠCH",
+        "GIẤY ĐỀ NGHỊ",
+        "GIẤY XÁC NHẬN",
+        "BIÊN BẢN",
+        "THÔNG BÁO",
+        "HỢP ĐỒNG",
+        "CAM KẾT",
+        "SƠ YẾU LÝ LỊCH",
+        "BẢN TƯỜNG TRÌNH",
+        "BẢN KIỂM ĐIỂM",
+        "PHỤ LỤC",
+    ];
+    prefixes.iter().any(|p| upper.starts_with(p))
+}
+
+fn is_sig_role_line(upper: &str) -> bool {
+    if upper.chars().count() > 55 || upper.contains(':') {
+        return false;
+    }
+    let prefixes = [
+        "NGƯỜI LÀM ĐƠN",
+        "NGƯỜI VIẾT ĐƠN",
+        "NGƯỜI ĐỀ NGHỊ",
+        "NGƯỜI CAM KẾT",
+        "NGƯỜI BÁO CÁO",
+        "NGƯỜI LẬP",
+        "NGƯỜI DUYỆT",
+        "NGƯỜI TƯỜNG TRÌNH",
+        "NGƯỜI BÀN GIAO",
+        "NGƯỜI NHẬN",
+        "THỦ TRƯỞNG",
+        "GIÁM ĐỐC",
+        "TỔNG GIÁM ĐỐC",
+        "CHỦ TỊCH",
+        "CHÁNH VĂN PHÒNG",
+        "HIỆU TRƯỞNG",
+        "TRƯỞNG PHÒNG",
+        "KẾ TOÁN TRƯỞNG",
+        "ĐẠI DIỆN BÊN A",
+        "ĐẠI DIỆN BÊN B",
+        "BÊN A",
+        "BÊN B",
+        "XÁC NHẬN CỦA",
+        "TM.",
+        "KT.",
+    ];
+    prefixes.iter().any(|p| upper.starts_with(p))
+}
+
+fn is_sig_instruction_line(lower: &str) -> bool {
+    lower.starts_with("(ký")
+        || lower.starts_with("ký và ghi rõ")
+        || lower.starts_with("ký, ghi rõ")
+        || lower.starts_with("(chữ ký")
+}
+
+fn infer_doc_type(blocks: &[DocBlock]) -> DocType {
+    for b in blocks {
+        if let DocBlock::Heading { level: 1, text, .. } = b {
+            let inferred = DocType::from_str_loose(text);
+            if inferred != DocType::General {
+                return inferred;
+            }
+        }
+    }
+    if blocks.iter().any(|b| matches!(b, DocBlock::NationalHeader { .. })) {
+        return DocType::Administrative;
+    }
+    DocType::General
+}
+
+// ---------------------------------------------------------------------------
+// 5. Normalization & Smart Heading Conflict Deduplication (§7)
+// ---------------------------------------------------------------------------
+
+fn normalize_heading_key(s: &str) -> String {
+    crate::legal::kb::fold_vietnamese(s)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Cleans any residual control markers, removes accidental consecutive duplicate headings
+/// (while preserving non-consecutive valid headings), and normalizes runs.
+pub fn normalize_and_deduplicate(doc: &mut StructuredDocument) {
+    let mut cleaned: Vec<DocBlock> = Vec::with_capacity(doc.blocks.len());
+    let mut last_heading_key: Option<String> = None;
+
+    for block in doc.blocks.drain(..) {
+        match block {
+            DocBlock::Heading {
+                level,
+                text,
+                subtitle,
+                align,
+            } => {
+                let clean_text = strip_all_control_markers(&text);
+                if clean_text.is_empty() {
+                    continue;
+                }
+                let key = normalize_heading_key(&clean_text);
+                // Deduplicate ONLY consecutive identical headings (e.g. template + AI emitted the same title twice).
+                if last_heading_key.as_deref() == Some(key.as_str()) {
+                    continue;
+                }
+                last_heading_key = Some(key);
+                cleaned.push(DocBlock::Heading {
+                    level: level.clamp(1, 4),
+                    text: clean_text,
+                    subtitle: subtitle
+                        .map(|s| strip_all_control_markers(&s))
+                        .filter(|s| !s.is_empty()),
+                    align,
+                });
+            }
+            DocBlock::Paragraph {
+                runs,
+                align,
+                first_line_indent_cm,
+                left_indent_cm,
+                space_before_pt,
+                space_after_pt,
+                font_size_pt,
+            } => {
+                let clean_runs: Vec<TextRunSpec> = runs
+                    .into_iter()
+                    .map(|mut r| {
+                        r.text = strip_all_control_markers(&r.text);
+                        r
+                    })
+                    .filter(|r| !r.text.is_empty())
+                    .collect();
+                let plain = runs_plain_text(&clean_runs);
+                let trimmed = plain.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                // Also catch a duplicate title immediately following a Heading block (when AI repeated title as a bold paragraph).
+                if let Some(ref prev_h) = last_heading_key
+                    && normalize_heading_key(trimmed) == *prev_h
+                {
+                    continue;
+                }
+                last_heading_key = None;
+                // Enforce Smart Alignment: never justify short form fields or single short lines!
+                let resolved_align = match align {
+                    Some(TextAlignSpec::Justify)
+                        if trimmed.chars().count() < 65 || detect_form_field(trimmed).is_some() =>
+                    {
+                        Some(TextAlignSpec::Left)
+                    }
+                    other => other,
+                };
+                cleaned.push(DocBlock::Paragraph {
+                    runs: clean_runs,
+                    align: resolved_align,
+                    first_line_indent_cm,
+                    left_indent_cm,
+                    space_before_pt,
+                    space_after_pt,
+                    font_size_pt,
+                });
+            }
+            DocBlock::FormField {
+                label,
+                value,
+                bold_label,
+                indent_cm,
+            } => {
+                last_heading_key = None;
+                let cl = strip_all_control_markers(&label);
+                let cv = strip_all_control_markers(&value);
+                if !cl.is_empty() || !cv.is_empty() {
+                    cleaned.push(DocBlock::FormField {
+                        label: cl,
+                        value: cv,
+                        bold_label,
+                        indent_cm,
+                    });
+                }
+            }
+            DocBlock::SignatureBlock {
+                signers,
+                layout,
+                recipients_title,
+                recipients,
+            } => {
+                last_heading_key = None;
+                let clean_signers: Vec<SignerSpec> = signers
+                    .into_iter()
+                    .map(|mut s| {
+                        s.role = strip_all_control_markers(&s.role);
+                        s.subtitle = s
+                            .subtitle
+                            .map(|x| strip_all_control_markers(&x))
+                            .filter(|x| !x.is_empty());
+                        s.instruction = s
+                            .instruction
+                            .map(|x| strip_all_control_markers(&x))
+                            .filter(|x| !x.is_empty());
+                        s.date_location = s
+                            .date_location
+                            .map(|x| strip_all_control_markers(&x))
+                            .filter(|x| !x.is_empty());
+                        s.name = s
+                            .name
+                            .map(|x| strip_all_control_markers(&x))
+                            .filter(|x| !x.is_empty());
+                        s
+                    })
+                    .filter(|s| {
+                        !s.role.is_empty() || s.instruction.is_some() || s.name.is_some()
+                    })
+                    .collect();
+                if !clean_signers.is_empty() {
+                    cleaned.push(DocBlock::SignatureBlock {
+                        signers: clean_signers,
+                        layout,
+                        recipients_title: recipients_title
+                            .map(|x| strip_all_control_markers(&x))
+                            .filter(|x| !x.is_empty()),
+                        recipients: recipients
+                            .into_iter()
+                            .map(|x| strip_all_control_markers(&x))
+                            .filter(|x| !x.is_empty())
+                            .collect(),
+                    });
+                }
+            }
+            other => {
+                last_heading_key = None;
+                cleaned.push(other);
+            }
+        }
+    }
+
+    doc.blocks = cleaned;
+    if doc.doc_type == DocType::General {
+        doc.doc_type = infer_doc_type(&doc.blocks);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 6. Native Writer Document Builder (`StructuredDocument` -> `Vec<Block>`)
+// ---------------------------------------------------------------------------
+
+pub struct BuiltDocument {
+    pub blocks: Vec<Block>,
+    pub page_setup: Option<PageSetup>,
+}
+
+/// Converts a [`StructuredDocument`] into native `ibis_doc_model::Block`s and optional
+/// updated [`PageSetup`], ready to commit atomically into `FlowDocument`.
+pub fn build_flow_document_blocks(
+    doc: &StructuredDocument,
+    base_page: &PageSetup,
+    styles: &FlowStyles,
+    next_id: &mut u32,
+) -> BuiltDocument {
+    let font_family = doc
+        .font_family
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or("Times New Roman");
+    let default_size_pt = doc.font_size_pt.unwrap_or(13.5).clamp(9.0, 24.0);
+
+    let mut page_setup = base_page.clone();
+    let mut page_changed = false;
+    if let Some(m) = &doc.margins_mm {
+        if let Some(t) = m.top {
+            page_setup.top = (t * MM as f32).round() as i64;
+            page_changed = true;
+        }
+        if let Some(b) = m.bottom {
+            page_setup.bottom = (b * MM as f32).round() as i64;
+            page_changed = true;
+        }
+        if let Some(l) = m.left {
+            page_setup.left = (l * MM as f32).round() as i64;
+            page_changed = true;
+        }
+        if let Some(r) = m.right {
+            page_setup.right = (r * MM as f32).round() as i64;
+            page_changed = true;
+        }
+    } else if doc.doc_type.uses_vn_admin_margins() {
+        // Nghị định 30/2020/NĐ-CP: Top 20mm, Bottom 20mm, Left 30mm, Right 20mm.
+        page_setup.top = 20 * MM;
+        page_setup.bottom = 20 * MM;
+        page_setup.left = 30 * MM;
+        page_setup.right = 20 * MM;
+        page_changed = true;
+    }
+
+    let content_width = (page_setup.size.width - page_setup.left - page_setup.right).max(4_500_000);
+    let mut blocks: Vec<Block> = Vec::with_capacity(doc.blocks.len() + 2);
+
+    for item in &doc.blocks {
+        match item {
+            DocBlock::NationalHeader {
+                parent_org,
+                issuing_org,
+                doc_number,
+                motto_top,
+                motto_bottom,
+                date_location,
+            } => {
+                if parent_org.is_some() || issuing_org.is_some() || doc_number.is_some() {
+                    blocks.push(Block::Table(build_national_header_two_col(
+                        parent_org.as_deref(),
+                        issuing_org.as_deref(),
+                        doc_number.as_deref(),
+                        motto_top,
+                        motto_bottom,
+                        date_location.as_deref(),
+                        font_family,
+                        content_width,
+                        next_id,
+                        styles,
+                    )));
+                } else {
+                    blocks.push(Block::Paragraph(make_simple_para(
+                        motto_top,
+                        font_family,
+                        13.0,
+                        true,
+                        false,
+                        false,
+                        FlowAlign::Center,
+                        0,
+                        pt(1.5),
+                        0,
+                        0,
+                        next_id,
+                        styles,
+                    )));
+                    blocks.push(Block::Paragraph(make_simple_para(
+                        motto_bottom,
+                        font_family,
+                        14.0,
+                        true,
+                        false,
+                        true,
+                        FlowAlign::Center,
+                        0,
+                        pt(8.0),
+                        0,
+                        0,
+                        next_id,
+                        styles,
+                    )));
+                    if let Some(dl) = date_location {
+                        blocks.push(Block::Paragraph(make_simple_para(
+                            dl,
+                            font_family,
+                            13.0,
+                            false,
+                            true,
+                            false,
+                            FlowAlign::Right,
+                            pt(2.0),
+                            pt(6.0),
+                            0,
+                            0,
+                            next_id,
+                            styles,
+                        )));
+                    }
+                }
+            }
+            DocBlock::DateLocation { text, align } => {
+                blocks.push(Block::Paragraph(make_simple_para(
+                    text,
+                    font_family,
+                    13.0,
+                    false,
+                    true,
+                    false,
+                    align.map(FlowAlign::from).unwrap_or(FlowAlign::Right),
+                    pt(4.0),
+                    pt(6.0),
+                    0,
+                    0,
+                    next_id,
+                    styles,
+                )));
+            }
+            DocBlock::Heading {
+                level,
+                text,
+                subtitle,
+                align,
+            } => {
+                let (size_pt, default_align, before_pt, after_pt) = match level {
+                    1 => (15.0, FlowAlign::Center, 8.0, 6.0),
+                    2 => (14.0, FlowAlign::Left, 8.0, 4.0),
+                    _ => (13.5, FlowAlign::Left, 6.0, 3.0),
+                };
+                blocks.push(Block::Paragraph(make_simple_para(
+                    text,
+                    font_family,
+                    size_pt,
+                    true,
+                    false,
+                    false,
+                    align.map(FlowAlign::from).unwrap_or(default_align),
+                    pt(before_pt),
+                    pt(if subtitle.is_some() { 2.0 } else { after_pt }),
+                    0,
+                    0,
+                    next_id,
+                    styles,
+                )));
+                if let Some(sub) = subtitle {
+                    blocks.push(Block::Paragraph(make_simple_para(
+                        sub,
+                        font_family,
+                        13.0,
+                        true,
+                        false,
+                        false,
+                        align.map(FlowAlign::from).unwrap_or(default_align),
+                        0,
+                        pt(after_pt),
+                        0,
+                        0,
+                        next_id,
+                        styles,
+                    )));
+                }
+            }
+            DocBlock::Paragraph {
+                runs,
+                align,
+                first_line_indent_cm,
+                left_indent_cm,
+                space_before_pt,
+                space_after_pt,
+                font_size_pt,
+            } => {
+                let plain = runs_plain_text(runs);
+                let resolved_align = align
+                    .map(FlowAlign::from)
+                    .unwrap_or_else(|| choose_smart_paragraph_align(plain.trim()).into());
+                blocks.push(Block::Paragraph(make_runs_para(
+                    runs,
+                    font_family,
+                    font_size_pt.unwrap_or(default_size_pt),
+                    resolved_align,
+                    pt(space_before_pt.unwrap_or(0.0)),
+                    pt(space_after_pt.unwrap_or(4.0)),
+                    left_indent_cm.map(cm).unwrap_or(0),
+                    first_line_indent_cm.map(cm).unwrap_or(0),
+                    next_id,
+                    styles,
+                )));
+            }
+            DocBlock::FormField {
+                label,
+                value,
+                bold_label,
+                indent_cm,
+            } => {
+                let mut runs = Vec::new();
+                if !label.is_empty() {
+                    let lbl = if label.ends_with(':') {
+                        format!("{label} ")
+                    } else {
+                        format!("{label}: ")
+                    };
+                    runs.push(TextRunSpec {
+                        text: lbl,
+                        bold: *bold_label,
+                        italic: false,
+                        underline: false,
+                        font_size_pt: None,
+                    });
+                }
+                if !value.is_empty() {
+                    runs.push(TextRunSpec::plain(value.clone()));
+                }
+                // Form fields are ALWAYS left-aligned to prevent grotesque word stretching!
+                blocks.push(Block::Paragraph(make_runs_para(
+                    &runs,
+                    font_family,
+                    default_size_pt,
+                    FlowAlign::Left,
+                    0,
+                    pt(3.0),
+                    indent_cm.map(cm).unwrap_or(0),
+                    0,
+                    next_id,
+                    styles,
+                )));
+            }
+            DocBlock::List { ordered, items } => {
+                for (idx, item) in items.iter().enumerate() {
+                    let prefix = if *ordered {
+                        format!("{}. ", idx + 1)
+                    } else {
+                        "• ".to_string()
+                    };
+                    let mut runs = Vec::with_capacity(item.runs.len() + 1);
+                    runs.push(TextRunSpec::plain(prefix));
+                    runs.extend(item.runs.iter().cloned());
+                    let plain = runs_plain_text(&item.runs);
+                    let align = if plain.chars().count() >= 95 {
+                        FlowAlign::Justify
+                    } else {
+                        FlowAlign::Left
+                    };
+                    let level_indent = cm(0.75 + item.level as f32 * 0.5);
+                    blocks.push(Block::Paragraph(make_runs_para(
+                        &runs,
+                        font_family,
+                        default_size_pt,
+                        align,
+                        0,
+                        pt(3.0),
+                        level_indent,
+                        -cm(0.35),
+                        next_id,
+                        styles,
+                    )));
+                }
+            }
+            DocBlock::Table {
+                headers,
+                rows,
+                col_widths_pct,
+                bordered,
+            } => {
+                blocks.push(Block::Table(build_data_table(
+                    headers,
+                    rows,
+                    col_widths_pct,
+                    *bordered,
+                    font_family,
+                    (default_size_pt - 1.0).max(11.0),
+                    content_width,
+                    next_id,
+                    styles,
+                )));
+            }
+            DocBlock::SignatureBlock {
+                signers,
+                layout,
+                recipients_title,
+                recipients,
+            } => {
+                blocks.push(Block::Table(build_signature_block_table(
+                    signers,
+                    *layout,
+                    recipients_title.as_deref(),
+                    recipients,
+                    font_family,
+                    content_width,
+                    next_id,
+                    styles,
+                )));
+            }
+            DocBlock::HorizontalRule => {
+                blocks.push(Block::Paragraph(make_simple_para(
+                    "───────────────",
+                    font_family,
+                    11.0,
+                    false,
+                    false,
+                    false,
+                    FlowAlign::Center,
+                    0,
+                    pt(6.0),
+                    0,
+                    0,
+                    next_id,
+                    styles,
+                )));
+            }
+            DocBlock::PageBreak => {
+                let pid = *next_id;
+                *next_id += 1;
+                let mut p = FlowParagraph {
+                    id: pid,
+                    runs: vec![FlowRun {
+                        kind: FlowRunKind::PageBreak,
+                        ..FlowRun::default()
+                    }],
+                    ..FlowParagraph::default()
+                };
+                p.resolve(styles);
+                blocks.push(Block::Paragraph(p));
+            }
+        }
+    }
+
+    // ECMA-376 requirement: document body MUST end with a paragraph.
+    if !matches!(blocks.last(), Some(Block::Paragraph(_))) {
+        let pid = *next_id;
+        *next_id += 1;
+        let mut p = FlowParagraph {
+            id: pid,
+            ..FlowParagraph::default()
+        };
+        p.resolve(styles);
+        blocks.push(Block::Paragraph(p));
+    }
+
+    BuiltDocument {
+        blocks,
+        page_setup: page_changed.then_some(page_setup),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn make_simple_para(
+    text: &str,
+    font_family: &str,
+    size_pt: f32,
+    bold: bool,
+    italic: bool,
+    underline: bool,
+    align: FlowAlign,
+    before: Emu,
+    after: Emu,
+    left_indent: Emu,
+    first_line: Emu,
+    next_id: &mut u32,
+    styles: &FlowStyles,
+) -> FlowParagraph {
+    let run = TextRunSpec {
+        text: text.to_string(),
+        bold,
+        italic,
+        underline,
+        font_size_pt: Some(size_pt),
+    };
+    make_runs_para(
+        &[run],
+        font_family,
+        size_pt,
+        align,
+        before,
+        after,
+        left_indent,
+        first_line,
+        next_id,
+        styles,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn make_runs_para(
+    specs: &[TextRunSpec],
+    font_family: &str,
+    default_size_pt: f32,
+    align: FlowAlign,
+    before: Emu,
+    after: Emu,
+    left_indent: Emu,
+    first_line: Emu,
+    next_id: &mut u32,
+    styles: &FlowStyles,
+) -> FlowParagraph {
+    let pid = *next_id;
+    *next_id += 1;
+
+    let runs: Vec<FlowRun> = specs
+        .iter()
+        .filter(|r| !r.text.is_empty())
+        .map(|r| {
+            let hp = (r.font_size_pt.unwrap_or(default_size_pt) * 100.0).round() as u32;
+            FlowRun {
+                kind: FlowRunKind::Text(r.text.clone()),
+                format: RunFormat {
+                    font: Some(font_family.to_string()),
+                    east_asian_font: Some(font_family.to_string()),
+                    h_ansi_font: Some(font_family.to_string()),
+                    cs_font: Some(font_family.to_string()),
+                    size: Some(hp),
+                    cs_size: Some(hp),
+                    bold: r.bold.then_some(true),
+                    italic: r.italic.then_some(true),
+                    underline: r.underline.then_some(true),
+                    ..RunFormat::default()
+                },
+                ..FlowRun::default()
+            }
+        })
+        .collect();
+
+    let mut p = FlowParagraph {
+        id: pid,
+        direct: ParaFormat {
+            align: Some(align),
+            line: Some(LineHeight::Auto(276)), // 1.15x comfortable line spacing
+            before: Some(before),
+            after: Some(after),
+            left: (left_indent != 0).then_some(left_indent),
+            first_line: (first_line != 0).then_some(first_line),
+            ..ParaFormat::default()
+        },
+        runs,
+        ..FlowParagraph::default()
+    };
+    p.resolve(styles);
+    p
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_national_header_two_col(
+    parent_org: Option<&str>,
+    issuing_org: Option<&str>,
+    doc_number: Option<&str>,
+    motto_top: &str,
+    motto_bottom: &str,
+    date_location: Option<&str>,
+    font_family: &str,
+    content_width: i64,
+    next_id: &mut u32,
+    styles: &FlowStyles,
+) -> FlowTable {
+    let left_w = snap_twip((content_width as f32 * 0.42) as i64);
+    let right_w = snap_twip(content_width - left_w);
+
+    let mut left_blocks = Vec::new();
+    if let Some(po) = parent_org {
+        left_blocks.push(Block::Paragraph(make_simple_para(
+            po,
+            font_family,
+            12.0,
+            false,
+            false,
+            false,
+            FlowAlign::Center,
+            0,
+            pt(1.5),
+            0,
+            0,
+            next_id,
+            styles,
+        )));
+    }
+    if let Some(io) = issuing_org {
+        left_blocks.push(Block::Paragraph(make_simple_para(
+            io,
+            font_family,
+            12.5,
+            true,
+            false,
+            true,
+            FlowAlign::Center,
+            0,
+            pt(4.0),
+            0,
+            0,
+            next_id,
+            styles,
+        )));
+    }
+    if let Some(num) = doc_number {
+        left_blocks.push(Block::Paragraph(make_simple_para(
+            num,
+            font_family,
+            12.5,
+            false,
+            false,
+            false,
+            FlowAlign::Center,
+            pt(2.0),
+            pt(2.0),
+            0,
+            0,
+            next_id,
+            styles,
+        )));
+    }
+
+    let mut right_blocks = vec![
+        Block::Paragraph(make_simple_para(
+            motto_top,
+            font_family,
+            12.5,
+            true,
+            false,
+            false,
+            FlowAlign::Center,
+            0,
+            pt(1.5),
+            0,
+            0,
+            next_id,
+            styles,
+        )),
+        Block::Paragraph(make_simple_para(
+            motto_bottom,
+            font_family,
+            13.0,
+            true,
+            false,
+            true,
+            FlowAlign::Center,
+            0,
+            pt(4.0),
+            0,
+            0,
+            next_id,
+            styles,
+        )),
+    ];
+    if let Some(dl) = date_location {
+        right_blocks.push(Block::Paragraph(make_simple_para(
+            dl,
+            font_family,
+            12.5,
+            false,
+            true,
+            false,
+            FlowAlign::Center,
+            pt(2.0),
+            pt(2.0),
+            0,
+            0,
+            next_id,
+            styles,
+        )));
+    }
+
+    build_borderless_grid_table(
+        vec![left_blocks, right_blocks],
+        vec![left_w, right_w],
+        next_id,
+        styles,
+    )
+}
+
+/// **P3 Signature Block Engine:**
+/// Builds a structured, page-width-aware, non-splitting (`cant_split: true`) borderless table
+/// for 1 right/left/center signer, 2 signers, 3+ multi-column signers, or `Nơi nhận:` + Signer.
+#[allow(clippy::too_many_arguments)]
+fn build_signature_block_table(
+    signers: &[SignerSpec],
+    layout: SignatureLayout,
+    recipients_title: Option<&str>,
+    recipients: &[String],
+    font_family: &str,
+    content_width: i64,
+    next_id: &mut u32,
+    styles: &FlowStyles,
+) -> FlowTable {
+    let build_signer_col = |s: &SignerSpec, next_id: &mut u32| -> Vec<Block> {
+        let mut col = Vec::new();
+        if let Some(dl) = &s.date_location {
+            col.push(Block::Paragraph(make_simple_para(
+                dl,
+                font_family,
+                13.0,
+                false,
+                true,
+                false,
+                FlowAlign::Center,
+                pt(6.0),
+                pt(3.0),
+                0,
+                0,
+                next_id,
+                styles,
+            )));
+        }
+        if !s.role.is_empty() {
+            col.push(Block::Paragraph(make_simple_para(
+                &s.role.to_uppercase(),
+                font_family,
+                13.0,
+                true,
+                false,
+                false,
+                FlowAlign::Center,
+                if s.date_location.is_some() { pt(2.0) } else { pt(10.0) },
+                pt(2.0),
+                0,
+                0,
+                next_id,
+                styles,
+            )));
+        }
+        if let Some(sub) = &s.subtitle {
+            col.push(Block::Paragraph(make_simple_para(
+                sub,
+                font_family,
+                12.5,
+                true,
+                false,
+                false,
+                FlowAlign::Center,
+                0,
+                pt(2.0),
+                0,
+                0,
+                next_id,
+                styles,
+            )));
+        }
+        if let Some(inst) = &s.instruction {
+            col.push(Block::Paragraph(make_simple_para(
+                inst,
+                font_family,
+                12.5,
+                false,
+                true,
+                false,
+                FlowAlign::Center,
+                0,
+                pt(2.0),
+                0,
+                0,
+                next_id,
+                styles,
+            )));
+        }
+        let sign_space = s.sign_space_pt.unwrap_or(48.0).clamp(24.0, 96.0);
+        if let Some(name) = &s.name {
+            let is_placeholder = name.starts_with('[') && name.ends_with(']');
+            col.push(Block::Paragraph(make_simple_para(
+                name,
+                font_family,
+                13.0,
+                !is_placeholder,
+                false,
+                false,
+                FlowAlign::Center,
+                pt(sign_space),
+                pt(4.0),
+                0,
+                0,
+                next_id,
+                styles,
+            )));
+        } else {
+            // Preserve clean signing space even when name is left blank for wet signature.
+            col.push(Block::Paragraph(make_simple_para(
+                "",
+                font_family,
+                13.0,
+                false,
+                false,
+                false,
+                FlowAlign::Center,
+                pt(sign_space),
+                pt(4.0),
+                0,
+                0,
+                next_id,
+                styles,
+            )));
+        }
+        col
+    };
+
+    // Case 1: Left-side `Nơi nhận:` + Right-side Signer(s)
+    if recipients_title.is_some() || !recipients.is_empty() {
+        let mut rec_blocks = Vec::new();
+        rec_blocks.push(Block::Paragraph(make_simple_para(
+            recipients_title.unwrap_or("Nơi nhận:"),
+            font_family,
+            12.0,
+            true,
+            true,
+            false,
+            FlowAlign::Left,
+            pt(8.0),
+            pt(2.0),
+            0,
+            0,
+            next_id,
+            styles,
+        )));
+        for r in recipients {
+            rec_blocks.push(Block::Paragraph(make_simple_para(
+                r,
+                font_family,
+                11.0,
+                false,
+                false,
+                false,
+                FlowAlign::Left,
+                0,
+                pt(1.5),
+                0,
+                0,
+                next_id,
+                styles,
+            )));
+        }
+        let signer_blocks = signers
+            .first()
+            .map(|s| build_signer_col(s, next_id))
+            .unwrap_or_default();
+        let left_w = snap_twip((content_width as f32 * 0.45) as i64);
+        let right_w = snap_twip(content_width - left_w);
+        return build_borderless_grid_table(
+            vec![rec_blocks, signer_blocks],
+            vec![left_w, right_w],
+            next_id,
+            styles,
+        );
+    }
+
+    // Case 2: Single signer — Right (default in VN documents), Left, or Center
+    if signers.len() == 1 {
+        let signer_blocks = build_signer_col(&signers[0], next_id);
+        match layout {
+            SignatureLayout::Left => {
+                let left_w = snap_twip((content_width as f32 * 0.52) as i64);
+                let right_w = snap_twip(content_width - left_w);
+                return build_borderless_grid_table(
+                    vec![signer_blocks, Vec::new()],
+                    vec![left_w, right_w],
+                    next_id,
+                    styles,
+                );
+            }
+            SignatureLayout::Center => {
+                return build_borderless_grid_table(
+                    vec![signer_blocks],
+                    vec![snap_twip(content_width)],
+                    next_id,
+                    styles,
+                );
+            }
+            SignatureLayout::Auto | SignatureLayout::Right | SignatureLayout::Columns => {
+                let left_w = snap_twip((content_width as f32 * 0.46) as i64);
+                let right_w = snap_twip(content_width - left_w);
+                return build_borderless_grid_table(
+                    vec![Vec::new(), signer_blocks],
+                    vec![left_w, right_w],
+                    next_id,
+                    styles,
+                );
+            }
+        }
+    }
+
+    // Case 3: 2 or more signers — evenly distributed columns fitting exact `content_width`!
+    let count = signers.len().max(1);
+    let each_w = snap_twip(content_width / count as i64);
+    let mut cols = Vec::with_capacity(count);
+    let mut widths = Vec::with_capacity(count);
+    let mut allocated = 0i64;
+    for (idx, s) in signers.iter().enumerate() {
+        cols.push(build_signer_col(s, next_id));
+        let w = if idx + 1 == count {
+            snap_twip((content_width - allocated).max(TWIP))
+        } else {
+            each_w
+        };
+        allocated += w;
+        widths.push(w);
+    }
+    build_borderless_grid_table(cols, widths, next_id, styles)
+}
+
+fn build_borderless_grid_table(
+    col_blocks: Vec<Vec<Block>>,
+    col_widths: Vec<i64>,
+    next_id: &mut u32,
+    styles: &FlowStyles,
+) -> FlowTable {
+    let table_id = *next_id;
+    let row_id = *next_id + 1;
+    *next_id += 2;
+
+    let mut cells = Vec::with_capacity(col_blocks.len());
+    for mut blocks in col_blocks {
+        if blocks.is_empty() {
+            let pid = *next_id;
+            *next_id += 1;
+            let mut p = FlowParagraph {
+                id: pid,
+                ..FlowParagraph::default()
+            };
+            p.resolve(styles);
+            blocks.push(Block::Paragraph(p));
+        }
+        let cid = *next_id;
+        *next_id += 1;
+        cells.push(FlowCell {
+            id: cid,
+            span: 1,
+            margins: [0, 54 * TWIP, 0, 54 * TWIP],
+            blocks,
+            ..FlowCell::default()
+        });
+    }
+
+    let total_w: i64 = col_widths.iter().sum();
+    let pref_cells: Vec<PreferredWidth> = col_widths.iter().map(|&w| PreferredWidth::Fixed(w)).collect();
+    let row = FlowRow {
+        id: row_id,
+        cant_split: true, // Never tear a signature or header block across a page break!
+        cells,
+        ..FlowRow::default()
+    };
+
+    let mut table = FlowTable {
+        id: table_id,
+        borders: [Some(None); 6],
+        columns: col_widths,
+        rows: vec![row],
+        fit_to_page: true,
+        autofit: Some(AutoFit {
+            width: PreferredWidth::Fixed(total_w),
+            cells: vec![pref_cells],
+            grid_trusted: true,
+            grid_given: true,
+        }),
+        ..FlowTable::default()
+    };
+    table.resolve_borders();
+    table
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_data_table(
+    headers: &[String],
+    rows: &[Vec<String>],
+    col_widths_pct: &[f32],
+    bordered: bool,
+    font_family: &str,
+    size_pt: f32,
+    content_width: i64,
+    next_id: &mut u32,
+    styles: &FlowStyles,
+) -> FlowTable {
+    let col_count = headers
+        .len()
+        .max(rows.iter().map(|r| r.len()).max().unwrap_or(0))
+        .max(1);
+
+    // Compute exact column widths summing cleanly to `content_width` (NEVER overflows page!).
+    let widths: Vec<i64> = if col_widths_pct.len() == col_count {
+        let sum_pct: f32 = col_widths_pct.iter().copied().filter(|&p| p > 0.0).sum();
+        if sum_pct > 0.01 {
+            let mut out = Vec::with_capacity(col_count);
+            let mut used = 0i64;
+            for (idx, &p) in col_widths_pct.iter().enumerate() {
+                let w = if idx + 1 == col_count {
+                    snap_twip((content_width - used).max(TWIP))
+                } else {
+                    snap_twip((content_width as f32 * (p.max(0.05) / sum_pct)) as i64)
+                };
+                used += w;
+                out.push(w);
+            }
+            out
+        } else {
+            equal_col_widths(col_count, content_width)
+        }
+    } else {
+        equal_col_widths(col_count, content_width)
+    };
+
+    let table_id = *next_id;
+    *next_id += 1;
+
+    let mut flow_rows = Vec::new();
+    let mut autofit_cells = Vec::new();
+    let pref_row: Vec<PreferredWidth> = widths.iter().map(|&w| PreferredWidth::Fixed(w)).collect();
+
+    if !headers.is_empty() {
+        let rid = *next_id;
+        *next_id += 1;
+        let mut cells = Vec::with_capacity(col_count);
+        for c in 0..col_count {
+            let txt = headers.get(c).map(String::as_str).unwrap_or("");
+            let p = make_simple_para(
+                txt,
+                font_family,
+                size_pt,
+                true,
+                false,
+                false,
+                FlowAlign::Center,
+                pt(2.0),
+                pt(2.0),
+                0,
+                0,
+                next_id,
+                styles,
+            );
+            let cid = *next_id;
+            *next_id += 1;
+            cells.push(FlowCell {
+                id: cid,
+                span: 1,
+                margins: [60 * TWIP, 90 * TWIP, 60 * TWIP, 90 * TWIP],
+                shading: bordered.then_some(Rgb(0xF1F5F9)),
+                blocks: vec![Block::Paragraph(p)],
+                ..FlowCell::default()
+            });
+        }
+        flow_rows.push(FlowRow {
+            id: rid,
+            header: true,
+            cant_split: true,
+            cells,
+            ..FlowRow::default()
+        });
+        autofit_cells.push(pref_row.clone());
+    }
+
+    for r in rows {
+        let rid = *next_id;
+        *next_id += 1;
+        let mut cells = Vec::with_capacity(col_count);
+        for c in 0..col_count {
+            let txt = r.get(c).map(String::as_str).unwrap_or("");
+            let p = make_simple_para(
+                txt,
+                font_family,
+                size_pt,
+                false,
+                false,
+                false,
+                FlowAlign::Left,
+                pt(2.0),
+                pt(2.0),
+                0,
+                0,
+                next_id,
+                styles,
+            );
+            let cid = *next_id;
+            *next_id += 1;
+            cells.push(FlowCell {
+                id: cid,
+                span: 1,
+                margins: [50 * TWIP, 90 * TWIP, 50 * TWIP, 90 * TWIP],
+                blocks: vec![Block::Paragraph(p)],
+                ..FlowCell::default()
+            });
+        }
+        flow_rows.push(FlowRow {
+            id: rid,
+            cant_split: true,
+            cells,
+            ..FlowRow::default()
+        });
+        autofit_cells.push(pref_row.clone());
+    }
+
+    let thin = FlowBorder {
+        width: PT / 2,
+        color: Rgb(0x94A3B8),
+        style: BorderStyle::Single,
+        space: 0,
+        art: None,
+    };
+    let borders = if bordered {
+        [Some(Some(thin)); 6]
+    } else {
+        [Some(None); 6]
+    };
+    let total_w: i64 = widths.iter().sum();
+
+    let mut table = FlowTable {
+        id: table_id,
+        borders,
+        columns: widths,
+        rows: flow_rows,
+        fit_to_page: true,
+        autofit: Some(AutoFit {
+            width: PreferredWidth::Fixed(total_w),
+            cells: autofit_cells,
+            grid_trusted: true,
+            grid_given: true,
+        }),
+        ..FlowTable::default()
+    };
+    table.resolve_borders();
+    table
+}
+
+fn equal_col_widths(count: usize, content_width: i64) -> Vec<i64> {
+    let each = snap_twip(content_width / count as i64);
+    let mut out = Vec::with_capacity(count);
+    let mut used = 0i64;
+    for i in 0..count {
+        let w = if i + 1 == count {
+            snap_twip((content_width - used).max(TWIP))
+        } else {
+            each
+        };
+        used += w;
+        out.push(w);
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------
+// 7. P4 Document Quality Gate & Safe Auto-Repair (§12)
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum QualitySeverity {
+    Critical,
+    Warning,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QualityIssue {
+    pub severity: QualitySeverity,
+    pub code: &'static str,
+    pub message: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DocumentQualityReport {
+    pub passed: bool,
+    pub auto_repaired: Vec<String>,
+    pub issues: Vec<QualityIssue>,
+}
+
+impl DocumentQualityReport {
+    pub fn has_critical(&self) -> bool {
+        self.issues
+            .iter()
+            .any(|i| i.severity == QualitySeverity::Critical)
+    }
+
+    pub fn warning_messages(&self) -> Vec<String> {
+        self.issues.iter().map(|i| i.message.clone()).collect()
+    }
+}
+
+/// Inspects an actual `FlowDocument` after building/editing to detect formatting, structural,
+/// marker-leak, table-overflow, and ungrounded-PII issues BEFORE reporting Completed (§12).
+pub fn inspect_flow_document_quality(
+    flow: &FlowDocument,
+    user_prompt: Option<&str>,
+    prior_doc_text: Option<&str>,
+) -> DocumentQualityReport {
+    let mut issues: Vec<QualityIssue> = Vec::new();
+    let content_width = (flow.page.size.width - flow.page.left - flow.page.right).max(1);
+
+    let mut prev_heading_norm: Option<String> = None;
+    let mut consecutive_blanks = 0usize;
+    let mut all_text = String::new();
+
+    for block in &flow.body {
+        match block {
+            Block::Paragraph(p) => {
+                let text = paragraph_plain_text(p);
+                let trimmed = text.trim();
+                if !trimmed.is_empty() {
+                    all_text.push_str(trimmed);
+                    all_text.push('\n');
+                }
+
+                // 1. Leaked internal control markers
+                let leaked = find_leaked_control_markers(&text);
+                if !leaked.is_empty() {
+                    issues.push(QualityIssue {
+                        severity: QualitySeverity::Critical,
+                        code: "LEAKED_CONTROL_MARKER",
+                        message: format!(
+                            "Phát hiện cú pháp điều khiển nội bộ bị lộ trong văn bản: {}",
+                            leaked.join(", ")
+                        ),
+                    });
+                }
+
+                // 2. Manual space padding (>= 6 consecutive spaces used to fake alignment)
+                if text.contains("      ") {
+                    issues.push(QualityIssue {
+                        severity: QualitySeverity::Warning,
+                        code: "MANUAL_SPACE_PADDING",
+                        message: "Phát hiện nhiều khoảng trắng liên tiếp dùng để căn chỉnh thủ công.".to_string(),
+                    });
+                }
+
+                // 3. Excessive consecutive blank paragraphs
+                if trimmed.is_empty() {
+                    consecutive_blanks += 1;
+                    if consecutive_blanks == 4 {
+                        issues.push(QualityIssue {
+                            severity: QualitySeverity::Warning,
+                            code: "EXCESSIVE_BLANK_LINES",
+                            message: "Phát hiện quá nhiều dòng trống liên tiếp (>= 4 dòng).".to_string(),
+                        });
+                    }
+                    continue;
+                }
+                consecutive_blanks = 0;
+
+                // 4. Duplicate consecutive headings
+                let is_heading_like = p.runs.iter().all(|r| r.style.bold)
+                    && trimmed.chars().count() <= 90
+                    && (p.align == FlowAlign::Center || is_doc_title_line(&trimmed.to_uppercase(), trimmed));
+                if is_heading_like {
+                    let norm = normalize_heading_key(trimmed);
+                    if prev_heading_norm.as_deref() == Some(norm.as_str()) {
+                        issues.push(QualityIssue {
+                            severity: QualitySeverity::Critical,
+                            code: "DUPLICATE_CONSECUTIVE_HEADING",
+                            message: format!("Phát hiện tiêu đề bị lặp liên tiếp: \"{trimmed}\"."),
+                        });
+                    }
+                    prev_heading_norm = Some(norm);
+                } else {
+                    prev_heading_norm = None;
+                }
+
+                // 5. Over-justified short form fields
+                if p.align == FlowAlign::Justify
+                    && (detect_form_field(trimmed).is_some() || trimmed.chars().count() < 45)
+                {
+                    issues.push(QualityIssue {
+                        severity: QualitySeverity::Warning,
+                        code: "OVER_JUSTIFIED_SHORT_LINE",
+                        message: format!(
+                            "Đoạn ngắn/trường biểu mẫu đang căn đều hai bên gây nguy cơ giãn chữ: \"{trimmed}\"."
+                        ),
+                    });
+                }
+            }
+            Block::Table(t) => {
+                consecutive_blanks = 0;
+                prev_heading_norm = None;
+
+                // 6. Table width overflowing printable page width
+                let total_col_w: i64 = t.columns.iter().sum();
+                if total_col_w > content_width + PT {
+                    issues.push(QualityIssue {
+                        severity: QualitySeverity::Critical,
+                        code: "TABLE_OVERFLOW",
+                        message: format!(
+                            "Bảng vượt quá chiều rộng vùng in ({:.1}mm > {:.1}mm).",
+                            total_col_w as f64 / MM as f64,
+                            content_width as f64 / MM as f64
+                        ),
+                    });
+                }
+
+                // Inspect cells inside tables for leaked markers too
+                for row in &t.rows {
+                    for cell in &row.cells {
+                        for cb in &cell.blocks {
+                            if let Block::Paragraph(cp) = cb {
+                                let ct = paragraph_plain_text(cp);
+                                if !ct.trim().is_empty() {
+                                    all_text.push_str(ct.trim());
+                                    all_text.push('\n');
+                                }
+                                let leaked = find_leaked_control_markers(&ct);
+                                if !leaked.is_empty() {
+                                    issues.push(QualityIssue {
+                                        severity: QualitySeverity::Critical,
+                                        code: "LEAKED_CONTROL_MARKER",
+                                        message: format!(
+                                            "Phát hiện cú pháp điều khiển nội bộ bị lộ trong bảng/chữ ký: {}",
+                                            leaked.join(", ")
+                                        ),
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 7. Grounding check: detect common fabricated personal info when NOT provided by user or prior doc!
+    if let Some(prompt) = user_prompt {
+        let grounded = format!(
+            "{}\n{}",
+            crate::legal::kb::fold_vietnamese(prompt),
+            crate::legal::kb::fold_vietnamese(prior_doc_text.unwrap_or(""))
+        );
+        let doc_folded = crate::legal::kb::fold_vietnamese(&all_text);
+        for &(fake_pattern, label) in &[
+            ("nguyen van a", "họ tên giả \"Nguyễn Văn A\""),
+            ("tran van a", "họ tên giả \"Trần Văn A\""),
+            ("nguyen thi a", "họ tên giả \"Nguyễn Thị A\""),
+            ("0123456789", "số điện thoại/CCCD giả \"0123456789\""),
+            ("0987654321", "số điện thoại giả \"0987654321\""),
+            ("example@gmail.com", "email giả \"example@gmail.com\""),
+            ("nguyenvana@", "email giả \"nguyenvana@...\""),
+        ] {
+            if doc_folded.contains(fake_pattern) && !grounded.contains(fake_pattern) {
+                issues.push(QualityIssue {
+                    severity: QualitySeverity::Warning,
+                    code: "UNGROUNDED_FABRICATED_INFO",
+                    message: format!(
+                        "Tài liệu chứa thông tin tự suy đoán ({label}) không có trong yêu cầu của bạn; nên thay bằng placeholder."
+                    ),
+                });
+            }
+        }
+    }
+
+    let passed = !issues.iter().any(|i| i.severity == QualitySeverity::Critical);
+    DocumentQualityReport {
+        passed,
+        auto_repaired: Vec::new(),
+        issues,
+    }
+}
+
+/// Safely auto-repairs deterministic quality defects directly on `blocks` and `page_setup`,
+/// then runs [`inspect_flow_document_quality`] to verify the resulting document passes!
+pub fn repair_blocks_and_verify(
+    blocks: &mut Vec<Block>,
+    page_setup: &PageSetup,
+    styles: &FlowStyles,
+    user_prompt: Option<&str>,
+    prior_doc_text: Option<&str>,
+) -> DocumentQualityReport {
+    let mut repaired: Vec<String> = Vec::new();
+    let content_width = (page_setup.size.width - page_setup.left - page_setup.right).max(4_500_000);
+
+    // 1. Clean leaked control markers & space-padding in paragraphs and table cells,
+    //    fix over-justified short form fields, clamp overflowing tables, deduplicate consecutive headings.
+    let mut out_blocks: Vec<Block> = Vec::with_capacity(blocks.len());
+    let mut prev_heading_norm: Option<String> = None;
+    let mut blank_run = 0usize;
+
+    for mut blk in blocks.drain(..) {
+        match &mut blk {
+            Block::Paragraph(p) => {
+                let mut had_marker = false;
+                let mut had_space_pad = false;
+                for run in &mut p.runs {
+                    if let FlowRunKind::Text(t) = &mut run.kind {
+                        if !find_leaked_control_markers(t).is_empty() {
+                            *t = strip_all_control_markers(t);
+                            had_marker = true;
+                        }
+                        if t.contains("      ") {
+                            *t = collapse_excess_spaces(t);
+                            had_space_pad = true;
+                        }
+                    }
+                }
+                if had_marker {
+                    repaired.push("Đã gỡ bỏ cú pháp điều khiển nội bộ bị lộ".to_string());
+                }
+                if had_space_pad {
+                    repaired.push("Đã chuẩn hóa khoảng trắng căn chỉnh thủ công".to_string());
+                }
+
+                let text = paragraph_plain_text(p);
+                let trimmed = text.trim();
+                if trimmed.is_empty() {
+                    if p.runs.iter().any(|r| matches!(r.kind, FlowRunKind::PageBreak)) {
+                        blank_run = 0;
+                        out_blocks.push(blk);
+                        continue;
+                    }
+                    blank_run += 1;
+                    if blank_run >= 3 {
+                        repaired.push("Đã loại bỏ dòng trống dư thừa".to_string());
+                        continue;
+                    }
+                    out_blocks.push(blk);
+                    continue;
+                }
+                blank_run = 0;
+
+                // Deduplicate consecutive identical headings
+                let is_heading_like = p.runs.iter().all(|r| r.style.bold)
+                    && trimmed.chars().count() <= 90
+                    && (p.align == FlowAlign::Center || is_doc_title_line(&trimmed.to_uppercase(), trimmed));
+                if is_heading_like {
+                    let norm = normalize_heading_key(trimmed);
+                    if prev_heading_norm.as_deref() == Some(norm.as_str()) {
+                        repaired.push(format!("Đã loại bỏ tiêu đề bị lặp: \"{trimmed}\""));
+                        continue;
+                    }
+                    prev_heading_norm = Some(norm);
+                } else {
+                    prev_heading_norm = None;
+                }
+
+                // Fix over-justified short form fields -> FlowAlign::Left
+                if p.align == FlowAlign::Justify
+                    && (detect_form_field(trimmed).is_some() || trimmed.chars().count() < 45)
+                {
+                    p.direct.align = Some(FlowAlign::Left);
+                    p.resolve(styles);
+                    repaired.push("Đã chuyển trường ngắn/biểu mẫu về căn trái để tránh giãn chữ".to_string());
+                }
+
+                out_blocks.push(blk);
+            }
+            Block::Table(t) => {
+                blank_run = 0;
+                prev_heading_norm = None;
+
+                // Clamp overflowing table columns proportionally into `content_width`
+                let total_w: i64 = t.columns.iter().sum();
+                if total_w > content_width + PT && total_w > 0 {
+                    let scale = content_width as f64 / total_w as f64;
+                    let mut used = 0i64;
+                    let n = t.columns.len();
+                    for (i, w) in t.columns.iter_mut().enumerate() {
+                        *w = if i + 1 == n {
+                            snap_twip((content_width - used).max(TWIP))
+                        } else {
+                            snap_twip((*w as f64 * scale) as i64).max(TWIP)
+                        };
+                        used += *w;
+                    }
+                    if let Some(af) = &mut t.autofit {
+                        af.width = PreferredWidth::Fixed(t.columns.iter().sum());
+                        for row_cells in &mut af.cells {
+                            for (i, cw) in row_cells.iter_mut().enumerate() {
+                                if let Some(&col_w) = t.columns.get(i) {
+                                    *cw = PreferredWidth::Fixed(col_w);
+                                }
+                            }
+                        }
+                    }
+                    repaired.push("Đã tự động co chiều rộng bảng về trong vùng in trang".to_string());
+                }
+
+                // Clean any leaked markers inside table cells
+                for row in &mut t.rows {
+                    for cell in &mut row.cells {
+                        for cb in &mut cell.blocks {
+                            if let Block::Paragraph(cp) = cb {
+                                for run in &mut cp.runs {
+                                    if let FlowRunKind::Text(txt) = &mut run.kind
+                                        && !find_leaked_control_markers(txt).is_empty()
+                                    {
+                                        *txt = strip_all_control_markers(txt);
+                                        repaired.push("Đã gỡ cú pháp nội bộ trong ô bảng/chữ ký".to_string());
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                out_blocks.push(blk);
+            }
+        }
+    }
+
+    *blocks = out_blocks;
+    repaired.sort();
+    repaired.dedup();
+
+    // Run final verification on the repaired blocks via a lightweight FlowDocument view.
+    let probe = FlowDocument {
+        page: page_setup.clone(),
+        body: blocks.clone(),
+        styles: Arc::new(styles.clone()),
+        ..FlowDocument::default()
+    };
+    let mut report = inspect_flow_document_quality(&probe, user_prompt, prior_doc_text);
+    report.auto_repaired = repaired;
+    report
+}
+
+fn paragraph_plain_text(p: &FlowParagraph) -> String {
+    let mut out = String::new();
+    for r in &p.runs {
+        if let FlowRunKind::Text(t) = &r.kind {
+            out.push_str(t);
+        }
+    }
+    out
+}
+
+/// Flattens a [`StructuredDocument`] to clean plain preview text (for smooth progressive typing preview).
+pub fn structured_doc_plain_preview(doc: &StructuredDocument) -> String {
+    let mut lines = Vec::new();
+    for b in &doc.blocks {
+        match b {
+            DocBlock::NationalHeader {
+                parent_org,
+                issuing_org,
+                doc_number,
+                motto_top,
+                motto_bottom,
+                date_location,
+            } => {
+                if let Some(p) = parent_org {
+                    lines.push(p.clone());
+                }
+                if let Some(o) = issuing_org {
+                    lines.push(o.clone());
+                }
+                if let Some(n) = doc_number {
+                    lines.push(n.clone());
+                }
+                lines.push(motto_top.clone());
+                lines.push(motto_bottom.clone());
+                if let Some(d) = date_location {
+                    lines.push(d.clone());
+                }
+            }
+            DocBlock::DateLocation { text, .. } => lines.push(text.clone()),
+            DocBlock::Heading { text, subtitle, .. } => {
+                lines.push(text.clone());
+                if let Some(s) = subtitle {
+                    lines.push(s.clone());
+                }
+            }
+            DocBlock::Paragraph { runs, .. } => lines.push(runs_plain_text(runs)),
+            DocBlock::FormField { label, value, .. } => lines.push(format!("{label}: {value}")),
+            DocBlock::List { ordered, items } => {
+                for (i, it) in items.iter().enumerate() {
+                    let pfx = if *ordered { format!("{}. ", i + 1) } else { "• ".to_string() };
+                    lines.push(format!("{pfx}{}", runs_plain_text(&it.runs)));
+                }
+            }
+            DocBlock::Table { headers, rows, .. } => {
+                if !headers.is_empty() {
+                    lines.push(headers.join(" | "));
+                }
+                for r in rows {
+                    lines.push(r.join(" | "));
+                }
+            }
+            DocBlock::SignatureBlock { signers, .. } => {
+                for s in signers {
+                    if let Some(d) = &s.date_location {
+                        lines.push(d.clone());
+                    }
+                    if !s.role.is_empty() {
+                        lines.push(s.role.clone());
+                    }
+                    if let Some(i) = &s.instruction {
+                        lines.push(i.clone());
+                    }
+                    if let Some(n) = &s.name {
+                        lines.push(n.clone());
+                    }
+                }
+            }
+            DocBlock::HorizontalRule | DocBlock::PageBreak => {}
+        }
+    }
+    lines.join("\n")
+}

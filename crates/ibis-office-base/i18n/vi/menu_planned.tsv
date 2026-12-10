@@ -1,0 +1,268 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+menu.planned.doc.file.1	Xóa các tệp gần đây (đang được phát triển)
+menu.planned.doc.file.2	Cửa sổ khởi động (đang phát triển)
+menu.planned.doc.file.3	PDF (.pdf) (đang phát triển)
+menu.planned.doc.file.4	Hình ảnh SVG (.svg) (đang phát triển)
+menu.planned.doc.file.5	GIF hoạt hình (.gif) (đang phát triển)
+menu.planned.doc.file.6	Mẫu (.dotx)… (đang phát triển)
+menu.planned.doc.file.7	Mở trong Microsoft Word (đang phát triển)
+menu.planned.doc.file.8	Kích thước và chất lượng hình ảnh… (đang phát triển)
+menu.planned.doc.file.9	Nhúng phông chữ vào tệp… (đang phát triển)
+menu.planned.doc.file.10	Mẫu và Phần bổ trợ… (đang phát triển)
+menu.planned.doc.edit.1	Chọn đối tượng (đang phát triển)
+menu.planned.doc.edit.2	Chọn văn bản có định dạng tương tự (đang được phát triển)
+menu.planned.doc.insert.1	Chèn bảng… (đang phát triển)
+menu.planned.doc.insert.2	Chuyển văn bản thành bảng (Tab) (đang phát triển)
+menu.planned.doc.insert.3	Bảng tính Excel (đang phát triển)
+menu.planned.doc.insert.4	Mô hình 3D… (đang phát triển)
+menu.planned.doc.insert.5	Ảnh chụp màn hình (đang phát triển)
+menu.planned.doc.insert.6	Hình dạng (đang phát triển)
+menu.planned.doc.insert.7	Canvas vẽ mới (đang được phát triển)
+menu.planned.doc.insert.8	Tiêu đề… (đang phát triển)
+menu.planned.doc.insert.9	Chân trang… (đang phát triển)
+menu.planned.doc.insert.10	Hộp văn bản (đang được phát triển)
+menu.planned.doc.insert.11	Hộp văn bản dọc (đang được phát triển)
+menu.planned.doc.insert.12	Đối tượng… (đang phát triển)
+menu.planned.doc.insert.13	Phương trình tích hợp (đang phát triển)
+menu.planned.doc.insert.14	Chèn phương trình mới (đang phát triển)
+menu.planned.doc.insert.15	Phương trình mực (đang được phát triển)
+menu.planned.doc.insert.16	Phần lặp lại (đang phát triển)
+menu.planned.doc.insert.17	Điều khiển nhóm (đang phát triển)
+menu.planned.doc.design.1	Chủ đề (đang được phát triển)
+menu.planned.doc.layout.1	Lề: Bình thường (đang phát triển)
+menu.planned.doc.layout.2	Thu hẹp (đang phát triển)
+menu.planned.doc.layout.3	Trung bình (đang phát triển)
+menu.planned.doc.layout.4	Lề: Rộng (đang phát triển)
+menu.planned.doc.layout.5	Thiết lập trang… (đang phát triển)
+menu.planned.doc.layout.6	Chân dung (đang phát triển)
+menu.planned.doc.layout.7	Thư (đang phát triển)
+menu.planned.doc.layout.8	Không gạch nối (đang phát triển)
+menu.planned.doc.layout.9	Cài đặt giấy bản thảo… (đang phát triển)
+menu.planned.doc.layout.10	Chi tiết đoạn văn… (đang phát triển)
+menu.planned.doc.references.1	Tích hợp 1 (đang phát triển)
+menu.planned.doc.references.2	Tích hợp 2 (đang phát triển)
+menu.planned.doc.references.3	Mục lục (đang được phát triển)
+menu.planned.doc.references.4	Xóa Mục lục (đang phát triển)
+menu.planned.doc.references.5	Chèn chú thích cuối trang (đang phát triển)
+menu.planned.doc.references.6	Ghi chú tiếp theo (đang được phát triển)
+menu.planned.doc.references.7	Ghi chú trước đó (đang được phát triển)
+menu.planned.doc.references.8	Thêm nguồn mới… (đang phát triển)
+menu.planned.doc.references.9	Thêm phần giữ chỗ mới… (đang phát triển)
+menu.planned.doc.references.10	Bảng hình (đang phát triển)
+menu.planned.doc.references.11	Chỉ mục cập nhật (đang phát triển)
+menu.planned.doc.references.12	Bảng cập nhật (đang phát triển)
+menu.planned.doc.mailings.1	Phong bì… (đang phát triển)
+menu.planned.doc.mailings.2	Nhãn… (đang phát triển)
+menu.planned.doc.mailings.3	Chọn người nhận… (đang phát triển)
+menu.planned.doc.mailings.4	Chèn trường hợp nhất (đang phát triển)
+menu.planned.doc.mailings.5	Kết quả xem trước (đang phát triển)
+menu.planned.doc.mailings.6	In tài liệu đã hợp nhất… (đang phát triển)
+menu.planned.doc.review.1	Từ điển tùy chỉnh… (đang phát triển)
+menu.planned.doc.review.2	Kiểm tra tài liệu… (đang phát triển)
+menu.planned.doc.review.3	Đặt làm ngôn ngữ mặc định… (đang phát triển)
+menu.planned.doc.review.4	Tiếng Anh (Hoa Kỳ) (đang phát triển)
+menu.planned.doc.review.5	Ngôn ngữ (đang phát triển)
+menu.planned.doc.review.6	Xóa bình luận (đang phát triển)
+menu.planned.doc.review.7	Đánh dấu đơn giản (đang phát triển)
+menu.planned.doc.review.8	Tất cả đánh dấu (đang phát triển)
+menu.planned.doc.review.9	Bản gốc (đang phát triển)
+menu.planned.doc.review.10	Hiển thị đánh dấu (đang phát triển)
+menu.planned.doc.review.11	Chấp nhận thay đổi đã chọn (đang phát triển)
+menu.planned.doc.review.12	Từ chối thay đổi đã chọn (đang phát triển)
+menu.planned.doc.review.13	Thay đổi trước đó (đang phát triển)
+menu.planned.doc.review.14	Thay đổi tiếp theo (đang phát triển)
+menu.planned.doc.review.15	So sánh tài liệu… (đang phát triển)
+menu.planned.doc.review.16	Kết hợp tài liệu… (đang phát triển)
+menu.planned.doc.review.17	Tác giả khối (đang phát triển)
+menu.planned.doc.review.18	Ẩn mực (đang phát triển)
+menu.planned.doc.view.1	Đang xem xét (đang phát triển)
+menu.planned.doc.window.1	Xem cạnh nhau (đang phát triển)
+menu.planned.doc.window.2	Cuộn đồng bộ (đang được phát triển)
+menu.planned.doc.window.3	Đặt lại vị trí cửa sổ (đang phát triển)
+menu.planned.sheet.file.1	Xóa các tệp gần đây (đang được phát triển)
+menu.planned.sheet.file.2	PDF (.pdf) (đang phát triển)
+menu.planned.sheet.file.3	CSV UTF-8 (.csv, Bảng tính hiện tại) (đang phát triển)
+menu.planned.sheet.file.4	Văn bản TSV (.tsv, Bảng tính hiện tại) (đang phát triển)
+menu.planned.sheet.file.5	Mở trong Microsoft Excel (đang phát triển)
+menu.planned.sheet.file.6	Tấm bảo vệ… (đang phát triển)
+menu.planned.sheet.file.7	Bảo vệ sổ làm việc… (đang phát triển)
+menu.planned.sheet.file.8	Cài đặt Tự động Phục hồi… (đang phát triển)
+menu.planned.sheet.file.9	Sao lưu và lưu cài đặt… (đang phát triển)
+menu.planned.sheet.file.10	Tùy chọn phương trình… (đang phát triển)
+menu.planned.sheet.file.11	Tùy chọn tương thích… (đang phát triển)
+menu.planned.sheet.edit.1	Chọn đối tượng (đang phát triển)
+menu.planned.sheet.edit.2	Nội dung rõ ràng (đang được phát triển)
+menu.planned.sheet.edit.3	Chiều cao hàng AutoFit (đang được phát triển)
+menu.planned.sheet.edit.4	Độ rộng cột AutoFit (đang được phát triển)
+menu.planned.sheet.edit.5	Ẩn hàng (đang phát triển)
+menu.planned.sheet.edit.6	Ẩn cột (đang phát triển)
+menu.planned.sheet.edit.7	Hiện bảng (đang được phát triển)
+menu.planned.sheet.edit.8	Màu tab (đang được phát triển)
+menu.planned.sheet.edit.9	Xóa trang tính (đang phát triển)
+menu.planned.sheet.insert.1	Kết hợp (đang phát triển)
+menu.planned.sheet.insert.2	Đặt lên ô (đang phát triển)
+menu.planned.sheet.insert.3	Biểu tượng… (đang phát triển)
+menu.planned.sheet.insert.4	Hình dạng (đang phát triển)
+menu.planned.sheet.insert.5	Phương trình (đang phát triển)
+menu.planned.sheet.insert.6	Đối tượng… (đang phát triển)
+menu.planned.sheet.pagelayout.1	A4 (210 x 297 mm) (đang phát triển)
+menu.planned.sheet.pagelayout.2	A3 (297 x 420 mm) (đang phát triển)
+menu.planned.sheet.pagelayout.3	B5 (182 x 257 mm) (đang phát triển)
+menu.planned.sheet.pagelayout.4	Thư (đang phát triển)
+menu.planned.sheet.pagelayout.5	Xóa ngắt trang (đang phát triển)
+menu.planned.sheet.pagelayout.6	Đặt lại tất cả các ngắt trang (đang được phát triển)
+menu.planned.sheet.pagelayout.7	Bối cảnh… (đang phát triển)
+menu.planned.sheet.pagelayout.8	Hiển thị (đang phát triển)
+menu.planned.sheet.pagelayout.9	In (đang phát triển)
+menu.planned.sheet.pagelayout.10	Hiển thị (đang phát triển)
+menu.planned.sheet.pagelayout.11	In (đang phát triển)
+menu.planned.sheet.formulas.1	Được sử dụng gần đây (đang phát triển)
+menu.planned.sheet.formulas.2	Tài chính (đang phát triển)
+menu.planned.sheet.formulas.3	Hàm logic (đang được phát triển)
+menu.planned.sheet.formulas.4	Văn bản (đang phát triển)
+menu.planned.sheet.formulas.5	Ngày/Giờ (đang phát triển)
+menu.planned.sheet.formulas.6	Tra cứu & Tham khảo (đang phát triển)
+menu.planned.sheet.formulas.7	Toán & Lượng giác (đang phát triển)
+menu.planned.sheet.formulas.8	Độ chính xác như được hiển thị (đang phát triển)
+menu.planned.sheet.data.1	Từ Web… (đang phát triển)
+menu.planned.sheet.data.2	Các kết nối hiện có (đang phát triển)
+menu.planned.sheet.data.3	Làm mới PivotTable (đang phát triển)
+menu.planned.sheet.data.4	Thuộc tính kết nối… (đang phát triển)
+menu.planned.sheet.data.5	Phạm vi sắp xếp (đang phát triển)
+menu.planned.sheet.data.6	Phạm vi sắp xếp (Giảm dần) (đang phát triển)
+menu.planned.sheet.data.7	Dữ liệu vòng tròn không hợp lệ (đang được phát triển)
+menu.planned.sheet.data.8	Xóa vòng tròn xác thực (đang được phát triển)
+menu.planned.sheet.review.1	Thống kê sổ làm việc (đang phát triển)
+menu.planned.sheet.review.2	Từ điển tùy chỉnh… (đang phát triển)
+menu.planned.sheet.review.3	Ghi chú mới (đang được phát triển)
+menu.planned.sheet.review.4	Nhận xét trước đó (đang phát triển)
+menu.planned.sheet.review.5	Bình luận tiếp theo (đang phát triển)
+menu.planned.sheet.review.6	Chuyển đổi thành Nhận xét (đang phát triển)
+menu.planned.sheet.view.1	Nhiều trang (đang được phát triển)
+menu.planned.sheet.view.2	Chiều rộng trang (đang được phát triển)
+menu.planned.sheet.window.1	Xem cạnh nhau (đang phát triển)
+menu.planned.sheet.window.2	Cuộn đồng bộ (đang được phát triển)
+menu.planned.sheet.window.3	Đặt lại vị trí cửa sổ (đang phát triển)
+menu.planned.sheet.window.4	Ẩn cửa sổ (đang phát triển)
+menu.planned.sheet.window.5	Hiện cửa sổ… (đang phát triển)
+menu.planned.slide.file.1	Xóa các tệp gần đây (đang được phát triển)
+menu.planned.slide.file.2	PDF (.pdf) (đang phát triển)
+menu.planned.slide.file.3	Xuất trang trình bày hiện tại dưới dạng hình ảnh… (đang phát triển)
+menu.planned.slide.file.4	Xuất tất cả các trang trình bày dưới dạng hình ảnh… (đang phát triển)
+menu.planned.slide.file.5	Xuất dưới dạng GIF động… (đang phát triển)
+menu.planned.slide.file.6	Hình ảnh SVG (.svg) (đang phát triển)
+menu.planned.slide.file.7	Mở trong Microsoft PowerPoint (đang phát triển)
+menu.planned.slide.file.8	Nhúng phông chữ vào tệp… (đang phát triển)
+menu.planned.slide.file.9	Tùy chọn tương thích… (đang phát triển)
+menu.planned.slide.edit.1	Giữ định dạng nguồn (đang phát triển)
+menu.planned.slide.edit.2	Dán và kết hợp kiểu (đang phát triển)
+menu.planned.slide.edit.3	Dán dưới dạng văn bản thuần túy (đang phát triển)
+menu.planned.slide.edit.4	Dán Đặc biệt… (đang phát triển)
+menu.planned.slide.edit.5	Chọn đối tượng (đang phát triển)
+menu.planned.slide.edit.6	Chọn đối tượng có định dạng tương tự (đang phát triển)
+menu.planned.slide.edit.7	Trang trình bày trùng lặp (đang được phát triển)
+menu.planned.slide.edit.8	Xóa Slide (đang phát triển)
+menu.planned.slide.edit.9	Áp dụng Bố cục (đang phát triển)
+menu.planned.slide.edit.10	Đặt lại slide (đang phát triển)
+menu.planned.slide.insert.1	Tái sử dụng các slide… (đang phát triển)
+menu.planned.slide.insert.2	Bảng 5×3 (đang phát triển)
+menu.planned.slide.insert.3	Chèn bảng… (đang phát triển)
+menu.planned.slide.insert.4	Vẽ đường viền (đang phát triển)
+menu.planned.slide.insert.5	Bảng tính Excel (đang phát triển)
+menu.planned.slide.insert.6	Tải lên từ máy tính (đang được phát triển)
+menu.planned.slide.insert.7	Hình dạng (đang phát triển)
+menu.planned.slide.insert.8	Nút hành động (đang được phát triển)
+menu.planned.slide.insert.9	Hành động… (đang phát triển)
+menu.planned.slide.insert.10	Ngày và giờ… (đang phát triển)
+menu.planned.slide.insert.11	Số slide (đang được phát triển)
+menu.planned.slide.insert.12	Ghi âm thanh… (đang phát triển)
+menu.planned.slide.design.1	Bảng màu chủ đề (đang được phát triển)
+menu.planned.slide.design.2	Màu chủ đề và phông chữ… (đang phát triển)
+menu.planned.slide.design.3	Hiệu ứng chủ đề (đang phát triển)
+menu.planned.slide.design.4	Kiểu nền (đang phát triển)
+menu.planned.slide.design.5	Kích thước trang chiếu tùy chỉnh… (đang phát triển)
+menu.planned.slide.review.1	Xóa bình luận (đang phát triển)
+menu.planned.slide.review.2	Nhận xét trước đó (đang phát triển)
+menu.planned.slide.review.3	Bình luận tiếp theo (đang phát triển)
+menu.planned.slide.review.4	So sánh các bài thuyết trình… (đang phát triển)
+menu.planned.slide.review.5	Chấp nhận (đang phát triển)
+menu.planned.slide.review.6	Hoàn tác (đang phát triển)
+menu.planned.slide.review.7	Thay đổi trước đó (đang phát triển)
+menu.planned.slide.review.8	Thay đổi tiếp theo (đang phát triển)
+menu.planned.slide.review.9	Đánh giá kết thúc (đang phát triển)
+menu.planned.slide.review.10	Ẩn mực (đang phát triển)
+menu.planned.slide.view.1	Trang ghi chú (đang phát triển)
+menu.planned.slide.view.2	Thước kẻ (đang phát triển)
+menu.planned.slide.view.3	Hướng dẫn (đang phát triển)
+menu.planned.slide.view.4	Thêm Hướng dẫn dọc (đang phát triển)
+menu.planned.slide.view.5	Thêm Hướng dẫn ngang (đang phát triển)
+menu.planned.slide.view.6	Xóa tất cả hướng dẫn (đang phát triển)
+menu.planned.slide.view.7	Phù hợp với Cửa sổ (đang phát triển)
+menu.planned.slide.view.8	Đen và Trắng (đang phát triển)
+menu.planned.slide.view.9	Độ tương phản cao (đang phát triển)
+menu.group.data-validation	Xác thực dữ liệu
+menu.group.equation-group	Phương trình
+menu.group.guides	Hướng dẫn
+menu.group.protect-workbook	Bảo vệ sổ làm việc
+menu.group.shapes	Hình dạng
+menu.group.table-of-contents	Mục lục
+menu.group.text-box	Hộp văn bản
+menu.group.view-side-by-side	Xem cạnh nhau
+menu.group.zoom	Thu phóng
+menu.as.doc.docx.arrange-all	Sắp xếp tất cả
+menu.as.doc.docx.combine	Kết hợp…
+menu.as.doc.docx.insert.draw-table	Bảng vẽ
+menu.as.doc.docx.inspect-document	Kiểm tra tài liệu…
+menu.as.doc.docx.interaction.reviewing	Xem lại
+menu.as.doc.docx.math.builtin	Phương trình tích hợp
+menu.as.doc.docx.merge.print	In tài liệu…
+menu.as.doc.docx.page.margins-normal	Chuẩn
+menu.as.doc.docx.page.margins-wide	Rộng
+menu.as.doc.docx.paragraph.details	Cài đặt đoạn văn…
+menu.as.doc.docx.reset-window-position	Đặt lại vị trí cửa sổ
+menu.as.doc.docx.sync-scrolling	Cuộn đồng bộ
+menu.as.doc.docx.track.display.all	Tất cả đánh dấu
+menu.as.doc.docx.track.display.original	Bản gốc
+menu.as.doc.docx.track.display.simple	Đánh dấu đơn giản
+menu.as.doc.insert.audio	Âm thanh…
+menu.as.doc.insert.repeating-section	Phần lặp lại
+menu.as.doc.insert.video	Video…
+menu.as.sheet.insert.audio	Âm thanh…
+menu.as.sheet.insert.video	Video…
+menu.as.sheet.xlsx.autorecover-settings	Tùy chọn Tự động Phục hồi và Lưu…
+menu.as.sheet.xlsx.financial-functions	Tài chính
+menu.as.sheet.xlsx.gridlines	Xem
+menu.as.sheet.xlsx.hide-columns	Ẩn cột
+menu.as.sheet.xlsx.hide-rows	Ẩn hàng
+menu.as.sheet.xlsx.hide-window	Ẩn
+menu.as.sheet.xlsx.insert-sheet	Chèn trang tính
+menu.as.sheet.xlsx.logical-functions	Hợp lý
+menu.as.sheet.xlsx.lookup-functions	Tra cứu & Tham khảo
+menu.as.sheet.xlsx.math-functions	Toán & Lượng giác
+menu.as.sheet.xlsx.open-and-repair	Mở và sửa chữa…
+menu.as.sheet.xlsx.precision-as-displayed	Đặt độ chính xác như hiển thị
+menu.as.sheet.xlsx.recent-functions	Được sử dụng gần đây
+menu.as.sheet.xlsx.reset-window-position	Đặt lại vị trí cửa sổ
+menu.as.sheet.xlsx.sort-descending	Sắp xếp giảm dần
+menu.as.sheet.xlsx.sync-scrolling	Cuộn đồng bộ
+menu.as.sheet.xlsx.text-functions	Văn bản
+menu.as.sheet.xlsx.theme-effects	Hiệu ứng
+menu.as.sheet.xlsx.theme-palette	Màu sắc
+menu.as.sheet.xlsx.unhide-window	Hiện…
+menu.as.slide.edit.paste-plain	Chỉ giữ văn bản
+menu.as.slide.image.file	Từ tệp…
+menu.as.slide.insert.audio	Âm thanh…
+menu.as.slide.insert.video	Video…
+menu.as.slide.pptx.action-buttons	Nút hành động
+menu.as.slide.pptx.autorecover-settings	Tùy chọn Tự động Phục hồi và Lưu…
+menu.as.slide.pptx.delete-slide	Xóa slide
+menu.as.slide.pptx.duplicate-slide	Trang trình bày trùng lặp
+menu.as.slide.pptx.grid-view	Trình sắp xếp slide
+menu.as.slide.pptx.notes-page-view	Trang ghi chú
+menu.as.slide.pptx.reset-slide	Đặt lại slide
+menu.as.slide.pptx.skip-slide	Ẩn slide
+menu.as.slide.pptx.slide-size	Kích thước slide
+menu.as.slide.pptx.slide-size.custom	Kích thước trang chiếu tùy chỉnh…
+menu.as.slide.pptx.theme.effects	Hiệu ứng
+menu.as.slide.pptx.theme.palette	Màu sắc
+menu.as.slide.pptx.transition	Chuyển tiếp

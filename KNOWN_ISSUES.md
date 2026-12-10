@@ -1,0 +1,40 @@
+# Các Giới hạn & Hạng mục Đã biết (`KNOWN_ISSUES.md`)
+
+Tài liệu liệt kê trung thực các giới hạn kỹ thuật hiện tại và những mục chưa triển khai đầy đủ để người dùng và nhóm phát triển nắm rõ (không tuyên bố quá phạm vi thực tế).
+
+---
+
+## 1. Giới hạn của Kho Tri thức Pháp luật Cục bộ (`LegalKnowledgeBase`)
+
+- Kho mặc định tích hợp sẵn 12 văn bản nền tảng cốt lõi đã được xác minh (`30/2020/NĐ-CP`, `110/2004/NĐ-CP`, `09/2010/NĐ-CP`, `02/2011/QH13`, `25/2018/QH14`, `45/2019/QH14`, `91/2015/QH13`, `80/2015/QH13`, `63/2020/QH14`, `29/2018/QH14`, `42/2013/QH13`, `61/2018/NĐ-CP`).
+- Các thông tư chuyên ngành, nghị định mới hơn hoặc văn bản của từng địa phương chưa có sẵn trong kho mặc định sẽ được gắn nhãn **Chưa xác minh** kèm thông báo *"Căn cứ pháp lý này chưa được xác minh đầy đủ."* Cơ quan có thể nạp thêm qua định dạng JSON cục bộ (`LegalKnowledgeBase::import_from_json`), hoặc tích hợp đồng bộ tự động từ nguồn chính thống (`vbpl.vn` / `vanban.chinhphu.vn`) ở giai đoạn tiếp theo.
+- GearOffice AI không thay thế ý kiến pháp lý chuyên môn hoặc trách nhiệm thẩm định của cán bộ pháp chế / người ký ban hành.
+
+---
+
+## 2. Giới hạn Tự động Phát hiện & Ẩn Dữ liệu Nhạy cảm (`privacy.rs`)
+
+- Bộ quét PII tự động (CCCD 12 số/9 số có ngữ cảnh, SĐT Việt Nam, Email, STK/MST có ngữ cảnh, dấu `MẬT`/`TỐI MẬT`/`TUYỆT MẬT`) là lớp bảo vệ kỹ thuật mang tính hỗ trợ, **không đảm bảo phát hiện 100%** mọi trường hợp dữ liệu mật diễn đạt tự do hoặc nằm trong hình ảnh scan.
+- Đối với tài liệu mật nhà nước, người dùng cần bật chế độ **Chỉ cục bộ (`LocalOnly`)** ngay từ đầu.
+
+---
+
+## 3. Chế độ `LocalOnly` (Không gửi dữ liệu ra API ngoài)
+
+- Trong chế độ `LocalOnly`, các thao tác xử lý cục bộ bằng Rust (rà soát pháp lý/thể thức Word, sửa thể thức an toàn, tra cứu kho pháp luật cục bộ, phân tích bảng tính 100.000 dòng) hoạt động tức thì mà không gửi dữ liệu ra mạng.
+- Chưa tích hợp mô hình ngôn ngữ cục bộ (Local LLM GGUF/ONNX) trong binary `GearOffice.exe` (để giữ dung lượng cài đặt gọn nhẹ); do đó yêu cầu soạn thảo sáng tạo tự do trong chế độ `LocalOnly` sẽ hiển thị thông báo rõ ràng thay vì tự ý gửi ra API bên ngoài.
+
+---
+
+## 4. Hạn chế Kiểm thử Tích hợp GPUI Headless / Upstream Fixtures
+
+- Một số test nội bộ cũ của upstream `ibis-office-shell` tham chiếu tài nguyên nội bộ không có trong workspace này (`publish/docs/resource-list.txt`, `test/editing/*`); vì vậy việc kiểm thử tự động các module mới được thực hiện trực tiếp trong `ibis-doc-service`, `ibis-office-base`, `ibis-calc`, `ibis-ooxml`, `ibis-formats` và kiểm tra biên dịch đầy đủ trên `ibis-office-app --bin GearOffice` cùng `ibis-mcp`.
+- Live streaming với máy chủ thật `api.2gear.me` phụ thuộc kết nối mạng và Access Key người dùng khi chạy ứng dụng thực tế; trong bộ test tự động ngoại tuyến, luồng multi-step Agent và parser đa định dạng được kiểm thử bằng provider mô phỏng xác định (deterministic scripted provider).
+
+---
+
+## 5. Giới hạn Hiệu năng & Triển khai Proxy
+
+- Trên Windows, stack mặc định của thread test Rust debug là 1 MB; các thao tác `FlowCommand` phức tạp trên Word cần thread stack 8 MB (khớp cấu hình `/STACK:8388608` của `crates/ibis-office-app/build.rs` cho `GearOffice.exe`). Các bài test Word trong `ai_agent_suite.rs`, `upgrade_suite.rs` và `ai_regression_suite.rs` đã cấu hình tường minh thread stack 8 MB để chạy ổn định.
+- Thay đổi phía proxy (`server/src/services/ai.service.js`, `server/src/routes/chat.routes.js`) đã được nâng cấp và kiểm thử 15/15 PASS cục bộ, hỗ trợ truyền mảng `messages` đa lượt và `runtimeContext` thẳng vào `systemInstruction` của DeepSeek; cần triển khai bản `server/` mới lên máy chủ `https://api.2gear.me` để tận dụng trọn vẹn `messages` đa lượt phía server (trong lúc chưa deploy lại server, client `GearOffice.exe` vẫn tương thích ngược đầy đủ vì đã nhúng đồng bộ `action_protocol` + OS clock + lịch sử rút gọn vào `prompt` và tự động lọc/chặn bất thường ở phía client).
+- Nếu máy chủ `api.2gear.me` phía production vẫn còn tier nào trỏ sang nhà cung cấp Google/Gemini có bật grounding, client đã đặt mặc định `grounding: false` và chặn lọc URL nội bộ `immersive_entry_chip` / `grounding-api-redirect` nhưng quản trị viên vẫn nên xác minh file `.env` trên máy chủ production đang cấu hình đúng `MODEL_*=deepseek:...`.

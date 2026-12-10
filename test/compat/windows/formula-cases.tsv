@@ -1,0 +1,59 @@
+id	formula	date1904
+percent-large-number	NUMBERVALUE("1e300"&REPT("%",160))	0
+mdy-year	NUMBERVALUE("12/31/2024")	0
+dmy-year	NUMBERVALUE("31/12/2024")	0
+mdy-dashes	NUMBERVALUE("12-31-2024")	0
+mdy-short-year	NUMBERVALUE("12/31/24")	0
+value-mdy	VALUE("1/2/2024")	0
+datevalue-mdy	DATEVALUE("1/2/2024")	0
+value-dmy	VALUE("31/12/2024")	0
+currency-decimal	NUMBERVALUE("$123.45")	0
+currency-percent	NUMBERVALUE("$123%")	0
+currency-decimal-percent	NUMBERVALUE("$123.45%")	0
+parens-decimal	NUMBERVALUE("(123.45)")	0
+parens-percent	NUMBERVALUE("(123)%")	0
+date-percent	NUMBERVALUE("2024/1/31%")	0
+time-percent	NUMBERVALUE("12:30%")	0
+sum	SUM(1,2,3)	0
+sum-array	SUM({1,2;3,4})	0
+round	ROUND(0.995,2)	0
+round-negative	ROUND(-1.005,2)	0
+sumproduct	SUMPRODUCT({1,2,3},{4,5,6})	0
+lookup	XLOOKUP(2,{1,2,3},{10,20,30})	0
+filter	TEXTJOIN("|",FALSE,FILTER({1,2,3,4},{1,0,1,0}))	0
+sort	TEXTJOIN("|",FALSE,SORT({3;1;2}))	0
+unique	TEXTJOIN("|",FALSE,UNIQUE({1;2;1}))	0
+let	LET(x,4,x*x)	0
+lambda	LAMBDA(x,x*2)(7)	0
+map	TEXTJOIN("|",FALSE,MAP({1,2,3},LAMBDA(x,x*2)))	0
+textsplit	TEXTJOIN("|",FALSE,TEXTSPLIT("a,b;c,d",",",";"))	0
+textbefore	TEXTBEFORE("a-b-c","-",-1)	0
+textafter	TEXTAFTER("a-b-c","-",-1)	0
+regex	REGEXREPLACE("abc123","[0-9]+","X")	0
+unicode	UNICODE("Đ")	0
+trim	TRIM("  văn   bản  ")	0
+length	LEN("Tiếng Việt")	0
+number-vn	NUMBERVALUE("1.234,56",",",".")	0
+number-space	NUMBERVALUE("1 234,56",","," ")	0
+number-percent	NUMBERVALUE("9%%")	0
+number-empty	NUMBERVALUE("")	0
+number-date	NUMBERVALUE("2024/1/31")	0
+number-time	NUMBERVALUE("12:30")	0
+number-currency	NUMBERVALUE("$123")	0
+number-trailing-sign	NUMBERVALUE("123-")	0
+number-empty-separators	NUMBERVALUE("123","","")	0
+number-decimal-only	NUMBERVALUE(".")	0
+number-error	NUMBERVALUE("a")	0
+number-exponent	NUMBERVALUE("1e3")	0
+number-fraction	NUMBERVALUE("1/2/2024")	0
+iferror	IFERROR(1/0,42)	0
+date-leap	DATE(2024,2,29)	0
+date-before-march	DATE(1900,3,1)	0
+eomonth	EOMONTH(DATE(2024,2,1),0)	0
+networkdays	NETWORKDAYS(DATE(2024,1,1),DATE(2024,1,7))	0
+text-vi-date	TEXT(DATE(2024,1,1),"[$-vi-VN]dddd, dd mmmm yyyy")	0
+text-vi-time	TEXT(TIME(18,30,0),"[$-42A]hh:mm AM/PM")	0
+number-decimal-bool	NUMBERVALUE(TRUE)	0
+number-parens	NUMBERVALUE("(123)")	0
+date-1904	DATE(1904,1,1)	1
+number-date-1904	NUMBERVALUE("2024/1/31")	1

@@ -1,0 +1,17 @@
+[package]
+name = "ibis-office-updater"
+description = "GearOfficeUpdater: replaces a running GearOffice with the version downloaded, and the code the app shares with it (log, paths, versions)."
+license = "AGPL-3.0-only"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+# Only std: this runs while ibisOffice is not running, and ships in its bundle.
+
+[lib]
+name = "ibis_office_updater"
+path = "src/lib.rs"
+
+[[bin]]
+name = "ibisOfficeUpdater"
+path = "src/bin/ibisOfficeUpdater.rs"
