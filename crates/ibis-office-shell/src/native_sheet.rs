@@ -45,17 +45,27 @@ use ibis_doc_model::{
 #[cfg(not(target_family = "wasm"))]
 static NEXT_NATIVE_WORKBOOK_ID: AtomicU64 = AtomicU64::new(1);
 
-/// Authoritative native runtime session attached to `SlideEditor` for eligible XLSX/XLSM files.
+/// Native workbook backend — either file-backed OOXML (`GearWorkbook`) or direct compressed
+/// OpenDocument Spreadsheet (`gear_odf::OdfWorkbook`), ZERO temp `.xlsx` conversion!
+#[cfg(not(target_family = "wasm"))]
+pub enum NativeBackend {
+    Xlsx(Arc<GearWorkbook>),
+    Ods(Arc<Mutex<gear_odf::OdfWorkbook>>),
+}
+
+/// Authoritative native runtime session attached to `SlideEditor` for eligible XLSX/XLSM/ODS files.
 #[cfg(not(target_family = "wasm"))]
 pub struct NativeWorkbookSession {
     pub workbook_id: u64,
-    pub wb: Arc<GearWorkbook>,
+    pub backend: NativeBackend,
     pub calc: Arc<GearCalcEngine>,
     /// Per-workbook live cross-sheet calculation session (GearCalc 1.2).
     pub calc_session: Mutex<CalculationSession>,
     /// Tracks which `(sheet_idx -> load_generation)` have actually been projected into the UI.
     /// Sheets NOT in this map are placeholders and MUST NEVER participate in deletion sync!
     projected_sheets: Mutex<HashMap<usize, u64>>,
+    /// Prevents duplicate background activation tasks on rapid sheet switching (§12).
+    in_flight_sheets: Mutex<HashSet<usize>>,
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -63,10 +73,29 @@ impl NativeWorkbookSession {
     pub fn new(wb: Arc<GearWorkbook>) -> Self {
         Self {
             workbook_id: NEXT_NATIVE_WORKBOOK_ID.fetch_add(1, Ordering::Relaxed),
-            wb,
+            backend: NativeBackend::Xlsx(wb),
             calc: Arc::new(GearCalcEngine::new()),
             calc_session: Mutex::new(CalculationSession::new(CalcMode::Automatic)),
             projected_sheets: Mutex::new(HashMap::new()),
+            in_flight_sheets: Mutex::new(HashSet::new()),
+        }
+    }
+
+    pub fn new_ods(odf: gear_odf::OdfWorkbook) -> Self {
+        Self {
+            workbook_id: NEXT_NATIVE_WORKBOOK_ID.fetch_add(1, Ordering::Relaxed),
+            backend: NativeBackend::Ods(Arc::new(Mutex::new(odf))),
+            calc: Arc::new(GearCalcEngine::new()),
+            calc_session: Mutex::new(CalculationSession::new(CalcMode::Automatic)),
+            projected_sheets: Mutex::new(HashMap::new()),
+            in_flight_sheets: Mutex::new(HashSet::new()),
+        }
+    }
+
+    pub fn xlsx_wb(&self) -> Option<&Arc<GearWorkbook>> {
+        match &self.backend {
+            NativeBackend::Xlsx(wb) => Some(wb),
+            NativeBackend::Ods(_) => None,
         }
     }
 
@@ -83,6 +112,27 @@ impl NativeWorkbookSession {
             .unwrap()
             .get(&sheet_idx)
             .is_some_and(|&gen_id| gen_id == current_generation)
+    }
+
+    /// Atomically checks if `sheet_idx` needs materialization and claims the in-flight slot
+    /// so rapid tab clicking NEVER spawns duplicate background activation tasks!
+    pub fn begin_sheet_materialization(&self, sheet_idx: usize) -> bool {
+        let needs = match &self.backend {
+            NativeBackend::Xlsx(wb) => wb.sheet_state(sheet_idx).is_some_and(|s| {
+                !matches!(s.loading, LoadingState::Ready)
+                    || !self.is_sheet_projected(sheet_idx, s.load_generation)
+            }),
+            NativeBackend::Ods(_) => !self.is_sheet_projected(sheet_idx, 1),
+        };
+        if !needs {
+            return false;
+        }
+        let mut inflight = self.in_flight_sheets.lock().unwrap();
+        inflight.insert(sheet_idx)
+    }
+
+    pub fn finish_sheet_materialization(&self, sheet_idx: usize) {
+        self.in_flight_sheets.lock().unwrap().remove(&sheet_idx);
     }
 }
 
@@ -493,39 +543,296 @@ pub fn build_sheet_from_native(
     }
 }
 
-/// Attempts to open a large `.ods` file (`content.xml >= 4 MiB`) via zero-DOM streaming
-/// conversion (`ibis_odf::stream_ods_file_to_xlsx`) into a temp `.xlsx` backed by
-/// `GearWorkbook` (eliminating multi-GB RAM spikes on large multi-sheet ODS workbooks!).
 #[cfg(not(target_family = "wasm"))]
-pub fn try_open_large_ods(path: &Path) -> Option<Result<crate::read_file::Loaded, String>> {
-    if !ibis_odf::is_large_ods_file(path, 4 * 1024 * 1024) {
+fn build_sheet_from_cells_and_styles(
+    styles_reg: &StyleRegistry,
+    theme: &ThemePalette,
+    cells: &[StreamedCell],
+    layout: &WorksheetLayoutMeta,
+    format_display: impl Fn(&StreamedCell) -> String,
+) -> Sheet {
+    let styles = project_styles(styles_reg, theme);
+    let style_count = styles.len();
+
+    let default_col_emu = ((layout.default_col_width_chars * 7.5).max(16.0) as i64) * EMU_PER_POINT;
+    let default_row_emu = (layout.default_row_height_pt.max(8.0).round() as i64) * EMU_PER_POINT;
+
+    let max_row = layout
+        .max_occupied_row
+        .map(|r| r as usize + 1)
+        .unwrap_or(0)
+        .max(cells.iter().map(|c| c.row as usize + 1).max().unwrap_or(0))
+        .max(100);
+    let max_col = layout
+        .max_occupied_col
+        .map(|c| c as usize + 1)
+        .unwrap_or(0)
+        .max(cells.iter().map(|c| c.col as usize + 1).max().unwrap_or(0))
+        .max(26);
+
+    let mut columns = vec![default_col_emu; max_col];
+    for (&col_idx, cm) in &layout.cols {
+        if (col_idx as usize) < columns.len() {
+            if cm.hidden {
+                columns[col_idx as usize] = 0;
+            } else if let Some(w) = cm.width_chars {
+                columns[col_idx as usize] = ((w * 7.5).max(8.0) as i64) * EMU_PER_POINT;
+            }
+        }
+    }
+
+    let mut rows = vec![default_row_emu; max_row];
+    for (&row_idx, rm) in &layout.rows {
+        if (row_idx as usize) < rows.len() {
+            if rm.hidden {
+                rows[row_idx as usize] = 0;
+            } else if let Some(h) = rm.height_pt {
+                rows[row_idx as usize] = (h.max(1.0).round() as i64) * EMU_PER_POINT;
+            }
+        }
+    }
+
+    let merges: Vec<CellRange> = layout
+        .merges
+        .iter()
+        .map(|m| CellRange {
+            first_row: m.r0,
+            first_column: m.c0,
+            last_row: m.r1,
+            last_column: m.c1,
+        })
+        .collect();
+
+    let frozen = layout
+        .freeze_pane
+        .filter(|fp| fp.frozen_rows > 0 || fp.frozen_cols > 0)
+        .map(|fp| (fp.frozen_rows, fp.frozen_cols));
+
+    let model_cells: Vec<SheetCell> = cells
+        .iter()
+        .map(|c| {
+            let (value, kind, text) = map_gear_value_with(&format_display, c, &c.typed);
+            let style = if (c.style_idx as usize) < style_count {
+                c.style_idx
+            } else {
+                0
+            };
+            SheetCell {
+                row: c.row,
+                column: c.col,
+                value,
+                text,
+                kind,
+                formula: c.formula.clone(),
+                style,
+                phonetic: None,
+                runs: None,
+            }
+        })
+        .collect();
+
+    Sheet {
+        columns,
+        rows,
+        cells: model_cells.into(),
+        styles,
+        merges,
+        frozen,
+        grid_lines: layout.show_gridlines,
+        headings: true,
+        show_ruler: true,
+        ..Sheet::default()
+    }
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn map_gear_value_with(
+    format_display: &impl Fn(&StreamedCell) -> String,
+    cell: &StreamedCell,
+    typed: &GearCellValue,
+) -> (ModelCellValue, CellKind, String) {
+    match typed {
+        GearCellValue::Blank => (ModelCellValue::Empty, CellKind::Empty, String::new()),
+        GearCellValue::EmptyString => (
+            ModelCellValue::Text(String::new()),
+            CellKind::Text,
+            String::new(),
+        ),
+        GearCellValue::Text(s) | GearCellValue::RichText(s) => (
+            ModelCellValue::Text(s.to_string()),
+            CellKind::Text,
+            s.to_string(),
+        ),
+        GearCellValue::SharedString { resolved, .. } => (
+            ModelCellValue::Text(resolved.to_string()),
+            CellKind::Text,
+            resolved.to_string(),
+        ),
+        GearCellValue::Number { value, .. } => {
+            let display = format_display(cell);
+            (ModelCellValue::Number(*value), CellKind::Number, display)
+        }
+        GearCellValue::DateSerial { serial, .. } => {
+            let display = format_display(cell);
+            (ModelCellValue::Number(*serial), CellKind::Number, display)
+        }
+        GearCellValue::Boolean(b) => (
+            ModelCellValue::Bool(*b),
+            CellKind::Boolean,
+            if *b { "TRUE" } else { "FALSE" }.to_string(),
+        ),
+        GearCellValue::Error(e) => {
+            let err = match e.as_str() {
+                "#NULL!" => ModelCellError::Null,
+                "#DIV/0!" => ModelCellError::Div0,
+                "#VALUE!" => ModelCellError::Value,
+                "#REF!" => ModelCellError::Ref,
+                "#NAME?" => ModelCellError::Name,
+                "#NUM!" => ModelCellError::Num,
+                "#N/A" => ModelCellError::NA,
+                _ => ModelCellError::Value,
+            };
+            (
+                ModelCellValue::Error(err),
+                CellKind::Error,
+                e.as_str().to_string(),
+            )
+        }
+        GearCellValue::Formula { cached, .. } => map_gear_value_with(format_display, cell, cached),
+    }
+}
+
+/// Direct Native GearODF 1.0 `.ods`/`.ots` open path (ZERO temp `.xlsx`, ZERO DOM!).
+///
+/// Streams `content.xml` into compressed run-length storage (`1,002,659` trailing empty rows =
+/// 0 allocations), projects ONLY Sheet 0 immediately, and activates Sheet 2/3/N asynchronously
+/// off the GPUI UI thread when clicked!
+#[cfg(not(target_family = "wasm"))]
+pub fn try_open_native_ods(path: &Path) -> Option<Result<crate::read_file::Loaded, String>> {
+    let ext = path.extension().and_then(|e| e.to_str())?;
+    if !(ext.eq_ignore_ascii_case("ods") || ext.eq_ignore_ascii_case("ots")) {
         return None;
     }
+
     let t0 = crate::clock::Instant::now();
-    let stem = path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("ods_import");
-    let tmp_xlsx = std::env::temp_dir().join(format!(
-        "gearoffice_ods_stream_{}_{}_{}.xlsx",
-        std::process::id(),
-        NEXT_NATIVE_WORKBOOK_ID.fetch_add(1, Ordering::Relaxed),
-        stem
-    ));
-    if let Err(e) = ibis_odf::stream_ods_file_to_xlsx(path, &tmp_xlsx) {
-        let _ = std::fs::remove_file(&tmp_xlsx);
-        log::warn!(
-            "GearOffice streaming ODS open failed for {}: {e}; falling back to legacy",
-            path.display()
-        );
+    let odf = match gear_odf::OdfWorkbook::open(path) {
+        Ok(w) => w,
+        Err(gear_odf::OdfError::Encrypted(_)) => {
+            // Encrypted ODS falls back cleanly to legacy password-decryption path
+            return None;
+        }
+        Err(e) => {
+            log::warn!(
+                "GearODF 1.0 native open skipped for {}: {e}; falling back to legacy",
+                path.display()
+            );
+            return None;
+        }
+    };
+
+    if odf.sheets.is_empty() {
         return None;
     }
-    let conv_ms = t0.elapsed().as_secs_f64() * 1000.0;
+
+    let sheet_count = odf.sheets.len();
+    let active_idx = 0usize;
+    let col_w = 64 * EMU_PER_POINT;
+    let row_h = 15 * EMU_PER_POINT;
+    let theme = ThemePalette::default();
+    let mut presentation = Presentation::empty(EmuSize::new(1, 1));
+    let mut wb_sheets = Vec::with_capacity(sheet_count);
+
+    for idx in 0..sheet_count {
+        let sh = &odf.sheets[idx];
+        let sheet = if idx == active_idx {
+            let max_r = sh.store.max_populated_row.unwrap_or(0);
+            let max_c = sh.store.max_populated_col.unwrap_or(25).max(25);
+            let cells = odf.query_sheet_viewport(idx, 0, max_r, 0, max_c);
+            build_sheet_from_cells_and_styles(
+                &odf.gear_styles,
+                &theme,
+                &cells,
+                &sh.layout,
+                |c| c.raw_value.clone(),
+            )
+        } else {
+            // Unprojected placeholder sheet — materialized asynchronously on tab click!
+            Sheet {
+                columns: vec![col_w; 26],
+                rows: vec![row_h; 100],
+                grid_lines: true,
+                headings: true,
+                show_ruler: true,
+                ..Sheet::default()
+            }
+        };
+
+        let mut slide = Slide::new(presentation.new_slide_id());
+        slide.name = Some(sh.name.clone());
+        slide.size = Some(EmuSize::new(1, 1));
+        let frame = EmuRect::new(0, 0, sheet.columns.iter().sum(), sheet.rows.iter().sum());
+        let slide_id = slide.id;
+        let shape = Shape {
+            id: presentation.new_shape_id(),
+            frame,
+            rotation: 0,
+            flip_h: false,
+            flip_v: false,
+            kind: ShapeKind::Sheet(Arc::new(sheet)),
+            floating: None,
+        };
+        slide.shapes.push(shape);
+        presentation.slides.push(slide);
+
+        let state = match sh.visibility {
+            WorksheetVisibility::Visible => SheetState::Visible,
+            WorksheetVisibility::Hidden => SheetState::Hidden,
+            WorksheetVisibility::VeryHidden => SheetState::VeryHidden,
+        };
+        wb_sheets.push(WorkbookSheet {
+            name: sh.name.clone(),
+            state,
+            slide: Some(slide_id),
+            hidden: None,
+            other: false,
+        });
+    }
+
+    presentation.workbook = Some(Arc::new(Workbook {
+        sheets: wb_sheets,
+        ..Default::default()
+    }));
+
+    let metrics = odf.metrics.clone();
+    let session = Arc::new(NativeWorkbookSession::new_ods(odf));
+    session.mark_sheet_projected(active_idx, 1);
+
+    let blank = match ibis_formats::blank_file(ibis_formats::Kind::Workbook) {
+        Ok(b) => b,
+        Err(e) => return Some(Err(e.to_string())),
+    };
+    let source = match ibis_formats::open(blank) {
+        Ok(o) => Arc::new(o.source),
+        Err(e) => return Some(Err(e.to_string())),
+    };
+
+    let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
     eprintln!(
-        "GearOffice timing: streaming ODS->XLSX (ZERO DOM) completed in {conv_ms:.1} ms for {}",
-        path.display()
+        "GearOffice timing: direct native GearODF 1.0 open (ZERO temp XLSX, ZERO DOM): {elapsed_ms:.1} ms ({} sheets, {} populated cells, {} row spans)",
+        metrics.sheet_count, metrics.total_populated_cells, metrics.total_row_spans
     );
-    try_open_native_xlsx(&tmp_xlsx)
+
+    Some(Ok(crate::read_file::Loaded {
+        presentation,
+        source,
+        password: None,
+        jtd_original: None,
+        jtd_gallery: false,
+        csv_stream: None,
+        lazy_workbook: None,
+        native_session: Some(session),
+        native_backend_active: true,
+    }))
 }
 
 /// Attempts to open an `.xlsx`/`.xlsm` workbook via the independent native `GearWorkbook`
@@ -688,6 +995,157 @@ pub fn apply_materialized_sheet_to_slide(new_sheet: Sheet, slide: &mut Slide) {
     }
 }
 
+/// Background worker: activates `sheet_idx` off the UI thread for BOTH XLSX (`GearWorkbook`)
+/// and direct native ODS (`gear_odf::OdfWorkbook`), returning `(Sheet, load_generation)`.
+#[cfg(not(target_family = "wasm"))]
+pub fn materialize_native_sheet_session_background(
+    session: &NativeWorkbookSession,
+    sheet_idx: usize,
+) -> Result<Option<(Sheet, u64)>, String> {
+    match &session.backend {
+        NativeBackend::Xlsx(wb) => materialize_native_sheet_background(wb, sheet_idx),
+        NativeBackend::Ods(odf_mu) => {
+            let odf = odf_mu.lock().map_err(|_| "ODS lock poisoned".to_string())?;
+            let Some(sh) = odf.sheets.get(sheet_idx) else {
+                return Ok(None);
+            };
+            let max_r = sh.store.max_populated_row.unwrap_or(0);
+            let max_c = sh.store.max_populated_col.unwrap_or(25).max(25);
+            let cells = odf.query_sheet_viewport(sheet_idx, 0, max_r, 0, max_c);
+            let theme = ThemePalette::default();
+            let sheet = build_sheet_from_cells_and_styles(
+                &odf.gear_styles,
+                &theme,
+                &cells,
+                &sh.layout,
+                |c| c.raw_value.clone(),
+            );
+            Ok(Some((sheet, 1)))
+        }
+    }
+}
+
+/// Lossless targeted ODS save for a `NativeBackend::Ods` session (§15).
+/// Diffs ONLY explicitly projected sheets so unprojected worksheets (e.g. unopened Sheet 3)
+/// are NEVER deleted or touched!
+#[cfg(not(target_family = "wasm"))]
+pub fn save_native_ods_session(
+    session: &NativeWorkbookSession,
+    presentation: &Presentation,
+    dst_path: &Path,
+) -> Result<(), String> {
+    let NativeBackend::Ods(ref odf_mu) = session.backend else {
+        return Err("Session is not a native ODS workbook".to_string());
+    };
+    let mut odf = odf_mu.lock().map_err(|_| "ODS lock poisoned".to_string())?;
+    let mut edits: Vec<gear_odf::OdfCellEdit> = Vec::new();
+
+    for (sheet_idx, slide) in presentation.slides.iter().enumerate() {
+        // P0 Safety Guard: NEVER diff an unprojected placeholder sheet!
+        if !session.is_sheet_projected(sheet_idx, 1) {
+            continue;
+        }
+        let Some(odf_sheet) = odf.sheets.get(sheet_idx) else {
+            continue;
+        };
+        let Some(sheet) = slide.shapes.iter().find_map(|sh| {
+            if let ShapeKind::Sheet(s) = &sh.kind {
+                Some(s)
+            } else {
+                None
+            }
+        }) else {
+            continue;
+        };
+
+        let mut seen: HashSet<(u32, u32)> = HashSet::with_capacity(sheet.cells.len());
+        for cell in sheet.cells.iter() {
+            seen.insert((cell.row, cell.column));
+            let prev = odf_sheet.store.get_cell(cell.row, cell.column);
+            let same = match &prev {
+                Some((prev_val, prev_f, _)) => {
+                    let f_same = prev_f.as_deref() == cell.formula.as_deref();
+                    let v_same = match (prev_val, &cell.value) {
+                        (
+                            gear_odf::OdfCellValue::Number { value: a, .. }
+                            | gear_odf::OdfCellValue::Percentage { value: a, .. }
+                            | gear_odf::OdfCellValue::Currency { value: a, .. },
+                            ModelCellValue::Number(b),
+                        ) => a.to_bits() == b.to_bits(),
+                        (gear_odf::OdfCellValue::Boolean(a), ModelCellValue::Bool(b)) => a == b,
+                        (gear_odf::OdfCellValue::Text(a), ModelCellValue::Text(b)) => {
+                            a.as_ref() == b.as_str()
+                        }
+                        (gear_odf::OdfCellValue::Date { iso, .. }, _) => {
+                            iso.as_ref() == cell.text.as_str()
+                        }
+                        _ => prev_val.raw_display_string() == cell.text,
+                    };
+                    f_same && v_same
+                }
+                None => {
+                    cell.formula.is_none()
+                        && cell.text.is_empty()
+                        && matches!(cell.value, ModelCellValue::Empty)
+                }
+            };
+            if same {
+                continue;
+            }
+            let new_val = match &cell.value {
+                ModelCellValue::Empty => gear_odf::OdfCellValue::Blank,
+                ModelCellValue::Number(n) => gear_odf::OdfCellValue::Number {
+                    raw: Arc::from(n.to_string()),
+                    value: *n,
+                },
+                ModelCellValue::Bool(b) => gear_odf::OdfCellValue::Boolean(*b),
+                ModelCellValue::Error(_) => gear_odf::OdfCellValue::Error(Arc::from(cell.text.as_str())),
+                ModelCellValue::Text(s) => gear_odf::OdfCellValue::Text(Arc::from(s.as_str())),
+            };
+            edits.push(gear_odf::OdfCellEdit {
+                sheet_index: sheet_idx,
+                row: cell.row,
+                col: cell.column,
+                value: new_val,
+                formula: cell.formula.clone(),
+            });
+        }
+
+        // Deletions ONLY on explicitly projected sheets
+        if let Some(max_r) = odf_sheet.store.max_populated_row {
+            let max_c = odf_sheet.store.max_populated_col.unwrap_or(0);
+            for prev_cell in odf.query_sheet_viewport(sheet_idx, 0, max_r, 0, max_c) {
+                if !seen.contains(&(prev_cell.row, prev_cell.col)) {
+                    edits.push(gear_odf::OdfCellEdit {
+                        sheet_index: sheet_idx,
+                        row: prev_cell.row,
+                        col: prev_cell.col,
+                        value: gear_odf::OdfCellValue::Blank,
+                        formula: None,
+                    });
+                }
+            }
+        }
+    }
+
+    let src_path = odf.source_path.clone();
+    gear_odf::patch_ods_cells_lossless(&src_path, dst_path, &edits).map_err(|e| e.to_string())?;
+
+    // Sync committed edits back into in-memory compressed ODF store & rebind source_path
+    for e in &edits {
+        if let Some(sh) = odf.sheets.get_mut(e.sheet_index) {
+            let _ = sh.store.set_cell(
+                e.row,
+                e.col,
+                e.value.clone(),
+                e.formula.as_deref().map(Arc::from),
+            );
+        }
+    }
+    odf.source_path = dst_path.to_path_buf();
+    Ok(())
+}
+
 /// Background worker: activates `sheet_idx` off the UI thread and returns `(Sheet, load_generation)`.
 #[cfg(not(target_family = "wasm"))]
 pub fn materialize_native_sheet_background(
@@ -720,7 +1178,9 @@ pub fn sync_and_recalc_native_session(
     session: &NativeWorkbookSession,
     presentation: &Presentation,
 ) -> Result<(), String> {
-    let wb = &session.wb;
+    let Some(wb) = session.xlsx_wb() else {
+        return Ok(());
+    };
     for (sheet_idx, slide) in presentation.slides.iter().enumerate() {
         let Some(snap) = wb.sheet_state(sheet_idx) else {
             continue;

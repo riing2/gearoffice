@@ -3543,25 +3543,24 @@ impl SlideEditor {
 
     pub fn select_slide(&mut self, slide: SlideId, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(index) = self.presentation().slide_index(slide) {
-            // P0 Async Sheet Switch (§17-18): NEVER parse worksheets synchronously on the UI thread!
-            // Schedule background materialization with stale-slide guard and notify GPUI when ready.
+            // P0 Async Sheet Switch (§12 / §17-18): NEVER parse worksheets synchronously on the UI thread!
+            // Schedule background materialization with duplicate-task & stale-workbook guards.
             #[cfg(not(target_family = "wasm"))]
             if let Some(session) = self.native_session.clone() {
-                let wb = std::sync::Arc::clone(&session.wb);
                 let expected_wb_id = session.workbook_id;
-                let needs_load = wb
-                    .sheet_state(index)
-                    .is_some_and(|s| {
-                        !matches!(s.loading, gear_spreadsheet::LoadingState::Ready)
-                            || !session.is_sheet_projected(index, s.load_generation)
-                    });
-                if needs_load {
+                if session.begin_sheet_materialization(index) {
                     let target_slide = slide;
+                    let session_bg = std::sync::Arc::clone(&session);
                     cx.spawn_in(window, async move |this, cx| {
                         let res = cx
                             .background_executor()
                             .spawn(async move {
-                                crate::native_sheet::materialize_native_sheet_background(&wb, index)
+                                let out = crate::native_sheet::materialize_native_sheet_session_background(
+                                    &session_bg,
+                                    index,
+                                );
+                                session_bg.finish_sheet_materialization(index);
+                                out
                             })
                             .await;
                         match res {

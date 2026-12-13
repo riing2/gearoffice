@@ -2997,6 +2997,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "gear-odf"
+version = "0.8.0"
+dependencies = [
+ "crc32fast",
+ "flate2",
+ "gear-core",
+ "gear-ooxml",
+ "gear-spreadsheet",
+]
+
+[[package]]
 name = "gear-ooxml"
 version = "0.8.0"
 dependencies = [
@@ -4638,6 +4649,7 @@ dependencies = [
  "gear-ai-ui",
  "gear-ai-writer",
  "gear-calc",
+ "gear-odf",
  "gear-spreadsheet",
  "getrandom 0.3.4",
  "gpui-android",

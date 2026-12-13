@@ -1,0 +1,13 @@
+[package]
+name = "gear-odf"
+version.workspace = true
+edition.workspace = true
+publish = false
+description = "GearODF 1.0 — Independent Native OpenDocument Spreadsheet Engine (ZERO ibis-* dependencies)"
+
+[dependencies]
+gear-core = { workspace = true }
+gear-ooxml = { workspace = true }
+gear-spreadsheet = { workspace = true }
+flate2 = "1"
+crc32fast = "1"

@@ -337,40 +337,73 @@ impl SlideEditor {
         if self.is_modify_locked() && self.path.as_deref().is_some_and(|own| same_file(own, &path)) {
             return Err(crate::i18n::text("file.modify-locked-no-overwrite").to_string());
         }
-        // GearSpreadsheet 1.2 + GearCalc 1.1 Native Streaming Lossless Save path (P0 projection-safe!).
+        // GearSpreadsheet 2.0 + GearODF 1.0 Native Streaming Lossless Save path (P0 projection-safe!).
         if let Some(session) = self.native_session.clone() {
-            let is_native_xlsx = path
-                .extension()
-                .and_then(|e| e.to_str())
-                .is_some_and(|e| e.eq_ignore_ascii_case("xlsx") || e.eq_ignore_ascii_case("xlsm"));
-            if is_native_xlsx && self.protection_password.is_none() {
-                let pres = self.presentation_for_save();
-                crate::native_sheet::sync_and_recalc_native_session(&session, &pres)?;
-                let mode = if self.path.as_deref() == Some(path.as_path()) {
-                    gear_spreadsheet::SaveMode::InPlace
-                } else {
-                    gear_spreadsheet::SaveMode::SaveAsRebind
-                };
-                let stats = session
-                    .wb
-                    .save_lossless_with_mode(&path, mode)
-                    .map_err(|e| crate::i18n::format("file.cannot-write", &[("path", &path.display()), ("error", &e)]))?;
-                let name: SharedString = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default().into();
-                window.set_window_title(&format!("{name} - {}", crate::product::NAME));
-                self.file_name = Some(name);
-                self.recent_files = crate::recent_files::add(&path);
-                self.set_file_path(Some(path.clone()));
-                self.opened_from_legacy = false;
-                self.watch.known = crate::file_watch::DiskStamp::stat(&path);
-                self.watch.asked = None;
-                // P0 Save Integrity (§24): NEVER mark clean if newer mutations arrived during save!
-                if !stats.still_dirty_after_save {
-                    self.document.mark_clean();
+            let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+            let is_native_xlsx = ext.eq_ignore_ascii_case("xlsx") || ext.eq_ignore_ascii_case("xlsm");
+            let is_native_ods = ext.eq_ignore_ascii_case("ods") || ext.eq_ignore_ascii_case("ots");
+
+            match &session.backend {
+                crate::native_sheet::NativeBackend::Xlsx(wb) if is_native_xlsx && self.protection_password.is_none() => {
+                    let pres = self.presentation_for_save();
+                    crate::native_sheet::sync_and_recalc_native_session(&session, &pres)?;
+                    let mode = if self.path.as_deref() == Some(path.as_path()) {
+                        gear_spreadsheet::SaveMode::InPlace
+                    } else {
+                        gear_spreadsheet::SaveMode::SaveAsRebind
+                    };
+                    let stats = wb
+                        .save_lossless_with_mode(&path, mode)
+                        .map_err(|e| crate::i18n::format("file.cannot-write", &[("path", &path.display()), ("error", &e)]))?;
+                    let name: SharedString = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default().into();
+                    window.set_window_title(&format!("{name} - {}", crate::product::NAME));
+                    self.file_name = Some(name);
+                    self.recent_files = crate::recent_files::add(&path);
+                    self.set_file_path(Some(path.clone()));
+                    self.opened_from_legacy = false;
+                    self.watch.known = crate::file_watch::DiskStamp::stat(&path);
+                    self.watch.asked = None;
+                    // P0 Save Integrity (§24): NEVER mark clean if newer mutations arrived during save!
+                    if !stats.still_dirty_after_save {
+                        self.document.mark_clean();
+                    }
+                    self.last_autorecover_ms = crate::clock::unix_millis();
+                    self.cleanup_active_autorecover_file();
+                    self.is_recovered = false;
+                    return Ok(());
                 }
-                self.last_autorecover_ms = crate::clock::unix_millis();
-                self.cleanup_active_autorecover_file();
-                self.is_recovered = false;
-                return Ok(());
+                crate::native_sheet::NativeBackend::Ods(_) => {
+                    if is_native_ods && self.protection_password.is_none() {
+                        let pres = self.presentation_for_save();
+                        crate::native_sheet::save_native_ods_session(&session, &pres, &path)
+                            .map_err(|e| crate::i18n::format("file.cannot-write", &[("path", &path.display()), ("error", &e)]))?;
+                        let name: SharedString = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default().into();
+                        window.set_window_title(&format!("{name} - {}", crate::product::NAME));
+                        self.file_name = Some(name);
+                        self.recent_files = crate::recent_files::add(&path);
+                        self.set_file_path(Some(path.clone()));
+                        self.opened_from_legacy = false;
+                        self.watch.known = crate::file_watch::DiskStamp::stat(&path);
+                        self.watch.asked = None;
+                        self.document.mark_clean();
+                        self.last_autorecover_ms = crate::clock::unix_millis();
+                        self.cleanup_active_autorecover_file();
+                        self.is_recovered = false;
+                        return Ok(());
+                    }
+                    // P0 Guard (§15): NEVER fall through to blank legacy `source.save()` for native ODS!
+                    return Err(format!(
+                        "Native GearODF save supports lossless .ods/.ots directly (target '.{ext}' blocked to prevent data loss on unloaded sheets)."
+                    ));
+                }
+                _ => {
+                    // P0 Guard: NEVER fall through to blank legacy `source.save()` for native XLSX!
+                    if self.protection_password.is_none() {
+                        return Err(format!(
+                            "Native GearSpreadsheet save supports lossless .xlsx/.xlsm directly (target '.{ext}' blocked to prevent data loss on unloaded sheets)."
+                        ));
+                    }
+                }
             }
         }
         let source = self.source.clone().ok_or(crate::i18n::text("_shell.saving-new-documents-is-not-yet-supported").to_string())?;

@@ -69,7 +69,7 @@ fn read_file_unguarded(path: &std::path::Path, password: Option<&str>) -> Result
         if let Some(native_res) = crate::native_sheet::try_open_native_xlsx(path) {
             return native_res;
         }
-        if let Some(ods_res) = crate::native_sheet::try_open_large_ods(path) {
+        if let Some(ods_res) = crate::native_sheet::try_open_native_ods(path) {
             return ods_res;
         }
     }

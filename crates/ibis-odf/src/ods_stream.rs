@@ -194,11 +194,22 @@ fn clean_ods_formula(raw: &str) -> String {
         .or_else(|| raw.strip_prefix("oooc:="))
         .or_else(|| raw.strip_prefix('='))
         .unwrap_or(raw);
-    // Basic OpenFormula `[.A1:.B2]` -> `A1:B2` cleanup
+    // Quote-aware OpenFormula `[.A1:.B2]` -> `A1:B2` and `;` -> `,` (NEVER mutates string literals!)
     let mut out = String::with_capacity(s.len());
     let mut chars = s.chars().peekable();
+    let mut in_string = false;
     while let Some(ch) = chars.next() {
-        if ch == '[' {
+        if ch == '"' {
+            out.push(ch);
+            if in_string && chars.peek() == Some(&'"') {
+                // Escaped double quote inside string literal
+                out.push(chars.next().unwrap());
+            } else {
+                in_string = !in_string;
+            }
+        } else if in_string {
+            out.push(ch);
+        } else if ch == '[' {
             let mut inner = String::new();
             for c2 in chars.by_ref() {
                 if c2 == ']' {
@@ -421,9 +432,17 @@ pub fn stream_ods_file_to_xlsx(ods_path: &Path, output_xlsx: &Path) -> Result<us
                         if is_empty {
                             // Empty `<table:table-cell .../>` — only emit if it has value/formula!
                             if !cell_value_type.is_empty() || cell_formula.is_some() {
+                                let end_col = col_idx
+                                    .checked_add(cell_repeat)
+                                    .ok_or_else(|| Error::new("ODS column repeat overflow"))?;
+                                if end_col > 16_384 {
+                                    return Err(Error::new(format!(
+                                        "ODS populated cell repeat ({cell_repeat} at col {col_idx}) exceeds 16,384-column limit"
+                                    )));
+                                }
                                 emit_cell_to_row(
                                     col_idx,
-                                    cell_repeat.min(256),
+                                    cell_repeat,
                                     &cell_value_type,
                                     &cell_num_val,
                                     cell_str_attr.as_deref(),
@@ -457,7 +476,12 @@ pub fn stream_ods_file_to_xlsx(ods_path: &Path, output_xlsx: &Path) -> Result<us
                                 break;
                             }
                         }
-                        for _ in 0..cnt.min(64) {
+                        if cell_text.len().saturating_add(cnt) > 32_767 {
+                            return Err(Error::new(format!(
+                                "ODS whitespace repeat ({cnt}) exceeds 32,767-character cell text limit"
+                            )));
+                        }
+                        for _ in 0..cnt {
                             cell_text.push(' ');
                         }
                     }
@@ -480,9 +504,17 @@ pub fn stream_ods_file_to_xlsx(ods_path: &Path, output_xlsx: &Path) -> Result<us
                             || cell_formula.is_some()
                             || !cell_text.is_empty();
                         if has_content {
+                            let end_col = col_idx
+                                .checked_add(cell_repeat)
+                                .ok_or_else(|| Error::new("ODS column repeat overflow"))?;
+                            if end_col > 16_384 {
+                                return Err(Error::new(format!(
+                                    "ODS populated cell repeat ({cell_repeat} at col {col_idx}) exceeds 16,384-column limit"
+                                )));
+                            }
                             emit_cell_to_row(
                                 col_idx,
-                                cell_repeat.min(256),
+                                cell_repeat,
                                 &cell_value_type,
                                 &cell_num_val,
                                 cell_str_attr.as_deref(),
@@ -510,9 +542,24 @@ pub fn stream_ods_file_to_xlsx(ods_path: &Path, output_xlsx: &Path) -> Result<us
                     "table-row" if in_row => {
                         in_row = false;
                         if !row_cells_buf.is_empty() {
-                            // Cap pathological non-empty row repeats; trailing empty rows already skipped!
-                            let emit_reps = row_repeat.min(2048);
-                            for k in 0..emit_reps {
+                            let end_row = row_idx
+                                .checked_add(row_repeat)
+                                .ok_or_else(|| Error::new("ODS row repeat overflow"))?;
+                            if end_row > 1_048_576 {
+                                return Err(Error::new(format!(
+                                    "ODS populated row repeat ({row_repeat} at row {row_idx}) exceeds 1,048,576-row limit"
+                                )));
+                            }
+                            // Guard against pathological XML bomb expansion in XLSX fallback
+                            const MAX_EXPANDED_CELLS_PER_ROW_REPEAT: u64 = 2_000_000;
+                            let expanded = (row_repeat as u64).saturating_mul(row_cells_buf.len() as u64);
+                            if expanded > MAX_EXPANDED_CELLS_PER_ROW_REPEAT {
+                                return Err(Error::new(format!(
+                                    "ODS populated row repeat ({row_repeat} x {} cells = {expanded}) exceeds safe streaming expansion limit; use native GearODF compressed storage",
+                                    row_cells_buf.len()
+                                )));
+                            }
+                            for k in 0..row_repeat {
                                 let r1 = row_idx + k + 1;
                                 let _ = write!(sheet_buf, "<row r=\"{r1}\">");
                                 for (c_idx, body) in &row_cells_buf {

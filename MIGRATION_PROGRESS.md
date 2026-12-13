@@ -3,7 +3,7 @@
 **Last Updated:** 2026-12-13  
 **Release Target Verified:** `x86_64-pc-windows-msvc` (`ibis-office-app` / `GearOffice.exe`)  
 **AGPL-3.0-only Crates Linked into Default Release `GearOffice.exe`:** **22** *(reduced from **27** baseline; **-5** AGPL crates removed from Release binary; **-21** total crates linked: `602 -> 581` normal+build / `681 -> 660` deduplicated SBOM)*  
-**Independent GearOffice Workspace Crates:** **7** (`crates/gear-core`, `crates/gear-ai`, `crates/gear-ooxml` 1.1, `crates/gear-spreadsheet` 1.2, `crates/gear-calc` 1.2, `crates/gear-model-primitives` 1.0, `crates/gear-writer-model` 1.0 — all `publish = false`, **0 `ibis-*` direct/transitive dependencies**, zero unapproved license claims) + standalone `server/` (100% independent).
+**Independent GearOffice Workspace Crates:** **8** (`crates/gear-core`, `crates/gear-ai`, `crates/gear-ooxml` 1.1, `crates/gear-odf` 1.0, `crates/gear-spreadsheet` 2.0, `crates/gear-calc` 1.2, `crates/gear-model-primitives` 1.0, `crates/gear-writer-model` 1.0 — all `publish = false`, **0 `ibis-*` direct/transitive dependencies**, zero unapproved license claims) + standalone `server/` (100% independent).
 
 ---
 
@@ -29,7 +29,7 @@
 | `ibis-calc` | `gear-calc` 1.2 (`CalculationSession`) | DERIVATIVE | **IMPLEMENTING (PROD XLSX)** | Live cross-sheet `CalculationSession`, binary `XLOOKUP`, `NA()`, 48+ fns | `gear_calc_accuracy_lab` **4/4 PASS** (0 `ibis-*`) | `AGPL-3.0-only` | Expand function coverage + dynamic arrays |
 | `ibis-doc-model` | `gear-model-primitives` 1.0 + `gear-writer-model` 1.0 | DERIVATIVE | **IMPLEMENTING** | Exact EMU/Twip/HalfPoint + flow-based Word model + lossless `.docm` slice | `gear_writer_model_suite` **3/3 PASS** (0 `ibis-*`) | `AGPL-3.0-only` | Layout/renderer integration + PPTX model |
 | `ibis-formats` | `gear-formats` | DERIVATIVE | **IMPLEMENTING** *(Phase B: 5 upstream `sounds/ibis/*.ogg` replaced by independent DSP synthesis)* | All 18 transition WAVs PASS | `transition_sounds` **1/1 PASS**, `spreadsheet_multisheet_fill_suite` **5/5 PASS** | `AGPL-3.0-only` | Phase F–G clean-room OOXML readers/writers |
-| `ibis-odf` | Optional feature / `gear-odf` | UPSTREAM | **NOT STARTED** | — | — | `AGPL-3.0-only` | Phase G |
+| `ibis-odf` | `gear-odf` 1.0 (direct ODS/OTS native engine) | UPSTREAM | **IMPLEMENTING (PROD ODS)** | Direct streaming ODS open (`246 ms` / 508k cells), compressed repeated spans, lossless ODS save | `gear_odf_suite` **2/2 PASS** (0 `ibis-*`) | `AGPL-3.0-only` | Retain `ibis-odf` for ODT/ODP & encrypted ODS fallback |
 | `ibis-emf` | `gear-metafile` | UPSTREAM | **NOT STARTED** | — | — | `AGPL-3.0-only` | Phase G |
 | `ibis-eot` | Clean-room W3C EOT unpacker | UPSTREAM | **NOT STARTED** | — | — | `AGPL-3.0-only` | Phase G |
 | `ibis-office-render` | `gear-render` | DERIVATIVE | **NOT STARTED** | Vietnamese NFD line-break fixed | `line_break` **5/5 PASS** | `AGPL-3.0-only` | Phase G |

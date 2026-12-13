@@ -13,6 +13,7 @@ gear-ai-ui.workspace = true
 gear-ai-writer.workspace = true
 gear-ai-spreadsheet.workspace = true
 gear-spreadsheet.workspace = true
+gear-odf.workspace = true
 gear-calc.workspace = true
 ibis-xdw = { workspace = true, optional = true }
 ibis-calc.workspace = true
