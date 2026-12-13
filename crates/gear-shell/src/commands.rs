@@ -33,6 +33,13 @@ pub enum CommandAvailability {
     Disabled { reason: String },
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ShortcutInputContext {
+    pub modal_dialog_open: bool,
+    pub in_text_input: bool,
+    pub ime_composing: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CommandRouteOutcome {
     Dispatched {
@@ -222,5 +229,37 @@ impl CommandRouter {
         let mut list: Vec<&CommandDescriptor> = self.commands.values().collect();
         list.sort_by_key(|d| d.id);
         list
+    }
+
+    /// Unified keyboard shortcut resolver across Writer, Spreadsheet, Presentation, and PDF (§17).
+    /// Respects modal dialogs, active Vietnamese/CJK IME composition, and inline text focus while
+    /// guaranteeing `Ctrl+S` / `Ctrl+Shift+S` always route to the active document session.
+    pub fn dispatch_keyboard_shortcut(
+        &self,
+        key: &str,
+        ctrl_or_cmd: bool,
+        shift: bool,
+        alt: bool,
+        active_domain: DocumentDomain,
+        session_editable: bool,
+        ctx: ShortcutInputContext,
+    ) -> Option<CommandRouteOutcome> {
+        if ctx.modal_dialog_open || ctx.ime_composing {
+            return None;
+        }
+        let k = key.to_ascii_lowercase();
+        let command_id = if ctrl_or_cmd && !alt {
+            match k.as_str() {
+                "s" if shift => Some("file.save_as"),
+                "s" => Some("file.save"),
+                "z" if !ctx.in_text_input && shift => Some("edit.redo"),
+                "z" if !ctx.in_text_input => Some("edit.undo"),
+                "y" if !ctx.in_text_input && !shift => Some("edit.redo"),
+                _ => None,
+            }
+        } else {
+            None
+        }?;
+        Some(self.route(command_id, active_domain, session_editable))
     }
 }

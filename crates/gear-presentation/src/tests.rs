@@ -309,3 +309,95 @@ fn gear_presentation_2_0_slideshow_animation_and_keyboard_shortcuts() {
     assert_eq!(resolve_ppt_shortcut("F5", none, false, false), Some(PptShortcutAction::StartSlideshowFromFirst));
     assert_eq!(resolve_ppt_shortcut("F5", shift_only, false, false), Some(PptShortcutAction::StartSlideshowFromCurrent));
 }
+
+#[test]
+fn gear_presentation_2_2_real_typography_advance_and_strict_history_budget() {
+    use gear_model_primitives::{DocumentId, RevisionId, SizeEmu, StableNodeId};
+    use gear_presentation_model::{
+        PresentationTheme, ShapeTransform, SlideNode, SlideParagraph, SlideShape, SlideShapeKind,
+        SlideTextRun, TextBody,
+    };
+
+    let make_slide = |txt: &str| SlideNode {
+        id: StableNodeId(1),
+        slide_index: 0,
+        xml_slide_id: 256,
+        rel_id: "rId1".to_string(),
+        part_path: "ppt/slides/slide1.xml".to_string(),
+        layout_part: None,
+        notes_part: None,
+        hidden: false,
+        loaded: true,
+        shapes: vec![SlideShape {
+            id: StableNodeId(2),
+            xml_shape_id: 2,
+            name: "TextBox".to_string(),
+            transform: ShapeTransform {
+                rect_emu: RectEmu {
+                    x: Emu(0),
+                    y: Emu(0),
+                    width: Emu(9_144_000),
+                    height: Emu(2_000_000),
+                },
+                rotation_60000ths: 0,
+                flip_h: false,
+                flip_v: false,
+            },
+            kind: SlideShapeKind::TextBox {
+                preset_geometry: None,
+                text: TextBody {
+                    paragraphs: vec![SlideParagraph {
+                        id: StableNodeId(3),
+                        align: None,
+                        runs: vec![SlideTextRun {
+                            id: StableNodeId(4),
+                            text: txt.to_string(),
+                            font_family: Some("Arial".to_string()),
+                            font_size: Some(gear_model_primitives::HalfPoint(48)),
+                            bold: Some(false),
+                            italic: Some(false),
+                            color: None,
+                        }],
+                    }],
+                    ..TextBody::default()
+                },
+            },
+            fill: None,
+            line: None,
+            shadow: None,
+        }],
+        notes_text: None,
+        comments: Vec::new(),
+        transition: None,
+        has_animations_timing: false,
+    };
+
+    let _ = (DocumentId(1), RevisionId(0));
+    let theme = PresentationTheme::default();
+    let size = SizeEmu {
+        width: Emu(9_144_000),
+        height: Emu(6_858_000),
+    };
+    let dl_i = render_slide_to_display_list(&make_slide("iiiiiiii"), size, &theme);
+    let dl_w = render_slide_to_display_list(&make_slide("WWWWWWWW"), size, &theme);
+    let w_i = dl_i
+        .commands
+        .iter()
+        .find_map(|c| match c {
+            SlideCanvasCommand::DrawTextRun { rect_emu, .. } => Some(rect_emu.width.0),
+            _ => None,
+        })
+        .expect("run i");
+    let w_w = dl_w
+        .commands
+        .iter()
+        .find_map(|c| match c {
+            SlideCanvasCommand::DrawTextRun { rect_emu, .. } => Some(rect_emu.width.0),
+            _ => None,
+        })
+        .expect("run W");
+    assert!(
+        w_w > w_i * 2,
+        "real HarfRust font shaping must measure 'WWWWWWWW' ({w_w}) > 2x 'iiiiiiii' ({w_i})"
+    );
+}

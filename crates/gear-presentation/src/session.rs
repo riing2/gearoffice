@@ -309,6 +309,22 @@ impl NativePresentationSession {
         }
     }
 
+    /// Strict pre-allocation budget check (§4): rejects any single transaction exceeding the
+    /// total history byte budget BEFORE mutating the model so the document never diverges from history.
+    fn check_history_budget(&self, estimated_bytes: usize) -> Result<(), PresentationFormatError> {
+        if estimated_bytes > self.max_history_bytes {
+            return Err(PresentationFormatError::ValidationFailed(format!(
+                "transaction size ({estimated_bytes} bytes) exceeds history memory budget ({} bytes)",
+                self.max_history_bytes
+            )));
+        }
+        Ok(())
+    }
+
+    pub fn set_max_history_bytes(&mut self, max_bytes: usize) {
+        self.max_history_bytes = max_bytes.max(1024);
+    }
+
     fn record_transaction(&mut self, tx: ReversibleTransaction) {
         if let Some(d) = self.saved_undo_depth
             && self.undo_stack.len() < d
@@ -423,8 +439,9 @@ impl NativePresentationSession {
                     run_index,
                     new_text: old_text,
                 };
-                self.apply_mutation_to_model(slide_index, &forward)?;
                 let estimated_bytes = ReversibleTransaction::estimate(&forward, &inverse);
+                self.check_history_budget(estimated_bytes)?;
+                self.apply_mutation_to_model(slide_index, &forward)?;
                 self.record_transaction(ReversibleTransaction {
                     slide_index,
                     forward,
@@ -463,8 +480,9 @@ impl NativePresentationSession {
                     xml_shape_id,
                     rect_emu: old_rect,
                 };
-                self.apply_mutation_to_model(slide_index, &forward)?;
                 let estimated_bytes = ReversibleTransaction::estimate(&forward, &inverse);
+                self.check_history_budget(estimated_bytes)?;
+                self.apply_mutation_to_model(slide_index, &forward)?;
                 self.record_transaction(ReversibleTransaction {
                     slide_index,
                     forward,
@@ -503,8 +521,9 @@ impl NativePresentationSession {
                     xml_shape_id,
                     rotation_60000ths: old_rot,
                 };
-                self.apply_mutation_to_model(slide_index, &forward)?;
                 let estimated_bytes = ReversibleTransaction::estimate(&forward, &inverse);
+                self.check_history_budget(estimated_bytes)?;
+                self.apply_mutation_to_model(slide_index, &forward)?;
                 self.record_transaction(ReversibleTransaction {
                     slide_index,
                     forward,

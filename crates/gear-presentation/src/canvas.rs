@@ -7,13 +7,25 @@
 //!   vertical anchoring Top/Middle/Bottom) — NEVER assigning the same shape rectangle to every run!
 //! - Applies active `SlideshowSession` animation opacity & motion-path offsets to actual rendered commands!
 
-use gear_model_primitives::{ColorSpec, Emu, RectEmu, RgbColor, SizeEmu};
+use std::sync::OnceLock;
+
+use gear_model_primitives::{ColorSpec, Emu, HalfPoint, RectEmu, RgbColor, SizeEmu};
 use gear_presentation_model::{
     ImageCrop, PresentationTheme, ShapeFill, ShapeTransform, SlideNode, SlideShape,
     SlideShapeKind, TextAnchor, TextBody,
 };
+use gear_typography::{
+    FontDatabase, FontDescriptor, FontStyle, FontWeight, ShapedGlyph, ShapingEngine,
+    TextDirection, WordSpacingProps,
+};
 
 use crate::slideshow::{AnimationEffectKind, SlideshowSession};
+
+/// Lazily initialized system font database (NEVER initialized at GearOffice Home startup!).
+fn shared_font_db() -> &'static FontDatabase {
+    static DB: OnceLock<FontDatabase> = OnceLock::new();
+    DB.get_or_init(FontDatabase::load_system)
+}
 
 /// Standard OOXML default text body insets (91440 EMU = 0.1 in horizontal, 45720 EMU = 0.05 in vertical).
 const DEFAULT_INSET_LR_EMU: i64 = 91_440;
@@ -41,7 +53,7 @@ pub enum SlideCanvasCommand {
         stroke_width_emu: i64,
         rgba: [u8; 4],
     },
-    /// Positioned text run with exact laid-out EMU rect and baseline (NOT shared shape rect!).
+    /// Positioned text run with exact HarfRust-shaped EMU geometry, baseline, and glyph positions (§3).
     DrawTextRun {
         xml_shape_id: u32,
         paragraph_index: usize,
@@ -54,6 +66,7 @@ pub enum SlideCanvasCommand {
         bold: bool,
         italic: bool,
         rgba: [u8; 4],
+        glyphs: Vec<ShapedGlyph>,
     },
     DrawPicture {
         xml_shape_id: u32,
@@ -122,20 +135,24 @@ fn emit_text_body(
     let inner_w = (shape_rect.width.0 - 2 * DEFAULT_INSET_LR_EMU).max(12_700);
     let inner_h = (shape_rect.height.0 - 2 * DEFAULT_INSET_TB_EMU).max(12_700);
 
-    // Measure each paragraph's line height & total width first for vertical anchoring & alignment.
+    let shaper = ShapingEngine::new(shared_font_db());
+    let spacing = WordSpacingProps::default();
+
     struct LaidPara {
         para_idx: usize,
         align: Option<String>,
         line_h_emu: i64,
         ascent_emu: i64,
         total_w_emu: i64,
-        runs: Vec<(usize, String, String, u16, bool, bool, [u8; 4], i64)>,
+        runs: Vec<(usize, String, String, u16, bool, bool, [u8; 4], i64, Vec<ShapedGlyph>)>,
     }
 
     let mut laid = Vec::with_capacity(body.paragraphs.len());
     let mut total_text_h = 0i64;
     for (pi, para) in body.paragraphs.iter().enumerate() {
         let mut max_half_pt = 36u16; // 18 pt default PowerPoint body
+        let mut max_ascent_emu = 0i64;
+        let mut max_line_h_emu = 0i64;
         let mut run_entries = Vec::new();
         let mut para_w = 0i64;
         for (ri, run) in para.runs.iter().enumerate() {
@@ -148,37 +165,61 @@ fn emit_text_body(
                 .font_family
                 .clone()
                 .unwrap_or_else(|| default_font.clone());
+            let bold = run.bold.unwrap_or(false);
+            let italic = run.italic.unwrap_or(false);
             let rgba = run
                 .color
                 .as_ref()
                 .map(|c| resolve_color(c, theme, 100_000))
                 .unwrap_or([0, 0, 0, 255]);
-            // Character-count metric advance (~0.52 em average width per grapheme, clamped to inner_w).
-            let char_count = run.text.chars().count() as i64;
-            let em_emu = (half_pt as i64) * EMU_PER_HALF_PT;
-            let run_w = ((char_count * em_emu * 52) / 100).max(em_emu / 2).min(inner_w);
-            para_w = (para_w + run_w).min(inner_w);
+
+            // Real HarfRust OpenType shaping (exact glyph advances, kerning, ligatures, Vietnamese marks!).
+            let mut desc = FontDescriptor::new(font_family.clone());
+            desc.weight = if bold { FontWeight::BOLD } else { FontWeight::NORMAL };
+            desc.style = if italic { FontStyle::Italic } else { FontStyle::Normal };
+            let shaped = shaper.shape_run(
+                &run.text,
+                &desc,
+                HalfPoint(half_pt as u32),
+                TextDirection::Ltr,
+                &spacing,
+            );
+            let run_w = shaped.total_advance_emu.0.max(1);
+            if let Some(m) = shaped.line_metrics {
+                max_ascent_emu = max_ascent_emu.max(m.baseline_emu.0);
+                max_line_h_emu = max_line_h_emu.max(m.single_line_height_emu.0);
+            }
+            para_w += run_w;
             run_entries.push((
                 ri,
                 run.text.clone(),
                 font_family,
                 half_pt,
-                run.bold.unwrap_or(false),
-                run.italic.unwrap_or(false),
+                bold,
+                italic,
                 rgba,
                 run_w,
+                shaped.glyphs,
             ));
         }
         let em_emu = (max_half_pt as i64) * EMU_PER_HALF_PT;
-        let line_h_emu = (em_emu * 120) / 100;
-        let ascent_emu = (em_emu * 85) / 100;
+        let line_h_emu = if max_line_h_emu > 0 {
+            max_line_h_emu
+        } else {
+            (em_emu * 120) / 100
+        };
+        let ascent_emu = if max_ascent_emu > 0 {
+            max_ascent_emu
+        } else {
+            (em_emu * 85) / 100
+        };
         total_text_h += line_h_emu;
         laid.push(LaidPara {
             para_idx: pi,
             align: para.align.clone(),
             line_h_emu,
             ascent_emu,
-            total_w_emu: para_w,
+            total_w_emu: para_w.min(inner_w),
             runs: run_entries,
         });
     }
@@ -196,7 +237,8 @@ fn emit_text_body(
             _ => inner_x,
         };
         let baseline_y = Emu(cursor_y + p.ascent_emu);
-        for (ri, text, font_family, font_size_half_pt, bold, italic, rgba, run_w) in p.runs {
+        for (ri, text, font_family, font_size_half_pt, bold, italic, rgba, run_w, glyphs) in p.runs
+        {
             let run_rect = RectEmu {
                 x: Emu(cursor_x),
                 y: Emu(cursor_y),
@@ -215,6 +257,7 @@ fn emit_text_body(
                 bold,
                 italic,
                 rgba,
+                glyphs,
             });
             cursor_x += run_w;
         }

@@ -18,6 +18,7 @@ mod tests;
 
 pub use commands::{
     CommandAvailability, CommandDescriptor, CommandDomain, CommandRouteOutcome, CommandRouter,
+    ShortcutInputContext,
 };
 pub use lifecycle::{
     DocumentId, DocumentLifecycleManager, DocumentLifecycleState, DocumentSessionRecord,

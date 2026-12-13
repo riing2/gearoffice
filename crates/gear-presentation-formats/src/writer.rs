@@ -274,6 +274,7 @@ fn patch_slide_xml(
     let mut out = Vec::with_capacity(xml_bytes.len() + 128);
     let mut cur_shape_id: Option<u32> = None;
     let mut in_tx_body = false;
+    let mut ext_lst_depth: usize = 0;
     let mut para_idx: Option<usize> = None;
     let mut run_idx: Option<usize> = None;
     let mut in_t = false;
@@ -291,6 +292,16 @@ fn patch_slide_xml(
             }
             XmlEvent::Start { qname, attrs, .. } => {
                 let loc = local_name_str(&qname);
+                // Scope guard (§12): NEVER mutate elements inside `<p:extLst>` / `<a:extLst>`!
+                if loc == "extLst" {
+                    ext_lst_depth += 1;
+                    write_tag(&mut out, &qname, &attrs, false);
+                    continue;
+                }
+                if ext_lst_depth > 0 {
+                    write_tag(&mut out, &qname, &attrs, false);
+                    continue;
+                }
                 if loc == "sp" || loc == "pic" {
                     cur_shape_id = None;
                     in_tx_body = false;
@@ -350,6 +361,10 @@ fn patch_slide_xml(
                 write_tag(&mut out, &qname, &attrs, false);
             }
             XmlEvent::Empty { qname, attrs, .. } => {
+                if ext_lst_depth > 0 {
+                    write_tag(&mut out, &qname, &attrs, true);
+                    continue;
+                }
                 let loc = local_name_str(&qname);
                 if loc == "cNvPr" {
                     for a in &attrs {
@@ -389,13 +404,17 @@ fn patch_slide_xml(
             }
             XmlEvent::End { qname, .. } => {
                 let loc = local_name_str(&qname);
-                if loc == "txBody" {
-                    in_tx_body = false;
-                } else if loc == "t" && in_t {
-                    in_t = false;
-                    skip_t = false;
-                } else if loc == "sp" || loc == "pic" {
-                    cur_shape_id = None;
+                if loc == "extLst" {
+                    ext_lst_depth = ext_lst_depth.saturating_sub(1);
+                } else if ext_lst_depth == 0 {
+                    if loc == "txBody" {
+                        in_tx_body = false;
+                    } else if loc == "t" && in_t {
+                        in_t = false;
+                        skip_t = false;
+                    } else if loc == "sp" || loc == "pic" {
+                        cur_shape_id = None;
+                    }
                 }
                 out.extend_from_slice(b"</");
                 out.extend_from_slice(qname.as_bytes());

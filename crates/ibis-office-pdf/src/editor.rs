@@ -45,6 +45,8 @@ pub struct State {
     pub text_edit_open: bool,
     /// Explicit open error if the PDF could not be parsed, so we never silently render a blank white page.
     pub open_error: Option<String>,
+    /// Revision-aware, byte-budgeted GPU texture cache for GearPDF 3.3 native canvas painting (§2 & §5).
+    pub native_tex_cache: Arc<Mutex<crate::native_canvas::PdfNativeTextureCache>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -74,6 +76,7 @@ impl ibis_office_shell::format::GestureView for State {
             page_open: _,
             text_edit_open: _,
             open_error: _,
+            native_tex_cache: _,
             _subscriptions: _,
         } = self;
     }
@@ -390,6 +393,7 @@ impl FormatEditor for PdfDocument {
             page_open: false,
             text_edit_open: false,
             open_error,
+            native_tex_cache: Arc::new(Mutex::new(crate::native_canvas::PdfNativeTextureCache::default())),
             _subscriptions: subscriptions,
         })
     }
@@ -1007,6 +1011,9 @@ impl FormatEditor for PdfDocument {
         });
         let session_paint = session.clone();
         let original_bytes_for_paint = editor.presentation().pdf_bytes.clone();
+        #[cfg(not(target_family = "wasm"))]
+        let native_pdf_for_paint = editor.native_pdf_session.clone();
+        let native_tex_cache_paint = state.native_tex_cache.clone();
         let ws_editor = cx.entity().downgrade();
         let prev_ws_bounds = editor.workspace_bounds;
 
@@ -1123,14 +1130,51 @@ impl FormatEditor for PdfDocument {
                                                 } else {
                                                     &empty_offsets
                                                 };
-                                                let _ = guard.paint_page_with_offsets(
-                                                    idx,
-                                                    point(px(x), px(y)),
-                                                    scale,
-                                                    offsets,
-                                                    window,
-                                                    cx,
-                                                );
+                                                let mut painted_native = false;
+                                                #[cfg(not(target_family = "wasm"))]
+                                                if std::env::var_os("GEAROFFICE_NATIVE_PDF_CANVAS")
+                                                    .is_some_and(|v| v == "1")
+                                                    && !drag_active
+                                                    && !sess.has_modifications()
+                                                    && let Some(ref rt_arc) = native_pdf_for_paint
+                                                    && let Ok(mut rt) = rt_arc.try_lock()
+                                                    && rt.session.capabilities().native_render_supported
+                                                {
+                                                    let rev = rt.session.revision;
+                                                    let doc_id = rt.session.doc.source_identity.file_size;
+                                                    if let Ok(dl) =
+                                                        ibis_office_shell::native_pdf::render_native_pdf_page_on_demand(
+                                                            &mut rt, idx, None,
+                                                        )
+                                                    {
+                                                        let mut tex_cache = native_tex_cache_paint
+                                                            .lock()
+                                                            .expect("pdf native tex cache lock");
+                                                        if crate::native_canvas::paint_gear_pdf_display_list(
+                                                            doc_id,
+                                                            rev,
+                                                            &dl,
+                                                            point(px(x), px(y)),
+                                                            scale,
+                                                            &mut tex_cache,
+                                                            window,
+                                                        )
+                                                        .is_ok()
+                                                        {
+                                                            painted_native = true;
+                                                        }
+                                                    }
+                                                }
+                                                if !painted_native {
+                                                    let _ = guard.paint_page_with_offsets(
+                                                        idx,
+                                                        point(px(x), px(y)),
+                                                        scale,
+                                                        offsets,
+                                                        window,
+                                                        cx,
+                                                    );
+                                                }
                                                 paint_marks(&mut guard, idx, x, y, scale, window);
                                                 paint_selection_and_handles(&sess, idx, x, y, scale, window);
                                             }
