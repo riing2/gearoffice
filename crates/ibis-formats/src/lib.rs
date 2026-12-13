@@ -125,10 +125,18 @@ pub use progressive_loader::{
     WorksheetMeta, WorksheetVisibility, identify_file_fast, load_structure_fast,
     open_progressive_staged,
 };
+pub mod xml_stream;
+pub mod worksheet_patch;
+pub use worksheet_patch::{
+    CellPatch, CellPatchValue, WorksheetChangeSet, WorksheetPatchStats,
+    patch_worksheet_xml_streaming,
+};
 pub mod lazy_workbook;
 pub use lazy_workbook::{
-    ActivationMetrics, FileBackedEntry, FileBackedPackage, LazyWorkbookStore, RowChunk,
-    StreamedCell, TargetedSaveStats, WorksheetLifecycle, stream_worksheet_rows_chunked,
+    ActivationMetrics, CalcState, FileBackedEntry, FileBackedPackage, LazyWorkbookStore,
+    LoadingState, RowChunk, StreamedCell, TargetedSaveStats, WorksheetLifecycle,
+    WorksheetStateSnapshot, WorksheetTrailingMeta, stream_worksheet_from_reader,
+    stream_worksheet_rows_chunked,
 };
 pub mod repair;
 pub use repair::{RepairLogEntry, RepairLogLevel, RepairMode, RepairReport, RepairedWorkbook, RepairedDocument, repair_workbook, repair_document};

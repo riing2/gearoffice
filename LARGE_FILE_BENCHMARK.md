@@ -50,7 +50,21 @@
 | **Fixture D** (`101.18 MiB` media-rich, 20 MiB tight RAM budget) | `LazyWorkbookStore::open` | **`3.18 ms`** (`65,557 B` = `0.06%` read) | Zero media read |
 | Fixture D | Sheet 1 (500) -> Sheet 2 (50k) -> Sheet 3 (50k) | S1 **`0.83 ms`**, S2 FirstVis **`11.17 ms`** / Full **`78.8 ms`**, S3 **`89.6 ms`** | Clean `Heavy_50k` auto-evicted while Dirty Sheet 1 pinned; evicted Sheet 2 reloads intact; `100%` RAM reclaimed on close |
 
-## 5. Not Yet Benchmarked (Tracked Honestly for Subsequent Phases)
+## 5. GearSheet 2.2 — True Bounded Streaming DEFLATE + XML & Lossless Worksheet Patch Benchmarks (2026-12-13)
+
+**Command:** `cargo +1.95.0 test --offline --locked --release --target x86_64-pc-windows-msvc -p ibis-formats --test gearsheet22_lossless_patch --test gearsheet21_switching_bench -- --nocapture`  
+**Result:** **7 passed; 0 failed** (`gearsheet21_switching_bench`: 3/3 PASS in `1.51s`; `gearsheet22_lossless_patch`: 4/4 PASS in `0.02s`).
+
+| Fixture | Metric | GearSheet 2.1 | GearSheet 2.2 (True Streaming) | Improvement |
+|---|---|---:|---:|---|
+| Fixture A (`5.74 MiB` ZIP / `52.5 MiB` XML) | `LazyWorkbookStore::open` | `7.85 ms` | **`6.19 ms`** | **1.27× faster** |
+| Fixture A — Sheet 2 (`100k` rows) | **First Parsed Cells** | `18.23 ms` | **`0.56 ms`** | **32.5× faster** |
+| Fixture A — Sheet 3 (`500k` rows / `1M` cells) | **First Parsed Cells** | `73.73 ms` | **`0.55 ms`** | **134× faster** |
+| Fixture D (`101.18 MiB` media-rich) | `LazyWorkbookStore::open` | `3.18 ms` | **`1.91 ms`** (`65,557 B` read) | **1.66× faster** |
+| Fixture D — Sheet 2 (`50k` rows) | **First Parsed Cells** | `11.17 ms` | **`0.61 ms`** | **18.3× faster** |
+| Complex Edited Worksheet (19 XML structures + `x:` prefix + `extLst`) | Lossless Streaming Patch Save (incl. `sync_all` + ZIP verify + atomic) | *N/A (destructive)* | **`7.489 ms`** (`patch=0.147`, `zip=0.746`, `validate=5.664`, `atomic=0.568`) | **100% Preserved** |
+
+## 6. Not Yet Benchmarked (Tracked Honestly for Subsequent Phases)
 
 - Live interactive GPUI frame-time telemetry (`P95 Frame Time`, `Input Latency`) on a 1,000,000-row GUI session: **NOT YET VERIFIED** in automated headless CI (though the GPUI Main Thread O(1,048,576 × merges) grid loop, per-chunk 8 MB `row_offsets()` allocation, and unbounded CF `cells_of` stalls have been fixed directly in `sheet_view.rs` and `conditional.rs`).
 - Full GPUI shell wiring of `LazyWorkbookStore` into `ibis-office-shell` / `ibis-office-xlsx` document model for 500 MB–1 GB workbooks (so `SlideEditor` materializes sheets on tab click rather than upfront via `read_xlsx_with_sources`): **NEXT MILESTONE**.

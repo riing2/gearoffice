@@ -15,6 +15,9 @@ pub struct Loaded {
     pub jtd_original: Option<Vec<u8>>,
     pub jtd_gallery: bool,
     pub(crate) csv_stream: Option<std::sync::mpsc::Receiver<ibis_formats::CsvProgressiveChunk>>,
+    /// GearSheet 2.2: file-backed lazy workbook store attached when opening eligible `.xlsx`/`.xlsm`
+    /// workbooks (enables streaming inspection, per-sheet lifecycle, and lossless patch save).
+    pub lazy_workbook: Option<std::sync::Arc<ibis_formats::LazyWorkbookStore>>,
 }
 
 /// What `read_file` says when the file is protected and needs its password.
@@ -53,7 +56,7 @@ fn read_file_unguarded(path: &std::path::Path, password: Option<&str>) -> Result
     timing::mark_read_start();
     let read_t0 = crate::clock::Instant::now();
     ibis_formats::progress::clear_stage_detail();
-    progressive_structure_preview(path);
+    let lazy_workbook = progressive_structure_preview(path);
     let mut data = std::fs::read(path).map_err(|e| e.to_string())?;
     #[cfg(feature = "legacy-jtd")]
     if path.extension().and_then(|e| e.to_str()).is_some_and(ibis_jtd::is_extension) || ibis_jtd::is_jtd(&data) {
@@ -61,7 +64,7 @@ fn read_file_unguarded(path: &std::path::Path, password: Option<&str>) -> Result
         let blank = ibis_formats::blank_file(ibis_formats::Kind::Document).map_err(|e| e.to_string())?;
         let source = ibis_formats::open(blank).map_err(|e| e.to_string())?.source;
         crate::render::preload::Preload::start_for_next(&presentation);
-        return Ok(Loaded { presentation, source: std::sync::Arc::new(source), password: None, csv_stream: None, jtd_original: Some(data), jtd_gallery });
+        return Ok(Loaded { presentation, source: std::sync::Arc::new(source), password: None, csv_stream: None, jtd_original: Some(data), jtd_gallery, lazy_workbook: None });
     }
     if crate::fixed_layout::is_fixed_layout(path.extension().and_then(|e| e.to_str()), &data) {
         let opened = crate::fixed_layout::open_fixed_layout_with_password(data.into(), password)?;
@@ -72,6 +75,7 @@ fn read_file_unguarded(path: &std::path::Path, password: Option<&str>) -> Result
             csv_stream: None,
             jtd_original: None,
             jtd_gallery: false,
+            lazy_workbook: None,
         });
     }
     let read_fs_ms = read_t0.elapsed().as_secs_f64() * 1000.0;
@@ -125,29 +129,29 @@ fn read_file_unguarded(path: &std::path::Path, password: Option<&str>) -> Result
     let total_file_ms = read_t0.elapsed().as_secs_f64() * 1000.0;
     eprintln!("GearOffice timing: read_file total: {total_file_ms:.1} ms (fs::read: {read_fs_ms:.1} ms, open: {open_ms:.1} ms)");
     crate::render::preload::Preload::start_for_next(&opened.presentation);
-    Ok(Loaded { presentation: opened.presentation, source: std::sync::Arc::new(opened.source), password: used, csv_stream, jtd_original: None, jtd_gallery: false })
+    Ok(Loaded { presentation: opened.presentation, source: std::sync::Arc::new(opened.source), password: used, csv_stream, jtd_original: None, jtd_gallery: false, lazy_workbook })
 }
 
 /// Files at least this large get a GearEngine 2.0 Stage 1/2 structure read before the full read.
 #[cfg(not(target_family = "wasm"))]
 const PROGRESSIVE_PREVIEW_MIN_BYTES: u64 = 8 * 1024 * 1024;
 
-/// GearEngine 2.0 Stage 1 + Stage 2: for a large OOXML file, read only its ZIP central directory and
-/// structural parts (random access, typically < 128 KiB even for 100 MB+) so the loading box can say
-/// what is being opened (format, sheets/slides, size) while the full model is still parsing.
-/// Purely informational: any failure here (encrypted, legacy binary, odd archive) falls through to
-/// the normal reader, which stays the single source of truth for opening the file.
+/// GearEngine 2.0 / GearSheet 2.2 Stage 1 + Stage 2: for a large OOXML file, read only its ZIP
+/// central directory and structural parts (random access, typically < 128 KiB even for 100 MB+)
+/// so the loading box reports real facts while opening. For eligible `.xlsx`/`.xlsm` workbooks,
+/// also attaches a file-backed [`ibis_formats::LazyWorkbookStore`] handle and logs why legacy
+/// `Presentation` fallback is still invoked until `SlideEditor` consumes `LazyWorkbookStore` directly.
 #[cfg(not(target_family = "wasm"))]
-fn progressive_structure_preview(path: &std::path::Path) {
-    let Ok(meta) = std::fs::metadata(path) else { return };
+fn progressive_structure_preview(path: &std::path::Path) -> Option<std::sync::Arc<ibis_formats::LazyWorkbookStore>> {
+    let Ok(meta) = std::fs::metadata(path) else { return None };
     if meta.len() < PROGRESSIVE_PREVIEW_MIN_BYTES {
-        return;
+        return None;
     }
     let structure = match ibis_formats::load_structure_fast(path) {
         Ok(s) => s,
         Err(e) => {
             log::debug!("{}: structure preview skipped: {e}", path.display());
-            return;
+            return None;
         }
     };
     let id = &structure.identification;
@@ -166,6 +170,25 @@ fn progressive_structure_preview(path: &std::path::Path) {
         "GearOffice timing: structure preview {:.1} ms ({} B read of {} B, {} entries)",
         structure.elapsed_ms, structure.bytes_read_from_disk, id.file_size_bytes, id.entry_count
     );
+    if matches!(
+        id.format,
+        ibis_formats::IdentifiedFormat::Xlsx | ibis_formats::IdentifiedFormat::Xlsm
+    ) {
+        match ibis_formats::LazyWorkbookStore::open(path, 256 * 1024 * 1024) {
+            Ok(store) => {
+                log::info!(
+                    "GearSheet 2.2: attached FileBackedPackage/LazyWorkbookStore ({} sheets) for {}; legacy Presentation model fallback active for full GPUI grid compatibility",
+                    store.sheet_count(),
+                    path.display()
+                );
+                return Some(std::sync::Arc::new(store));
+            }
+            Err(e) => {
+                log::debug!("{}: LazyWorkbookStore attach skipped: {e}", path.display());
+            }
+        }
+    }
+    None
 }
 
 /// The loading box's detail line for `structure` (format, count of sheets/slides/pages, size).

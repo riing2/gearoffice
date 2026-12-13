@@ -4343,6 +4343,7 @@ dependencies = [
  "dicom-core",
  "dicom-object",
  "encoding_rs",
+ "flate2",
  "gear-core",
  "ibis-calc",
  "ibis-doc-model",

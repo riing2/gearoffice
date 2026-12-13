@@ -28,6 +28,11 @@
      - Implemented `FileBackedPackage` (tail-seek ZIP/ZIP64 Central Directory index + on-demand single-part read + atomic raw-copy `save_lossless_targeted`), 10-state `WorksheetLifecycle`, `stream_worksheet_rows_chunked`, and `LazyWorkbookStore` with `GearScheduler` (`P1ActiveDocument` + `DocumentRevisionGuard` + `CancellationToken`) and `GearMemoryBudget` eviction protecting `Dirty` sheets.
      - Verified via `crates/ibis-formats/tests/gearsheet21_switching_bench.rs`: **3 / 3 PASS** (500k rows / 1M cells: first visible `73.73 ms`, full `513.7 ms`, cached return `0.002 ms`; 20-sheet lossless save with 18 unloaded sheets: `3.72 ms`, `25/26` SHA-256 parts identical; 101.18 MiB media-rich open: `3.18 ms`, `65,557 B` read, clean eviction + 100% RAM reclaim).
    - All 5 `ibis-formats` Release suites PASS (`20 / 20` tests across `gearengine2_large_doc_bench`, `gearsheet21_switching_bench`, `lossless_roundtrip_lab`, `p0_data_integrity`, `spreadsheet_multisheet_fill_suite`).
+8. **GearSheet 2.2 — True Streaming DEFLATE + XML Lexer & Lossless Worksheet Patch Engine (2026-12-13)**:
+   - Replaced full-XML buffer decompression in `lazy_workbook.rs` with bounded `64 KiB` `flate2::read::DeflateDecoder` (`zlib-rs`) + independent `xml_stream.rs` (`XmlStreamReader`, handles arbitrary namespace prefixes `x:row`/`x:c`, XML entities, UTF-8 Vietnamese, rich text, trailing metadata `WorksheetTrailingMeta`).
+   - **Time To First Parsed Cells** dropped from `73.73 ms` -> **`0.55 ms`** (**134× faster**) on 500k rows / 1M cells, and `18.23 ms` -> **`0.56 ms`** (**32.5× faster**) on 100k rows.
+   - Replaced destructive `serialize_streamed_sheet` with true streaming lossless XML patcher (`worksheet_patch.rs`: `patch_worksheet_xml_streaming`) + pre-commit ZIP validation + `sync_all` + atomic rename. Verified **4 / 4 PASS** in `gearsheet22_lossless_patch.rs` (all 19 complex worksheet structures + `x:` prefix + `extLst` preserved verbatim on the edited worksheet; failed save leaves original byte-identical).
+   - Attached `LazyWorkbookStore` capability handle to `Loaded.lazy_workbook` in `crates/ibis-office-shell/src/read_file.rs` with explicit fallback logging. Full report: [GEARSHEET_2_2_REPORT.md](file:///c:/Users/Admin/Desktop/office/GEARSHEET_2_2_REPORT.md).
 
 ## Next GearEngine 2.0 / GearSheet 2.1 Milestones
 
