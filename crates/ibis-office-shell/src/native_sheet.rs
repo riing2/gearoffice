@@ -171,6 +171,20 @@ impl NativeWorkbookSession {
         }
     }
 
+    pub fn max_populated_col(&self, sheet_idx: usize) -> u32 {
+        match &self.backend {
+            NativeBackend::Xlsx(wb) => wb
+                .sheet_layout_meta(sheet_idx)
+                .and_then(|l| l.max_occupied_col)
+                .unwrap_or(0),
+            NativeBackend::Ods(odf_mu) => odf_mu
+                .lock()
+                .ok()
+                .and_then(|o| o.sheets.get(sheet_idx).and_then(|s| s.store.max_populated_col))
+                .unwrap_or(0),
+        }
+    }
+
     pub fn pending_ods_edit_count(&self) -> usize {
         self.pending_ods_edits.lock().unwrap().len()
     }
@@ -672,6 +686,8 @@ pub fn build_sheet_from_native(
     Sheet {
         columns,
         rows,
+        default_column: default_col_emu,
+        default_row: default_row_emu,
         cells: model_cells.into(),
         styles,
         merges,
@@ -774,6 +790,8 @@ fn build_sheet_from_cells_and_styles(
     Sheet {
         columns,
         rows,
+        default_column: default_col_emu,
+        default_row: default_row_emu,
         cells: model_cells.into(),
         styles,
         merges,
@@ -933,8 +951,10 @@ pub fn try_open_native_ods(path: &Path) -> Option<Result<crate::read_file::Loade
         slide.name = Some(sh.name.clone());
         slide.size = Some(EmuSize::new(1, 1));
         let logical_rows_h = ((sh.store.max_populated_row.unwrap_or(99) as i64) + 100) * row_h;
+        let logical_cols_w = ((sh.store.max_populated_col.unwrap_or(25) as i64) + 26) * col_w;
+        let frame_w = sheet.columns.iter().sum::<i64>().max(logical_cols_w);
         let frame_h = sheet.rows.iter().sum::<i64>().max(logical_rows_h);
-        let frame = EmuRect::new(0, 0, sheet.columns.iter().sum(), frame_h);
+        let frame = EmuRect::new(0, 0, frame_w, frame_h);
         let slide_id = slide.id;
         let shape = Shape {
             id: presentation.new_shape_id(),
@@ -1229,8 +1249,11 @@ pub fn materialize_native_sheet_session_background(
     }
 }
 
-/// On-demand virtualized viewport slide for scrolling to arbitrary rows (row 20,000, 45,917, 1,048,576)
-/// in `< 1 ms` without materializing skipped rows!
+/// On-demand virtualized viewport slide for scrolling to arbitrary rows/cols (row 20,000, 45,917,
+/// 1,048,576, or wide columns) in `< 1 ms` without materializing skipped rows!
+///
+/// Returns `(new_sheet, applied_window)` WITHOUT recording `projected_window` prematurely — the
+/// caller MUST call `session.record_projected_window(...)` ONLY AFTER applying `new_sheet` (§4)!
 #[cfg(not(target_family = "wasm"))]
 pub fn refresh_native_viewport_window(
     session: &NativeWorkbookSession,
@@ -1239,15 +1262,15 @@ pub fn refresh_native_viewport_window(
     r1: u32,
     c0: u32,
     c1: u32,
-) -> Result<Option<Sheet>, String> {
+) -> Result<Option<(Sheet, (u32, u32, u32, u32))>, String> {
     let clamped_r1 = r1.min(r0.saturating_add(NATIVE_VIEWPORT_WINDOW_ROWS - 1));
     let clamped_c1 = c1.min(c0.saturating_add(NATIVE_VIEWPORT_WINDOW_COLS - 1));
+    let win = (r0, clamped_r1, c0, clamped_c1);
     match &session.backend {
         NativeBackend::Xlsx(wb) => {
             let layout = wb.sheet_layout_meta(sheet_idx).unwrap_or_default();
             let cells = wb.query_viewport(sheet_idx, r0, clamped_r1, c0, clamped_c1);
-            session.record_projected_window(sheet_idx, r0, clamped_r1, c0, clamped_c1);
-            Ok(Some(build_sheet_from_native(wb, &cells, &layout)))
+            Ok(Some((build_sheet_from_native(wb, &cells, &layout), win)))
         }
         NativeBackend::Ods(odf_mu) => {
             let odf = odf_mu.lock().map_err(|_| "ODS lock poisoned".to_string())?;
@@ -1263,8 +1286,7 @@ pub fn refresh_native_viewport_window(
                 &sh.layout,
                 |c| c.raw_value.clone(),
             );
-            session.record_projected_window(sheet_idx, r0, clamped_r1, c0, clamped_c1);
-            Ok(Some(sheet))
+            Ok(Some((sheet, win)))
         }
     }
 }
@@ -1358,16 +1380,23 @@ pub fn flush_viewport_edits_into_native_session(
 
             let count = new_edits.len();
             if count > 0 {
-                let mut pending = session.pending_ods_edits.lock().unwrap();
-                for e in new_edits {
-                    if let Some(sh) = odf.sheets.get_mut(e.sheet_index) {
-                        let _ = sh.store.set_cell(
+                // Apply to in-memory compressed ODF store with strict error propagation (ZERO ignored errors, §3!)
+                for e in &new_edits {
+                    let sh = odf
+                        .sheets
+                        .get_mut(e.sheet_index)
+                        .ok_or_else(|| format!("ODS sheet index {} out of range", e.sheet_index))?;
+                    sh.store
+                        .set_cell(
                             e.row,
                             e.col,
                             e.value.clone(),
                             e.formula.as_deref().map(Arc::from),
-                        );
-                    }
+                        )
+                        .map_err(|err| err.to_string())?;
+                }
+                let mut pending = session.pending_ods_edits.lock().unwrap();
+                for e in new_edits {
                     pending.insert((e.sheet_index, e.row, e.col), e);
                 }
             }
@@ -1493,13 +1522,16 @@ pub fn save_native_ods_session(
         }
     }
 
-    let edits: Vec<gear_odf::OdfCellEdit> = session
+    // Immutable snapshot of pending edits for transactional save (§5):
+    // NEVER clear concurrent edits that arrive while disk streaming save is in progress!
+    let saved_snapshot: Vec<((usize, u32, u32), gear_odf::OdfCellEdit)> = session
         .pending_ods_edits
         .lock()
         .unwrap()
-        .values()
-        .cloned()
+        .iter()
+        .map(|(&k, v)| (k, v.clone()))
         .collect();
+    let edits: Vec<gear_odf::OdfCellEdit> = saved_snapshot.iter().map(|(_, v)| v.clone()).collect();
 
     let src_path = {
         let odf = odf_mu.lock().map_err(|_| "ODS lock poisoned".to_string())?;
@@ -1509,8 +1541,18 @@ pub fn save_native_ods_session(
     gear_odf::patch_ods_cells_transactional(&src_path, dst_path, &edits, None)
         .map_err(|e| e.to_string())?;
 
-    // Clear saved edits & rebind source_path ONLY after transactional save succeeded!
-    session.pending_ods_edits.lock().unwrap().clear();
+    // Remove ONLY the exact saved entries (retaining any newer concurrent mutation) & rebind source_path!
+    {
+        let mut pending = session.pending_ods_edits.lock().unwrap();
+        for (key, saved_edit) in saved_snapshot {
+            let matches_saved = pending.get(&key).is_some_and(|cur| {
+                cur.value == saved_edit.value && cur.formula == saved_edit.formula
+            });
+            if matches_saved {
+                pending.remove(&key);
+            }
+        }
+    }
     if let Ok(mut odf) = odf_mu.lock() {
         odf.source_path = dst_path.to_path_buf();
     }

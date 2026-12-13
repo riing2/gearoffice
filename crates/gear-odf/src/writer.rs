@@ -615,9 +615,11 @@ fn stream_patch_content_xml<R: std::io::BufRead>(
     let mut scratch = XmlScratch::new();
 
     let mut sheet_idx = 0usize;
-    let mut in_table = false;
+    let mut table_depth = 0usize;
     let mut row_idx = 0u32;
     let mut patched_count = 0usize;
+    let mut root_xmlns = String::new();
+    let mut captured_root_xmlns = false;
 
     let mut capturing_row = false;
     let mut cap_row_start = 0u32;
@@ -643,6 +645,23 @@ fn stream_patch_content_xml<R: std::io::BufRead>(
                 let is_empty = matches!(ev, BorrowedEvent::Empty { .. });
                 let loc = scratch.local_name();
 
+                // Capture ALL xmlns:* declarations from the root element (`<office:document-content>`)
+                // so `patch_row_cells_xml` preserves `calcext`, `loext`, `xlink`, `style`, `draw`, etc.!
+                if !captured_root_xmlns {
+                    captured_root_xmlns = true;
+                    for i in 0..scratch.attr_count() {
+                        let an = scratch.attr_name(i);
+                        if an == "xmlns" || an.starts_with("xmlns:") {
+                            let av = scratch.attr_raw_value(i);
+                            root_xmlns.push(' ');
+                            root_xmlns.push_str(an);
+                            root_xmlns.push_str("=\"");
+                            root_xmlns.push_str(av);
+                            root_xmlns.push('"');
+                        }
+                    }
+                }
+
                 if capturing_row {
                     write_start_tag_to(&mut cap_row_inner, &scratch, is_empty)?;
                     if !is_empty {
@@ -652,27 +671,34 @@ fn stream_patch_content_xml<R: std::io::BufRead>(
                 }
 
                 if loc == "table" {
-                    row_idx = 0;
-                    if is_empty {
-                        // Empty `<table:table .../>` that has edits -> expand to open/close and emit edits!
-                        if let Some(rows_map) = edits_by_sheet.get(&sheet_idx) {
-                            write_start_tag_to(out, &scratch, false)?;
-                            patched_count += emit_trailing_new_rows(out, 0, rows_map)?;
-                            out.write_all(b"</")?;
-                            out.write_all(scratch.qname().as_bytes())?;
-                            out.write_all(b">")?;
+                    if table_depth == 0 {
+                        row_idx = 0;
+                        if is_empty {
+                            // Empty `<table:table .../>` that has edits -> expand to open/close and emit edits!
+                            if let Some(rows_map) = edits_by_sheet.get(&sheet_idx) {
+                                write_start_tag_to(out, &scratch, false)?;
+                                patched_count += emit_trailing_new_rows(out, 0, rows_map)?;
+                                out.write_all(b"</")?;
+                                out.write_all(scratch.qname().as_bytes())?;
+                                out.write_all(b">")?;
+                            } else {
+                                write_start_tag_to(out, &scratch, true)?;
+                            }
+                            sheet_idx += 1;
                         } else {
-                            write_start_tag_to(out, &scratch, true)?;
+                            table_depth = 1;
+                            write_start_tag_to(out, &scratch, false)?;
                         }
-                        sheet_idx += 1;
                     } else {
-                        in_table = true;
-                        write_start_tag_to(out, &scratch, false)?;
+                        if !is_empty {
+                            table_depth += 1;
+                        }
+                        write_start_tag_to(out, &scratch, is_empty)?;
                     }
                     continue;
                 }
 
-                if loc == "table-row" && in_table {
+                if loc == "table-row" && table_depth == 1 {
                     let mut rep = 1u32;
                     for i in 0..scratch.attr_count() {
                         if local_name_str(scratch.attr_name(i)) == "number-rows-repeated" {
@@ -705,6 +731,7 @@ fn stream_patch_content_xml<R: std::io::BufRead>(
                                 &cap_row_open_attrs,
                                 &cap_row_inner,
                                 rows_map,
+                                &root_xmlns,
                                 limits,
                             )?;
                             row_idx = row_end;
@@ -739,6 +766,7 @@ fn stream_patch_content_xml<R: std::io::BufRead>(
                             &cap_row_open_attrs,
                             &cap_row_inner,
                             rows_map,
+                            &root_xmlns,
                             limits,
                         )?;
                         row_idx = cap_row_start.saturating_add(cap_row_repeat);
@@ -751,14 +779,16 @@ fn stream_patch_content_xml<R: std::io::BufRead>(
                     continue;
                 }
 
-                // Append any out-of-range edits (`row >= row_idx`) before closing `</table:table>`!
-                if loc == "table" && in_table {
-                    if let Some(rows_map) = edits_by_sheet.get(&sheet_idx) {
-                        patched_count += emit_trailing_new_rows(out, row_idx, rows_map)?;
+                // Append any out-of-range edits (`row >= row_idx`) before closing top-level `</table:table>`!
+                if loc == "table" && table_depth > 0 {
+                    if table_depth == 1 {
+                        if let Some(rows_map) = edits_by_sheet.get(&sheet_idx) {
+                            patched_count += emit_trailing_new_rows(out, row_idx, rows_map)?;
+                        }
+                        sheet_idx += 1;
                     }
-                    in_table = false;
-                    sheet_idx += 1;
-                } else if loc == "table-row" && in_table {
+                    table_depth -= 1;
+                } else if loc == "table-row" && table_depth == 1 {
                     row_idx = row_idx.saturating_add(cap_row_repeat);
                     cap_row_repeat = 1;
                 }
@@ -836,6 +866,7 @@ fn write_row_open_with_repeat(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn emit_split_patched_rows(
     out: &mut dyn Write,
     row_start: u32,
@@ -843,6 +874,7 @@ fn emit_split_patched_rows(
     row_attrs: &[(String, String)],
     row_inner: &[u8],
     sheet_edits: &BTreeMap<u32, BTreeMap<u32, &OdfCellEdit>>,
+    root_xmlns: &str,
     limits: gear_ooxml::SecurityLimits,
 ) -> Result<usize, OdfError> {
     let row_end = row_start.saturating_add(row_repeat);
@@ -856,7 +888,7 @@ fn emit_split_patched_rows(
             out.write_all(b"</table:table-row>")?;
         }
         write_row_open_with_repeat(out, row_attrs, 1)?;
-        patched += patch_row_cells_xml(row_inner, col_edits, limits, out)?;
+        patched += patch_row_cells_xml(row_inner, col_edits, root_xmlns, limits, out)?;
         out.write_all(b"</table:table-row>")?;
         cursor = edit_row + 1;
     }
@@ -872,13 +904,20 @@ fn emit_split_patched_rows(
 fn patch_row_cells_xml(
     row_inner: &[u8],
     col_edits: &BTreeMap<u32, &OdfCellEdit>,
+    root_xmlns: &str,
     limits: gear_ooxml::SecurityLimits,
     out: &mut dyn Write,
 ) -> Result<usize, OdfError> {
-    let mut wrapped = Vec::with_capacity(row_inner.len() + 256);
-    wrapped.extend_from_slice(
-        br#"<r xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">"#,
-    );
+    let mut wrapped = Vec::with_capacity(row_inner.len() + root_xmlns.len() + 256);
+    if root_xmlns.is_empty() {
+        wrapped.extend_from_slice(
+            br#"<r xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">"#,
+        );
+    } else {
+        wrapped.extend_from_slice(b"<r");
+        wrapped.extend_from_slice(root_xmlns.as_bytes());
+        wrapped.push(b'>');
+    }
     wrapped.extend_from_slice(row_inner);
     wrapped.extend_from_slice(b"</r>");
 
@@ -945,7 +984,7 @@ fn patch_row_cells_xml(
                     let col_end = col_idx.saturating_add(rep);
                     let intersects = col_edits.range(col_idx..col_end).next().is_some();
 
-                    if intersects && loc == "table-cell" {
+                    if intersects {
                         cap_cell_start = col_idx;
                         cap_cell_rep = rep;
                         cap_cell_style = st_name;
@@ -993,7 +1032,7 @@ fn patch_row_cells_xml(
             BorrowedEvent::End { .. } => {
                 let loc = scratch.local_name();
                 if cap_cell {
-                    if cap_cell_depth == 0 && loc == "table-cell" {
+                    if cap_cell_depth == 0 && (loc == "table-cell" || loc == "covered-table-cell") {
                         cap_cell = false;
                         patched += emit_split_patched_cells(
                             out,

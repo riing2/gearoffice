@@ -91,9 +91,10 @@ fn p0_ods_cross_viewport_edits_never_lost_on_scroll_and_save() {
     );
 
     // Slide viewport to [1900..2411] and edit B2001 (row 2000, col 1)
-    let mut s3_far = refresh_native_viewport_window(&session, 2, 1900, 2411, 0, 63)
+    let (mut s3_far, win_far) = refresh_native_viewport_window(&session, 2, 1900, 2411, 0, 63)
         .unwrap()
         .unwrap();
+    session.record_projected_window(2, win_far.0, win_far.1, win_far.2, win_far.3);
     for c in s3_far.cells.iter_mut() {
         if c.row == 2000 && c.column == 1 {
             c.value = ModelCellValue::Text("EDITED_B2001".to_string());
@@ -106,11 +107,12 @@ fn p0_ods_cross_viewport_edits_never_lost_on_scroll_and_save() {
     );
 
     // Scroll back to top [0..511] and Save in-place to `original.ods`!
-    let s3_back = refresh_native_viewport_window(&session, 2, 0, 511, 0, 63)
+    let (s3_back, win_back) = refresh_native_viewport_window(&session, 2, 0, 511, 0, 63)
         .unwrap()
         .unwrap();
     let mut pres = loaded.presentation;
     apply_materialized_sheet_to_slide(s3_back, &mut pres.slides[2]);
+    session.record_projected_window(2, win_back.0, win_back.1, win_back.2, win_back.3);
     save_native_ods_session(&session, &pres, &path).unwrap();
 
     // Reopen ODS and verify BOTH far-apart edits + untouched Sheet 1/2/row 2499 survived!

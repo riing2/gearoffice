@@ -385,7 +385,10 @@ impl SlideEditor {
                         self.opened_from_legacy = false;
                         self.watch.known = crate::file_watch::DiskStamp::stat(&path);
                         self.watch.asked = None;
-                        self.document.mark_clean();
+                        // P0 Save Integrity (§5): NEVER mark clean if concurrent mutations remain unsaved!
+                        if session.pending_ods_edit_count() == 0 {
+                            self.document.mark_clean();
+                        }
                         self.last_autorecover_ms = crate::clock::unix_millis();
                         self.cleanup_active_autorecover_file();
                         self.is_recovered = false;

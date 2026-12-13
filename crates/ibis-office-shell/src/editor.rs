@@ -2893,40 +2893,78 @@ impl SlideEditor {
         if self.sync_scrolling {
             self.sync_scroll_to_peer(cx);
         }
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.sync_native_viewport_on_scroll(cx);
+        }
         cx.notify();
     }
 
-    /// O(1) per-frame GPUI scroll hook for native GearSpreadsheet / GearODF workbooks (§5–§6).
-    /// Slides the bounded 512-row viewport window on scroll (row 512 -> 20,000 -> 45,917 -> 1,048,576)
-    /// while flushing any pending cell edits BEFORE swapping the viewport projection!
+    /// O(1) GPUI scroll hook for native GearSpreadsheet / GearODF workbooks (§1, §3, §4).
+    /// Slides the bounded 512-row x 64-col viewport window BOTH vertically (row 512 -> 20,000 ->
+    /// 45,917 -> 1,048,576) AND horizontally while flushing pending edits FIRST with strict error
+    /// handling, preserving scroll offset, and committing `projected_window` ONLY after apply!
     #[cfg(not(target_family = "wasm"))]
-    fn sync_native_viewport_on_scroll(&mut self) {
+    pub(crate) fn sync_native_viewport_on_scroll(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(session) = self.native_session.clone() else {
-            return;
+            return false;
         };
         let Some(sheet_idx) = self.presentation().slide_index(self.current_slide) else {
-            return;
+            return false;
         };
         let Some((win_r0, win_r1, win_c0, win_c1)) = session.projected_window(sheet_idx) else {
-            return;
+            return false;
         };
         let max_pop_row = session.max_populated_row(sheet_idx);
-        if max_pop_row < crate::native_sheet::NATIVE_VIEWPORT_WINDOW_ROWS {
-            return;
+        let max_pop_col = session.max_populated_col(sheet_idx);
+
+        let needs_v = max_pop_row >= crate::native_sheet::NATIVE_VIEWPORT_WINDOW_ROWS;
+        let needs_h = max_pop_col >= crate::native_sheet::NATIVE_VIEWPORT_WINDOW_COLS;
+        if !needs_v && !needs_h {
+            return false;
         }
-        let scroll_y_px = (-f32::from(self.workspace_scroll.offset().y)).max(0.0);
-        // Default Excel/ODF row height ~20px at 100% zoom (15 pt * 96/72 = 20 px)
-        let row_px = (20.0 * self.zoom.unwrap_or(1.0).max(0.1)).max(4.0);
+
+        let cur_scroll = self.workspace_scroll.offset();
+        let scroll_y_px = (-f32::from(cur_scroll.y)).max(0.0);
+        let scroll_x_px = (-f32::from(cur_scroll.x)).max(0.0);
+
+        // Compute exact row/col pitch from the active Sheet's defaults and zoom scale (96/72 px per pt)
+        let zoom_scale = self.zoom.unwrap_or(1.0).max(0.1);
+        let (default_row_emu, default_col_emu) = self
+            .document
+            .presentation()
+            .slide(self.current_slide)
+            .and_then(|s| {
+                s.shapes.iter().find_map(|sh| {
+                    if let ibis_doc_model::ShapeKind::Sheet(sheet) = &sh.kind {
+                        Some((sheet.default_row, sheet.default_column))
+                    } else {
+                        None
+                    }
+                })
+            })
+            .unwrap_or((15 * ibis_doc_model::EMU_PER_POINT, 64 * ibis_doc_model::EMU_PER_POINT));
+
+        let px_per_emu = (96.0 / 72.0) / (ibis_doc_model::EMU_PER_POINT as f32) * zoom_scale;
+        let row_px = (default_row_emu as f32 * px_per_emu).max(4.0);
+        let col_px = (default_col_emu as f32 * px_per_emu).max(16.0);
+
         let vis_top_row = (scroll_y_px / row_px).floor() as u32;
+        let vis_left_col = (scroll_x_px / col_px).floor() as u32;
 
-        // Fast-path: still comfortably inside current projected window -> ZERO work!
-        let near_top = win_r0 > 0 && vis_top_row < win_r0.saturating_add(96);
-        let near_bottom = win_r1 < max_pop_row && vis_top_row.saturating_add(160) > win_r1;
-        if !near_top && !near_bottom {
-            return;
+        // Fast-path: still comfortably inside current projected window on both axes -> ZERO work!
+        let near_top = needs_v && win_r0 > 0 && vis_top_row < win_r0.saturating_add(96);
+        let near_bottom =
+            needs_v && win_r1 < max_pop_row && vis_top_row.saturating_add(160) > win_r1;
+        let near_left = needs_h && win_c0 > 0 && vis_left_col < win_c0.saturating_add(12);
+        let near_right =
+            needs_h && win_c1 < max_pop_col && vis_left_col.saturating_add(24) > win_c1;
+        if !near_top && !near_bottom && !near_left && !near_right {
+            return false;
         }
 
-        // Flush any user edits in the outgoing viewport window BEFORE swapping (§6 — ZERO LOST EDITS!)
+        // Flush any user edits in the outgoing viewport window BEFORE swapping (§3 & §4)!
+        // NEVER ignore flush errors: abort viewport swap and report error so ZERO edits are lost!
         if let Some(slide) = self.document.presentation().slide(self.current_slide) {
             if let Some(cur_sheet) = slide.shapes.iter().find_map(|sh| {
                 if let ibis_doc_model::ShapeKind::Sheet(s) = &sh.kind {
@@ -2935,29 +2973,68 @@ impl SlideEditor {
                     None
                 }
             }) {
-                let _ = crate::native_sheet::flush_viewport_edits_into_native_session(
+                if let Err(err) = crate::native_sheet::flush_viewport_edits_into_native_session(
                     &session,
                     sheet_idx,
                     cur_sheet,
-                );
+                ) {
+                    self.set_status(
+                        format!("Cannot slide viewport — failed to preserve edits: {err}"),
+                        cx,
+                    );
+                    return false;
+                }
             }
         }
 
-        let target_r0 = vis_top_row.saturating_sub(128).min(max_pop_row);
+        let target_r0 = if needs_v {
+            vis_top_row.saturating_sub(128).min(max_pop_row)
+        } else {
+            0
+        };
         let target_r1 = target_r0
             .saturating_add(crate::native_sheet::NATIVE_VIEWPORT_WINDOW_ROWS - 1)
             .min(max_pop_row.max(target_r0));
 
-        if let Ok(Some(new_sheet)) = crate::native_sheet::refresh_native_viewport_window(
+        let target_c0 = if needs_h {
+            vis_left_col.saturating_sub(16).min(max_pop_col)
+        } else {
+            0
+        };
+        let target_c1 = target_c0
+            .saturating_add(crate::native_sheet::NATIVE_VIEWPORT_WINDOW_COLS - 1)
+            .min(max_pop_col.max(target_c0));
+
+        match crate::native_sheet::refresh_native_viewport_window(
             &session,
             sheet_idx,
             target_r0,
             target_r1,
-            win_c0,
-            win_c1,
+            target_c0,
+            target_c1,
         ) {
-            if let Some(slide) = self.document.presentation_mut().slide_mut(self.current_slide) {
-                crate::native_sheet::apply_materialized_sheet_to_slide(new_sheet, slide);
+            Ok(Some((new_sheet, applied_win))) => {
+                if let Some(slide) = self.document.presentation_mut().slide_mut(self.current_slide) {
+                    crate::native_sheet::apply_materialized_sheet_to_slide(new_sheet, slide);
+                    // Commit `projected_window` ONLY AFTER the new Sheet projection succeeded (§4)!
+                    session.record_projected_window(
+                        sheet_idx,
+                        applied_win.0,
+                        applied_win.1,
+                        applied_win.2,
+                        applied_win.3,
+                    );
+                    // Preserve exact scroll offset so GPUI never jumps back to top!
+                    self.workspace_scroll.set_offset(cur_scroll);
+                    cx.notify();
+                    return true;
+                }
+                false
+            }
+            Ok(None) => false,
+            Err(err) => {
+                self.set_status(format!("Failed to load viewport rows: {err}"), cx);
+                false
             }
         }
     }
@@ -4311,7 +4388,9 @@ impl Render for SlideEditor {
         // O(1) fast-path check on every frame; slides the bounded 512-row window in ~0.1 ms when
         // scrolling past row 512 (e.g. row 20,000 / 45,917), flushing edits FIRST so ZERO edits are lost!
         #[cfg(not(target_family = "wasm"))]
-        self.sync_native_viewport_on_scroll();
+        {
+            self.sync_native_viewport_on_scroll(cx);
+        }
         // The browser version: the characters typed or pasted after the file was opened that the chunks taken so far lack are followed (GitHub issue #157).
         #[cfg(target_family = "wasm")]
         self.follow_subset_chunks(cx);

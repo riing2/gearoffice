@@ -116,13 +116,20 @@ impl SlideEditor {
             .child(crate::editor::wheel_zoom_listener(cx))
             .child(crate::editor::bounds_observer(move |bounds, window, cx| {
                 let changed = entity.update(cx, |this, cx| {
+                    let mut dirty = false;
                     if this.workspace_bounds != Some(bounds) {
                         this.workspace_bounds = Some(bounds);
                         cx.notify();
-                        true
-                    } else {
-                        false
+                        dirty = true;
                     }
+                    // Live GPUI scroll observer for native virtualized workbooks: runs on EVERY
+                    // layout/paint frame (catching scrollbar drag, mouse wheel, trackpad, keyboard,
+                    // Go To) even when GPUI does not invoke `SlideEditor::render()` during scroll!
+                    #[cfg(not(target_family = "wasm"))]
+                    if this.sync_native_viewport_on_scroll(cx) {
+                        dirty = true;
+                    }
+                    dirty
                 });
                 if changed {
                     window.on_next_frame(move |window, _| window.refresh());
