@@ -76,24 +76,36 @@ impl SlideEditor {
                     .overflow_scroll()
                     .no_bounce()
                     .track_scroll(&self.workspace_scroll)
-                    .when_some(layout.zip(content), |d, (layout, content)| {
-                        // The page layout view: the papers (page_layout.rs); else the slide.
-                        match with_format!(self, workspace_page_layout(self, content, cx)) {
-                            Some(papers) => d.child(papers),
-                            None => {
-                                let lead = with_format!(self, workspace_main_pane_lead(self));
-                                d.child(
-                                    div()
-                                        .relative()
-                                        .flex_none()
-                                        .left(lead.x)
-                                        .top(lead.y)
-                                        .w(content.size.width)
-                                        .h(content.size.height)
-                                        .child(self.render_slide(layout, content, cx)),
-                                )
-                            }
+                    .map(|d| {
+                        #[cfg(not(target_family = "wasm"))]
+                        if let Some(ref ws) = self.native_word_session {
+                            return d.child(
+                                crate::native_writer_render::render_native_word_preview_element(
+                                    std::sync::Arc::clone(ws),
+                                    96.0,
+                                    self.zoom.unwrap_or(1.0) as f64,
+                                ),
+                            );
                         }
+                        d.when_some(layout.zip(content), |d, (layout, content)| {
+                            // The page layout view: the papers (page_layout.rs); else the slide.
+                            match with_format!(self, workspace_page_layout(self, content, cx)) {
+                                Some(papers) => d.child(papers),
+                                None => {
+                                    let lead = with_format!(self, workspace_main_pane_lead(self));
+                                    d.child(
+                                        div()
+                                            .relative()
+                                            .flex_none()
+                                            .left(lead.x)
+                                            .top(lead.y)
+                                            .w(content.size.width)
+                                            .h(content.size.height)
+                                            .child(self.render_slide(layout, content, cx)),
+                                    )
+                                }
+                            }
+                        })
                     }),
             )
             // Frozen panes: the sheet again, over the scrolled one, held

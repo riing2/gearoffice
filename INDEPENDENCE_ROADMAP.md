@@ -73,3 +73,71 @@ If immediate proprietary distribution is required before completing Stages 4–9
 - [x] `gear-layout` 1.0 (UI-agnostic geometry, paragraph/line/section/table layout, flow pagination, hit-testing, incremental relayout, bounded page cache) — implemented (`NOT VERIFIED`)
 - [ ] `GearRender` 1.0 (GPU/GPUI renderer consuming `LayoutSnapshot` directly with zero dual-metrics)
 - [ ] Native `GearWriter` interactive editor cutover (retiring `ibis-office-docx` once MS Word Compatibility Lab passes)
+
+
+---
+
+## Independence Roadmap Update — Word Native Stack (2026-12-13)
+
+- [x] `gear-layout` 1.1 (recursive capability gate, OOXML initial section, multi-column flow, resumable pagination, convergence incremental relayout) — implemented (`NOT VERIFIED`)
+- [x] `gear-render` 1.0 (neutral display list, single-source glyphs, byte-budgeted cache, virtualized viewport) — implemented (`NOT VERIFIED`)
+- [x] `gear-writer` 1.0 (`NativeWordSession`, validated commands, Vietnamese IME, coalescing Undo/Redo, transactional save + rebind) — implemented (`NOT VERIFIED`)
+- [x] Opt-in GPUI adapter (`native_writer.rs` + `native_writer_render.rs`, gated behind `GEAROFFICE_NATIVE_WORD`) — implemented (`NOT VERIFIED`)
+- [ ] Compile, unit test, and verify GPU glyph atlas rasterization in `native_writer_render.rs`
+- [ ] Structural paragraph split/merge DOCX serializer & MS Word Compatibility Lab verification before enabling native Word by default
+
+
+---
+
+## Independence Roadmap Update — GearWriter 2.0 (2026-12-13)
+
+- [x] `gear-layout` multilevel list tracker (`list_layout.rs`) — implemented (`NOT VERIFIED`)
+- [x] `gear-writer` 2.0 professional tools (`Find/Replace`, `Navigation Outline`, `Word Count`, `Format Painter`, `Print Preview/PDF Plan`, local `Mail Merge`) + `TableOp` + `Word Compatibility Lab` fixtures — implemented (`NOT VERIFIED`)
+- [ ] Structural DOCX serializer for `TableOp`, `SplitParagraph`/`MergeParagraph`, and `SectionProps`
+- [ ] Verification Mode (`cargo check` / `cargo test` / MS Word reference comparison) upon project owner approval
+
+
+---
+
+## Independence Roadmap Update — Presentation Track (2026-12-13)
+
+- [x] `gear-presentation-model` 1.0 (authoritative slide/master/layout/theme/shape/transition/animation model) — implemented (`NOT VERIFIED`)
+- [x] `gear-presentation-formats` 1.0 (progressive reader + transactional targeted PPTX/PPTM writer) — implemented (`NOT VERIFIED`)
+- [ ] Native `GearPresentation` GPU slide renderer, slide editor & slideshow playback
+
+
+### Phase Update — GearPDF Core 1.0 (2026-12-13 — `SOURCE_ONLY`, `NOT VERIFIED`)
+- Established independent `crates/gear-pdf/` foundation for PDF parsing, security hardening, progressive page access, `ToUnicode` text extraction, and transactional incremental save.
+- Next PDF milestones before removing `ibis-pdf` / `ibis-office-pdf`:
+  1. Integrate `hayro-syntax` (Apache-2.0) for PDF 1.5+ XRef/Object streams & encrypted PDF credentialed opening.
+  2. Build `hayro-interpret` (Apache-2.0) → `gear-render` GPU display-list adapter for native PDF visual rendering.
+  3. Run full build, unit tests, malformed-PDF fuzzing, and real-world PDF visual parity verification.
+
+
+### Phase Update — GearPDF Native 1.0 (2026-12-13 — `SOURCE_ONLY`, `NOT VERIFIED`)
+- Added independent `crates/gear-pdf-ui/` and wired `NativePdfSession` into `ibis-office-shell` open & transactional Ctrl+S/Save As paths with automatic fallback to `ibis-pdf` for unsupported PDFs.
+- Remaining blockers before removing `ibis-pdf` / `ibis-office-pdf`:
+  1. `hayro-interpret` → `gear-render` GPU page rendering adapter.
+  2. `hayro-syntax` integration for PDF 1.5+ XRef/Object streams & encrypted PDFs.
+  3. Full compile, test, and visual parity verification.
+
+
+### Phase Update — GearFormats 1.0 + GearODF 2.0 (2026-12-13 — `SOURCE_ONLY`, `NOT VERIFIED`)
+- Unified content-first format registry (`crates/gear-formats/`) and expanded `gear-odf` 2.0 (`ODT`/`OTT`, `ODP`/`OTP`) established.
+- Remaining format migration blockers before removing `ibis-formats`, `ibis-odf`, `ibis-emf`, `ibis-eot`:
+  1. Full compile & unit test verification of `gear-formats` and `gear-odf` 2.0.
+  2. Clean-room EMF/WMF renderer and EOT unpacker (or verified permissive equivalents) to match legacy vector/font fidelity.
+  3. Native ODT/ODP visual editing & lossless ODT/ODP writer cutover.
+
+
+### Phase Update — GearShell 1.0 + GearApp 1.0 + GearBoost 3.0 (2026-12-13 — `SOURCE_ONLY`, `NOT VERIFIED`)
+- Completed source implementation of independent `crates/gear-shell/` and `crates/gear-boost/` foundations.
+- Next mandatory phase when build/verification is permitted:
+  1. Run `cargo +1.95.0 check --workspace` and `cargo +1.95.0 test` across all independent `gear-*` crates.
+  2. Wire live GPUI windows/ribbon actions from `ibis-office-shell` to `GearAppBootstrap` and `gear-shell::CommandRouter` incrementally.
+  3. Execute `GearTestMetrics` cold/warm startup, RAM, frame-time, and real-world Office compatibility verification before retiring legacy `ibis-*` crates.
+
+
+### Final Independence Audit Checkpoint (2026-12-13 — `SOURCE_ONLY`)
+- All 25 independent `gear-*` engine, format, AI, shell, and boost foundation crates are authored in source with zero `ibis-*` dependencies and zero cycles.
+- Exact 5 remaining blockers before zero-`ibis` release cutover and relicensing review are recorded in `GEAROFFICE_FINAL_INDEPENDENCE_AUDIT.md` §5.

@@ -1,0 +1,14 @@
+# Copyright (c) 2026 GearOffice Contributors (2Gear).
+# Internal independent crate — license to be finalized by the project owner.
+
+[package]
+name = "gear-pdf"
+description = "Independent ISO 32000 PDF COS model, hardened progressive parser, ToUnicode text extractor, and object-aware incremental transactional writer for GearOffice."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+gear-core.workspace = true
+gear-model-primitives.workspace = true
+flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }

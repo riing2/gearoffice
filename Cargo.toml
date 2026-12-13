@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/gear-core", "crates/gear-ooxml", "crates/gear-odf", "crates/gear-model-primitives", "crates/gear-writer-model", "crates/gear-writer-formats", "crates/gear-typography", "crates/gear-layout", "crates/gear-spreadsheet", "crates/gear-calc", "crates/gear-ai", "crates/gear-ai-transport", "crates/gear-ai-writer", "crates/gear-ai-spreadsheet", "crates/gear-ai-router", "crates/gear-ai-ui", "crates/ibis-calc", "crates/ibis-m-lang", "crates/ibis-office-base", "crates/ibis-office-macros", "crates/ibis-office-render", "crates/ibis-office-shell", "crates/ibis-office-docx", "crates/ibis-office-pptx", "crates/ibis-office-xlsx", "crates/ibis-doc-model", "crates/ibis-ooxml", "crates/gpui-ios", "crates/gpui-android", "crates/j2k-rs", "crates/ibis-xps", "crates/ibis-xdw", "crates/ibis-xdw-read", "crates/ibis-ofd", "crates/ibis-office-pdf", "crates/ibis-pdf", "crates/ibis-emf", "crates/ibis-eot", "crates/ibis-imgdiff", "crates/ibis-formats", "crates/ibis-odf", "crates/ibis-jtd", "crates/ibis-office-updater", "crates/ibis-appimage", "crates/ibis-office-app", "tools/ibis-bench", "crates/ibis-doc-service", "crates/ibis-mcp", "tools/ibis-font-subsetter"]
+members = ["crates/gear-core", "crates/gear-ooxml", "crates/gear-odf", "crates/gear-model-primitives", "crates/gear-writer-model", "crates/gear-writer-formats", "crates/gear-typography", "crates/gear-layout", "crates/gear-render", "crates/gear-writer", "crates/gear-presentation-model", "crates/gear-presentation-formats", "crates/gear-pdf", "crates/gear-pdf-ui", "crates/gear-formats", "crates/gear-shell", "crates/gear-boost", "crates/gear-spreadsheet", "crates/gear-calc", "crates/gear-ai", "crates/gear-ai-transport", "crates/gear-ai-writer", "crates/gear-ai-spreadsheet", "crates/gear-ai-router", "crates/gear-ai-ui", "crates/ibis-calc", "crates/ibis-m-lang", "crates/ibis-office-base", "crates/ibis-office-macros", "crates/ibis-office-render", "crates/ibis-office-shell", "crates/ibis-office-docx", "crates/ibis-office-pptx", "crates/ibis-office-xlsx", "crates/ibis-doc-model", "crates/ibis-ooxml", "crates/gpui-ios", "crates/gpui-android", "crates/j2k-rs", "crates/ibis-xps", "crates/ibis-xdw", "crates/ibis-xdw-read", "crates/ibis-ofd", "crates/ibis-office-pdf", "crates/ibis-pdf", "crates/ibis-emf", "crates/ibis-eot", "crates/ibis-imgdiff", "crates/ibis-formats", "crates/ibis-odf", "crates/ibis-jtd", "crates/ibis-office-updater", "crates/ibis-appimage", "crates/ibis-office-app", "tools/ibis-bench", "crates/ibis-doc-service", "crates/ibis-mcp", "tools/ibis-font-subsetter"]
 # The GPUI forks under forks/ are separate packages patched in below, not members.
 exclude = ["forks"]
 
@@ -18,6 +18,15 @@ gear-writer-model = { path = "crates/gear-writer-model" }
 gear-writer-formats = { path = "crates/gear-writer-formats" }
 gear-typography = { path = "crates/gear-typography" }
 gear-layout = { path = "crates/gear-layout" }
+gear-render = { path = "crates/gear-render" }
+gear-writer = { path = "crates/gear-writer" }
+gear-presentation-model = { path = "crates/gear-presentation-model" }
+gear-presentation-formats = { path = "crates/gear-presentation-formats" }
+gear-pdf = { path = "crates/gear-pdf" }
+gear-pdf-ui = { path = "crates/gear-pdf-ui" }
+gear-formats = { path = "crates/gear-formats" }
+gear-shell = { path = "crates/gear-shell" }
+gear-boost = { path = "crates/gear-boost" }
 gear-spreadsheet = { path = "crates/gear-spreadsheet" }
 gear-calc = { path = "crates/gear-calc" }
 gear-ai = { path = "crates/gear-ai" }
@@ -93,6 +102,24 @@ opt-level = 3
 [profile.release.package.gear-typography]
 opt-level = 3
 [profile.release.package.gear-layout]
+opt-level = 3
+[profile.release.package.gear-render]
+opt-level = 3
+[profile.release.package.gear-writer]
+opt-level = 3
+[profile.release.package.gear-presentation-model]
+opt-level = 3
+[profile.release.package.gear-presentation-formats]
+opt-level = 3
+[profile.release.package.gear-pdf]
+opt-level = 3
+[profile.release.package.gear-pdf-ui]
+opt-level = 3
+[profile.release.package.gear-formats]
+opt-level = 3
+[profile.release.package.gear-shell]
+opt-level = 3
+[profile.release.package.gear-boost]
 opt-level = 3
 [profile.release.package.ibis-calc]
 opt-level = 3

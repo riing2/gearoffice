@@ -55,3 +55,11 @@ GearOffice incorporates open-source software, fonts, icons, audio assets, and pu
 ## 5. Standalone AI Proxy Server Dependencies (`server/package.json`)
 
 - `@google/genai` (`Apache-2.0`), `dotenv` (`BSD-2-Clause`), `express` (`MIT`), `express-rate-limit` (`MIT`), `helmet` (`MIT`), `jsonwebtoken` (`MIT`), `mysql2` (`MIT`).
+
+
+---
+
+## 6. Independent GearOffice Internal Crates & Audit Status (2026-12-13)
+
+- **25 Independent `crates/gear-*` crates** (`gear-core`, `gear-model-primitives`, `gear-ooxml`, `gear-odf`, `gear-spreadsheet`, `gear-calc`, `gear-writer-model`, `gear-writer-formats`, `gear-typography`, `gear-layout`, `gear-render`, `gear-writer`, `gear-presentation-model`, `gear-presentation-formats`, `gear-pdf`, `gear-pdf-ui`, `gear-formats`, `gear-shell`, `gear-boost`, `gear-ai`, `gear-ai-transport`, `gear-ai-writer`, `gear-ai-spreadsheet`, `gear-ai-router`, `gear-ai-ui`): zero `ibis-*` dependencies (`SOURCE_ONLY`, `NOT VERIFIED`).
+- **Active Legal Notice:** Because `GearOffice.exe` (`crates/ibis-office-app`) still links upstream/derivative `ibis-*` crates, Section 1 (`AGPL-3.0-only` + `NOTICE` *"Powered by ibisOffice"*) remains in full force. See `GEAROFFICE_FINAL_INDEPENDENCE_AUDIT.md`.

@@ -1,0 +1,11 @@
+[package]
+name = "gear-pdf-ui"
+version = "0.1.0"
+edition = "2024"
+description = "GearOffice independent native PDF session controller, virtualized viewer state & object-level editing coordinator"
+publish = false
+
+[dependencies]
+gear-core = { workspace = true }
+gear-pdf = { workspace = true }
+gear-render = { workspace = true }

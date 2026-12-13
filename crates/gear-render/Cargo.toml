@@ -1,0 +1,15 @@
+# Copyright (c) 2026 GearOffice Contributors (2Gear).
+# Internal independent crate — license to be finalized by the project owner.
+
+[package]
+name = "gear-render"
+description = "Independent UI-agnostic document display list, single-source glyph rendering, bounded render cache, and virtualized page viewport scheduler for GearOffice."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+gear-core.workspace = true
+gear-layout.workspace = true
+gear-model-primitives.workspace = true
+gear-typography.workspace = true

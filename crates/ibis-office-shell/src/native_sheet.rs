@@ -1876,3 +1876,122 @@ pub fn sync_and_recalc_native_session(
     }
     Ok(())
 }
+
+
+/// Unified GearSpreadsheet 3.0 Fill Handle executor for both XLSX (`GearWorkbook`) and ODS
+/// (`OdfWorkbook`), preserving leading-zero text, styles, and explicit changesets (§4).
+#[cfg(not(target_family = "wasm"))]
+pub fn execute_native_fill_handle(
+    session: &NativeWorkbookSession,
+    sheet_idx: usize,
+    src_r0: u32,
+    src_r1: u32,
+    src_c0: u32,
+    src_c1: u32,
+    dst_r0: u32,
+    dst_r1: u32,
+    dst_c0: u32,
+    dst_c1: u32,
+) -> Result<usize, String> {
+    let source_cells = match &session.backend {
+        NativeBackend::Xlsx(wb) => wb.query_viewport(sheet_idx, src_r0, src_r1, src_c0, src_c1),
+        NativeBackend::Ods(odf_mu) => {
+            let odf = odf_mu.lock().map_err(|_| "ODS lock poisoned".to_string())?;
+            odf.query_sheet_viewport(sheet_idx, src_r0, src_r1, src_c0, src_c1)
+        }
+    };
+    let patches = gear_spreadsheet::compute_fill_handle_patches(
+        &source_cells,
+        src_r0,
+        src_r1,
+        src_c0,
+        src_c1,
+        dst_r0,
+        dst_r1,
+        dst_c0,
+        dst_c1,
+    );
+    let count = patches.len();
+    if count == 0 {
+        return Ok(0);
+    }
+    match &session.backend {
+        NativeBackend::Xlsx(wb) => {
+            for p in patches {
+                wb.apply_cell_patch(sheet_idx, p).map_err(|e| e.to_string())?;
+            }
+        }
+        NativeBackend::Ods(odf_mu) => {
+            let mut odf = odf_mu.lock().map_err(|_| "ODS lock poisoned".to_string())?;
+            let mut pending = session.pending_ods_edits.lock().unwrap();
+            for p in patches {
+                let (val, formula) = match p.value {
+                    CellPatchValue::Clear => (gear_odf::OdfCellValue::Blank, None),
+                    CellPatchValue::Numeric(ref s) => {
+                        let n = s.parse::<f64>().unwrap_or(0.0);
+                        (
+                            gear_odf::OdfCellValue::Number {
+                                raw: Arc::from(s.as_str()),
+                                value: n,
+                            },
+                            None,
+                        )
+                    }
+                    CellPatchValue::Boolean(b) => (gear_odf::OdfCellValue::Boolean(b), None),
+                    CellPatchValue::Error(ref e) => {
+                        (gear_odf::OdfCellValue::Error(Arc::from(e.as_str())), None)
+                    }
+                    CellPatchValue::InlineString(ref s) => {
+                        (gear_odf::OdfCellValue::Text(Arc::from(s.as_str())), None)
+                    }
+                    CellPatchValue::Formula { formula, cached_result } => (
+                        gear_odf::OdfCellValue::Text(Arc::from(
+                            cached_result.as_deref().unwrap_or(""),
+                        )),
+                        Some(formula),
+                    ),
+                    CellPatchValue::TypedFormula { formula, .. } => {
+                        (gear_odf::OdfCellValue::Blank, Some(formula))
+                    }
+                };
+                if let Some(sh) = odf.sheets.get_mut(sheet_idx) {
+                    sh.store
+                        .set_cell(p.row, p.col, val.clone(), formula.as_deref().map(Arc::from))
+                        .map_err(|e| e.to_string())?;
+                }
+                pending.insert(
+                    (sheet_idx, p.row, p.col),
+                    gear_odf::OdfCellEdit {
+                        sheet_index: sheet_idx,
+                        row: p.row,
+                        col: p.col,
+                        value: val,
+                        formula,
+                    },
+                );
+            }
+        }
+    }
+    session.bump_edit_revision();
+    Ok(count)
+}
+
+/// Sparse native Find across populated cells of `sheet_idx` (works identically for XLSX & ODS, §4).
+#[cfg(not(target_family = "wasm"))]
+pub fn find_in_native_sheet(
+    session: &NativeWorkbookSession,
+    sheet_idx: usize,
+    needle: &str,
+    case_sensitive: bool,
+) -> Vec<(u32, u32)> {
+    let max_r = session.max_populated_row(sheet_idx);
+    let max_c = session.max_populated_col(sheet_idx);
+    let cells = match &session.backend {
+        NativeBackend::Xlsx(wb) => wb.query_viewport(sheet_idx, 0, max_r, 0, max_c),
+        NativeBackend::Ods(odf_mu) => odf_mu
+            .lock()
+            .map(|o| o.query_sheet_viewport(sheet_idx, 0, max_r, 0, max_c))
+            .unwrap_or_default(),
+    };
+    gear_spreadsheet::find_matching_cells(&cells, needle, case_sensitive)
+}

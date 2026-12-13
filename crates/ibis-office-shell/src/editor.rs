@@ -665,6 +665,12 @@ pub struct SlideEditor {
     /// GearSpreadsheet 1.2 + GearCalc 1.1 authoritative native runtime session.
     #[cfg(not(target_family = "wasm"))]
     pub native_session: Option<std::sync::Arc<crate::native_sheet::NativeWorkbookSession>>,
+    /// Opt-in native Word session (`GEAROFFICE_NATIVE_WORD=preview|edit`, default `None`/Legacy).
+    #[cfg(not(target_family = "wasm"))]
+    pub native_word_session: Option<std::sync::Arc<std::sync::Mutex<gear_writer::NativeWordSession>>>,
+    /// GearPDF Native 1.0 authoritative PDF session + virtualized viewer controller (falls back to legacy `ibis-pdf` when `None`).
+    #[cfg(not(target_family = "wasm"))]
+    pub native_pdf_session: Option<std::sync::Arc<std::sync::Mutex<crate::native_pdf::NativePdfRuntime>>>,
     /// Last title sent to Win32/OS window title bar so `render_window` avoids redundant syscalls every frame.
     last_window_title: String,
 }
@@ -1029,6 +1035,10 @@ impl SlideEditor {
             is_csv_streaming: false,
             #[cfg(not(target_family = "wasm"))]
             native_session: None,
+            #[cfg(not(target_family = "wasm"))]
+            native_word_session: None,
+            #[cfg(not(target_family = "wasm"))]
+            native_pdf_session: None,
             last_window_title: String::new(),
         }
     }
@@ -1314,6 +1324,8 @@ impl SlideEditor {
         #[cfg(not(target_family = "wasm"))]
         {
             self.native_session = None;
+            self.native_word_session = None;
+            self.native_pdf_session = None;
             self.path = None;
             self.protection_password = None;
         }
@@ -1682,6 +1694,29 @@ impl SlideEditor {
                             } else {
                                 None
                             };
+                            // Opt-in native read-only Word preview (`GEAROFFICE_NATIVE_WORD=preview|edit`).
+                            // Default `Legacy` mode returns `Ok(None)` in O(1) with ZERO extra parsing!
+                            if path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+                                e.eq_ignore_ascii_case("docx")
+                                    || e.eq_ignore_ascii_case("docm")
+                                    || e.eq_ignore_ascii_case("dotx")
+                                    || e.eq_ignore_ascii_case("dotm")
+                            }) {
+                                this.native_word_session =
+                                    crate::native_writer::open_native_word_session_opt_in(&path, true)
+                                        .ok()
+                                        .flatten()
+                                        .map(|s| std::sync::Arc::new(std::sync::Mutex::new(s)));
+                            }
+                            if path
+                                .extension()
+                                .and_then(|e| e.to_str())
+                                .is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
+                            {
+                                this.native_pdf_session =
+                                    crate::native_pdf::open_native_pdf_session_if_supported(&path)
+                                        .map(|rt| std::sync::Arc::new(std::sync::Mutex::new(rt)));
+                            }
                             // A sheet read in chunks is saved as changes from the empty sheet it starts as.
                             if loaded.csv_stream.is_some() {
                                 this.source = Some(loaded.source);
@@ -5475,6 +5510,10 @@ impl SlideEditor {
                 is_csv_streaming: _,
                 #[cfg(not(target_family = "wasm"))]
                 native_session: _,
+                #[cfg(not(target_family = "wasm"))]
+                native_word_session: _,
+                #[cfg(not(target_family = "wasm"))]
+                native_pdf_session: _,
                 last_window_title: _,
                 jtd_original: _,
                 jtd_gallery: _,

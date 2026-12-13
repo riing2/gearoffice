@@ -14,6 +14,8 @@ name = "GearOffice"
 path = "src/main.rs"
 
 [dependencies]
+gear-shell.workspace = true
+gear-boost.workspace = true
 ibis-calc.workspace = true
 ibis-office-base.workspace = true
 ibis-office-render.workspace = true

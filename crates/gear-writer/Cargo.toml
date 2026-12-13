@@ -1,0 +1,19 @@
+# Copyright (c) 2026 GearOffice Contributors (2Gear).
+# Internal independent crate — license to be finalized by the project owner.
+
+[package]
+name = "gear-writer"
+description = "Independent native Word document editing runtime (NativeWordSession, validated run-aware commands, Vietnamese IME, transactional Undo/Redo, and lossless DOCX/DOCM save) for GearOffice."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+gear-core.workspace = true
+gear-layout.workspace = true
+gear-model-primitives.workspace = true
+gear-ooxml.workspace = true
+gear-render.workspace = true
+gear-typography.workspace = true
+gear-writer-formats.workspace = true
+gear-writer-model.workspace = true

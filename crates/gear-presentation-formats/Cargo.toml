@@ -1,0 +1,18 @@
+# Copyright (c) 2026 GearOffice Contributors (2Gear).
+# Internal independent crate — license to be finalized by the project owner.
+
+[package]
+name = "gear-presentation-formats"
+description = "Independent PresentationML (PPTX/PPTM/PPSX/PPSM/POTX/POTM) progressive reader and transactional lossless targeted writer for GearOffice."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+gear-core.workspace = true
+gear-model-primitives.workspace = true
+gear-ooxml.workspace = true
+gear-presentation-model.workspace = true
+
+[dev-dependencies]
+crc32fast = "1.5"

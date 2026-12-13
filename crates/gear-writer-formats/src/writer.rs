@@ -71,6 +71,7 @@ pub enum WordMutation {
         run_index: usize,
         bold: Option<bool>,
         italic: Option<bool>,
+        underline: Option<String>,
         font_size: Option<HalfPoint>,
         font_ascii: Option<String>,
         color: Option<ColorSpec>,
@@ -256,6 +257,7 @@ struct RunFormatPatch {
     mutation_idx: usize,
     bold: Option<bool>,
     italic: Option<bool>,
+    underline: Option<String>,
     font_size: Option<HalfPoint>,
     font_ascii: Option<String>,
     color: Option<ColorSpec>,
@@ -475,6 +477,7 @@ pub fn patch_main_document_xml(
                 run_index,
                 bold,
                 italic,
+                underline,
                 font_size,
                 font_ascii,
                 color,
@@ -495,6 +498,7 @@ pub fn patch_main_document_xml(
                         mutation_idx: m_idx,
                         bold: *bold,
                         italic: *italic,
+                        underline: underline.clone(),
                         font_size: *font_size,
                         font_ascii: font_ascii.clone(),
                         color: color.clone(),
@@ -705,6 +709,9 @@ pub fn patch_main_document_xml(
                     let suppress = match loc {
                         "b" => cur_run_fmt_patch.as_ref().is_some_and(|p| p.bold.is_some()),
                         "i" => cur_run_fmt_patch.as_ref().is_some_and(|p| p.italic.is_some()),
+                        "u" => cur_run_fmt_patch
+                            .as_ref()
+                            .is_some_and(|p| p.underline.is_some()),
                         "sz" => cur_run_fmt_patch
                             .as_ref()
                             .is_some_and(|p| p.font_size.is_some()),
@@ -1015,6 +1022,16 @@ fn write_run_patch_elements(out: &mut Vec<u8>, pfx: &str, patch: &RunFormatPatch
             write_str(out, &val_attr);
             write_str(out, "=\"0\"/>");
         }
+    }
+    if let Some(ref u) = patch.underline {
+        let tag = qualify_wml(pfx, "u");
+        out.push(b'<');
+        write_str(out, &tag);
+        out.push(b' ');
+        write_str(out, &val_attr);
+        write_str(out, "=\"");
+        write_str(out, &escape_xml_attr(u));
+        write_str(out, "\"/>");
     }
     if let Some(sz) = patch.font_size {
         let tag = qualify_wml(pfx, "sz");

@@ -85,6 +85,32 @@ impl SlideEditor {
     /// Enter, and the format shortcuts. Characters come through the text
     /// input (`text_edit.rs`), not here.
     pub fn on_text_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // Opt-in GearWriter Native 1.0 keyboard/editing hook (active ONLY when
+        // `GEAROFFICE_NATIVE_WORD=edit` and `native_word_session` is attached!).
+        #[cfg(not(target_family = "wasm"))]
+        if let Some(ref ws) = self.native_word_session {
+            let k = &event.keystroke;
+            let ctrl = k.modifiers.platform || (k.modifiers.control && !cfg!(target_os = "macos"));
+            match crate::native_writer::dispatch_native_word_keydown(
+                ws,
+                k.key.as_str(),
+                k.key_char.as_deref(),
+                ctrl,
+                k.modifiers.shift,
+            ) {
+                Ok(true) => {
+                    cx.stop_propagation();
+                    cx.notify();
+                    return;
+                }
+                Ok(false) => {}
+                Err(err) => {
+                    self.set_status(format!("Native Writer edit blocked: {err}"), cx);
+                    cx.stop_propagation();
+                    return;
+                }
+            }
+        }
         // The format's own keys come first (a presentation's path being drawn, its outline's line being edited).
         if with_format!(self, text_key_early(self, event, window, cx)) {
             return;

@@ -160,6 +160,7 @@ fn test_vietnamese_docx_read_and_targeted_roundtrip_preserves_vba_and_unknown_xm
         run_index: 0,
         bold: Some(true),
         italic: None,
+        underline: Some("single".to_string()),
         font_size: Some(HalfPoint(26)),
         font_ascii: Some("Times New Roman".to_string()),
         color: Some(ColorSpec::Rgb(RgbColor(0x14243D))),

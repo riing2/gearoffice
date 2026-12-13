@@ -20,6 +20,15 @@ gear-ooxml.workspace = true
 gear-writer-formats.workspace = true
 gear-typography.workspace = true
 gear-layout.workspace = true
+gear-render.workspace = true
+gear-writer.workspace = true
+gear-presentation-model.workspace = true
+gear-presentation-formats.workspace = true
+gear-pdf.workspace = true
+gear-pdf-ui.workspace = true
+gear-formats.workspace = true
+gear-shell.workspace = true
+gear-boost.workspace = true
 ibis-xdw = { workspace = true, optional = true }
 ibis-calc.workspace = true
 ibis-office-base.workspace = true

@@ -1,12 +1,13 @@
 // Copyright (c) 2026 GearOffice Contributors (2Gear).
 // Internal independent crate — license to be finalized by the project owner.
-//! Flow Pagination Engine (`gear-layout` 1.0, §21, §24, §30).
+//! Resumable Multi-Column Flow Pagination Engine (`gear-layout` 1.1, §1, §4, §6).
 //!
-//! Performs true flow pagination driven by actual line heights, paragraph spacing,
-//! `keep_with_next`, `keep_lines`, widow/orphan control, explicit page breaks, section breaks,
-//! and table row pagination with repeated header rows — NEVER fixed character/paragraph counts
-//! and NEVER fake blank pages! Supports progressive `max_pages` limit for instant first-page
-//! layout (§30).
+//! Features:
+//! - OOXML initial section selection (`section_props_for_block`).
+//! - Multi-column flow (`0..column_count`) + continuous section break adoption on the same page.
+//! - Keep-with-next lookahead, keep-lines-together, widow/orphan control, explicit inline breaks.
+//! - Page-aware footnote area reservation on referencing pages.
+//! - Resumable progressive pagination via `PaginationCursor` & `PageState`.
 
 use gear_model_primitives::{Emu, RectEmu, StableNodeId};
 use gear_typography::{FontDatabase, TextDirection};
@@ -15,28 +16,47 @@ use gear_writer_model::{Block, SectionProps, WriterDocument};
 use crate::floating_layout::FloatingObjectPlacement;
 use crate::footnote_layout::PageFootnoteArea;
 use crate::geometry::PageGeometry;
-use crate::header_footer::{HeaderFooterLayout, build_header_footer_layout};
+use crate::header_footer::{HeaderFooterLayout, PageFieldValue, build_header_footer_layout};
 use crate::line_layout::LineFragment;
 use crate::paragraph_layout::{LaidOutParagraph, layout_paragraph};
 use crate::section_layout::{page_geometry_from_section, pages_to_advance_for_section_break};
 use crate::table_layout::{LaidOutTable, TableFragment, layout_table};
 
-/// Page-placed fragment of a paragraph (supports splitting a long paragraph across pages while
-/// preserving widow/orphan rules and mapping every fragment back to its `StableNodeId`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PageState {
+    Pending,
+    Ready,
+    Invalidated,
+    Failed,
+}
+
 #[derive(Clone, Debug)]
 pub struct ParagraphFragment {
     pub paragraph_id: StableNodeId,
     pub source_index: usize,
     pub rect_emu: RectEmu,
+    pub column_index: u16,
     pub line_start: usize,
     pub line_end: usize,
     pub lines: Vec<LineFragment>,
+}
+
+/// Exact resumable pagination continuation cursor at the start of a page.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PaginationCursor {
+    pub next_block_index: usize,
+    pub section_index: usize,
+    pub page_number: u32,
+    pub is_first_page_of_section: bool,
+    pub prev_space_after_emu: i64,
 }
 
 /// Immutable layout snapshot of one physical page.
 #[derive(Clone, Debug)]
 pub struct PageSnapshot {
     pub page_number: u32,
+    pub page_revision: u64,
+    pub state: PageState,
     pub section_index: usize,
     pub geometry: PageGeometry,
     pub header_footer: HeaderFooterLayout,
@@ -44,11 +64,24 @@ pub struct PageSnapshot {
     pub tables: Vec<TableFragment>,
     pub floating_objects: Vec<FloatingObjectPlacement>,
     pub footnotes: PageFootnoteArea,
+    pub start_cursor: PaginationCursor,
+}
+
+impl PageSnapshot {
+    pub fn estimated_memory_bytes(&self) -> usize {
+        std::mem::size_of::<Self>()
+            + self.paragraphs.len() * std::mem::size_of::<ParagraphFragment>()
+            + self
+                .paragraphs
+                .iter()
+                .map(|p| p.lines.len() * std::mem::size_of::<LineFragment>())
+                .sum::<usize>()
+            + self.tables.len() * std::mem::size_of::<TableFragment>()
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
 pub struct PaginationOptions {
-    /// Progressive layout cap (e.g., `Some(1)` for instant first page, `None` for full document).
     pub max_pages: Option<u32>,
     pub mirror_margins: bool,
     pub default_tab_stop_emu: Emu,
@@ -59,7 +92,7 @@ impl Default for PaginationOptions {
         Self {
             max_pages: None,
             mirror_margins: false,
-            default_tab_stop_emu: Emu(457_200), // 0.5 in
+            default_tab_stop_emu: Emu(457_200),
         }
     }
 }
@@ -67,26 +100,60 @@ impl Default for PaginationOptions {
 pub struct PaginationOutput {
     pub pages: Vec<PageSnapshot>,
     pub is_complete: bool,
+    pub resume_cursor: Option<PaginationCursor>,
     pub laid_out_paragraphs: Vec<LaidOutParagraph>,
     pub laid_out_tables: Vec<LaidOutTable>,
 }
 
-/// Paginates `doc` into immutable [`PageSnapshot`]s using `font_db`.
+/// Resolves the `SectionProps` governing `block_index` according to ECMA-376 Part 1 §17.6.17.
+pub fn section_props_for_block(doc: &WriterDocument, block_index: usize) -> &SectionProps {
+    for blk in doc.body.iter().skip(block_index) {
+        if let Block::Paragraph(p) = blk {
+            if let Some(ref sect) = p.section_break {
+                return sect;
+            }
+        }
+    }
+    &doc.final_section
+}
+
 pub fn paginate_document(
     doc: &WriterDocument,
     font_db: &FontDatabase,
     opts: PaginationOptions,
 ) -> PaginationOutput {
+    let start = PaginationCursor {
+        next_block_index: 0,
+        section_index: 0,
+        page_number: 1,
+        is_first_page_of_section: true,
+        prev_space_after_emu: 0,
+    };
+    paginate_from_cursor(doc, font_db, start, opts, None)
+}
+
+pub fn paginate_from_cursor(
+    doc: &WriterDocument,
+    font_db: &FontDatabase,
+    start_cursor: PaginationCursor,
+    opts: PaginationOptions,
+    convergence_targets: Option<&[PaginationCursor]>,
+) -> PaginationOutput {
     let mut pages: Vec<PageSnapshot> = Vec::new();
     let mut laid_out_paragraphs: Vec<LaidOutParagraph> = Vec::new();
     let mut laid_out_tables: Vec<LaidOutTable> = Vec::new();
 
-    let mut cur_sect: SectionProps = doc.final_section.clone();
-    let mut section_index = 0usize;
-    let mut is_first_page_of_section = true;
-    let mut page_num: u32 = 1;
+    let mut cur_sect = section_props_for_block(doc, start_cursor.next_block_index).clone();
+    let mut section_index = start_cursor.section_index;
+    let mut page_num = start_cursor.page_number;
+    let mut is_first_page_of_section = start_cursor.is_first_page_of_section;
+    let mut prev_space_after = start_cursor.prev_space_after_emu;
 
-    let make_page = |page_num: u32, sect_idx: usize, sect: &SectionProps, first_in_sect: bool| {
+    let make_page = |page_num: u32,
+                     sect_idx: usize,
+                     sect: &SectionProps,
+                     first_in_sect: bool,
+                     cursor: PaginationCursor| {
         let geom = page_geometry_from_section(sect, page_num, opts.mirror_margins);
         let hf = build_header_footer_layout(
             sect,
@@ -94,10 +161,12 @@ pub fn paginate_document(
             geom.footer_rect,
             page_num,
             first_in_sect,
-            None, // Resolved once full pagination completes!
+            None,
         );
         PageSnapshot {
             page_number: page_num,
+            page_revision: 1,
+            state: PageState::Ready,
             section_index: sect_idx,
             geometry: geom,
             header_footer: hf,
@@ -105,23 +174,84 @@ pub fn paginate_document(
             tables: Vec::new(),
             floating_objects: Vec::new(),
             footnotes: PageFootnoteArea::default(),
+            start_cursor: cursor,
         }
     };
 
-    let mut cur_page = make_page(page_num, section_index, &cur_sect, is_first_page_of_section);
+    let mut cur_page = make_page(
+        page_num,
+        section_index,
+        &cur_sect,
+        is_first_page_of_section,
+        start_cursor.clone(),
+    );
+    let mut col_idx: u16 = 0;
     let mut y_cursor = cur_page.geometry.content_rect.y.0;
-    let mut prev_space_after: i64 = 0;
     let mut is_complete = true;
+    let mut resume_cursor: Option<PaginationCursor> = None;
 
     let body_len = doc.body.len();
-    for (blk_idx, block) in doc.body.iter().enumerate() {
-        let content_rect = cur_page.geometry.content_rect;
-        let col_rect = cur_page.geometry.column_rect(0);
-        let max_y = content_rect
-            .y
-            .0
-            .saturating_add(content_rect.height.0)
-            .saturating_sub(cur_page.footnotes.reserved_height_emu.0);
+    let mut blk_idx = start_cursor.next_block_index;
+
+    let advance_column_or_page = |pages: &mut Vec<PageSnapshot>,
+                                  cur_page: &mut PageSnapshot,
+                                  col_idx: &mut u16,
+                                  y_cursor: &mut i64,
+                                  prev_space_after: &mut i64,
+                                  page_num: &mut u32,
+                                  is_first_page_of_section: &mut bool,
+                                  section_index: usize,
+                                  cur_sect: &SectionProps,
+                                  next_blk: usize|
+     -> Option<PaginationCursor> {
+        if *col_idx + 1 < cur_page.geometry.column_count {
+            *col_idx += 1;
+            *y_cursor = cur_page.geometry.content_rect.y.0;
+            *prev_space_after = 0;
+            return None;
+        }
+        let finished = std::mem::replace(
+            cur_page,
+            make_page(
+                *page_num + 1,
+                section_index,
+                cur_sect,
+                false,
+                PaginationCursor {
+                    next_block_index: next_blk,
+                    section_index,
+                    page_number: *page_num + 1,
+                    is_first_page_of_section: false,
+                    prev_space_after_emu: 0,
+                },
+            ),
+        );
+        pages.push(finished);
+        *page_num += 1;
+        *is_first_page_of_section = false;
+        *col_idx = 0;
+        *y_cursor = cur_page.geometry.content_rect.y.0;
+        *prev_space_after = 0;
+
+        let new_cursor = cur_page.start_cursor.clone();
+        if opts.max_pages.is_some_and(|m| pages.len() as u32 >= m) {
+            return Some(new_cursor);
+        }
+        if let Some(targets) = convergence_targets {
+            if targets.iter().any(|t| {
+                t.next_block_index == new_cursor.next_block_index
+                    && t.section_index == new_cursor.section_index
+                    && t.prev_space_after_emu == new_cursor.prev_space_after_emu
+            }) {
+                return Some(new_cursor);
+            }
+        }
+        None
+    };
+
+    while blk_idx < body_len {
+        let block = &doc.body[blk_idx];
+        let col_rect = cur_page.geometry.column_rect(col_idx);
 
         match block {
             Block::Paragraph(para) => {
@@ -134,31 +264,81 @@ pub fn paginate_document(
                     opts.default_tab_stop_emu,
                 );
 
-                // Explicit `pageBreakBefore`
-                if lp.page_break_before && !cur_page.paragraphs.is_empty() {
-                    pages.push(cur_page);
-                    if opts.max_pages.is_some_and(|m| pages.len() as u32 >= m) {
+                if lp.page_break_before
+                    && (!cur_page.paragraphs.is_empty() || !cur_page.tables.is_empty())
+                {
+                    col_idx = cur_page.geometry.column_count.saturating_sub(1);
+                    if let Some(rc) = advance_column_or_page(
+                        &mut pages,
+                        &mut cur_page,
+                        &mut col_idx,
+                        &mut y_cursor,
+                        &mut prev_space_after,
+                        &mut page_num,
+                        &mut is_first_page_of_section,
+                        section_index,
+                        &cur_sect,
+                        blk_idx,
+                    ) {
                         is_complete = false;
+                        resume_cursor = Some(rc);
+                        laid_out_paragraphs.push(lp);
                         break;
                     }
-                    page_num += 1;
-                    is_first_page_of_section = false;
-                    cur_page = make_page(page_num, section_index, &cur_sect, false);
-                    y_cursor = cur_page.geometry.content_rect.y.0;
-                    prev_space_after = 0;
                 }
 
-                // Word paragraph spacing collapses between adjacent paragraphs (`max(prev_after, cur_before)`).
+                let min_next_h = if lp.keep_with_next && blk_idx + 1 < body_len {
+                    lp.inlines.default_line_height_emu.0
+                } else {
+                    0
+                };
+
                 let top_gap = if cur_page.paragraphs.is_empty() && cur_page.tables.is_empty() {
                     0
                 } else {
                     prev_space_after.max(lp.space_before_emu.0)
                 };
 
+                if lp.keep_with_next
+                    && (!cur_page.paragraphs.is_empty() || !cur_page.tables.is_empty())
+                {
+                    let cur_max_y = cur_page
+                        .geometry
+                        .content_rect
+                        .y
+                        .0
+                        .saturating_add(cur_page.geometry.content_rect.height.0)
+                        .saturating_sub(cur_page.footnotes.reserved_height_emu.0);
+                    let needed = y_cursor
+                        .saturating_add(top_gap)
+                        .saturating_add(lp.total_lines_height_emu.0)
+                        .saturating_add(min_next_h);
+                    if needed > cur_max_y {
+                        if let Some(rc) = advance_column_or_page(
+                            &mut pages,
+                            &mut cur_page,
+                            &mut col_idx,
+                            &mut y_cursor,
+                            &mut prev_space_after,
+                            &mut page_num,
+                            &mut is_first_page_of_section,
+                            section_index,
+                            &cur_sect,
+                            blk_idx,
+                        ) {
+                            is_complete = false;
+                            resume_cursor = Some(rc);
+                            laid_out_paragraphs.push(lp);
+                            break;
+                        }
+                    }
+                }
+
                 let total_lines = lp.lines.len();
                 let mut line_idx = 0usize;
 
                 while line_idx < total_lines {
+                    let active_col_rect = cur_page.geometry.column_rect(col_idx);
                     let cur_max_y = cur_page
                         .geometry
                         .content_rect
@@ -173,7 +353,6 @@ pub fn paginate_document(
                     };
                     let remaining_h = cur_max_y.saturating_sub(start_y);
 
-                    // Count how many lines fit on this page.
                     let mut fit_count = 0usize;
                     let mut fit_h: i64 = 0;
                     for l in &lp.lines[line_idx..] {
@@ -185,38 +364,47 @@ pub fn paginate_document(
                         }
                     }
 
-                    // Keep-lines-together: move entire paragraph to next page if it does not fit whole.
-                    if lp.keep_lines && line_idx == 0 && fit_count < total_lines && !cur_page.paragraphs.is_empty() {
+                    if lp.keep_lines
+                        && line_idx == 0
+                        && fit_count < total_lines
+                        && (!cur_page.paragraphs.is_empty() || !cur_page.tables.is_empty())
+                    {
                         fit_count = 0;
                     }
 
-                    // Widow/Orphan control: avoid leaving 1 orphan line at bottom or 1 widow line at top
-                    // when paragraph has >= 4 lines.
-                    if lp.widow_control && total_lines >= 4 && fit_count > 0 && line_idx + fit_count < total_lines {
+                    if lp.widow_control
+                        && total_lines >= 4
+                        && fit_count > 0
+                        && line_idx + fit_count < total_lines
+                    {
                         let lines_left_after = total_lines - (line_idx + fit_count);
                         if line_idx == 0 && fit_count == 1 {
-                            fit_count = 0; // Prevent orphan line
+                            fit_count = 0;
                         } else if lines_left_after == 1 && fit_count >= 2 {
-                            fit_count -= 1; // Pull 1 line to next page to prevent widow line
+                            fit_count -= 1;
                         }
                     }
 
                     if fit_count == 0 {
                         if !cur_page.paragraphs.is_empty() || !cur_page.tables.is_empty() {
-                            pages.push(cur_page);
-                            if opts.max_pages.is_some_and(|m| pages.len() as u32 >= m) {
+                            if let Some(rc) = advance_column_or_page(
+                                &mut pages,
+                                &mut cur_page,
+                                &mut col_idx,
+                                &mut y_cursor,
+                                &mut prev_space_after,
+                                &mut page_num,
+                                &mut is_first_page_of_section,
+                                section_index,
+                                &cur_sect,
+                                blk_idx,
+                            ) {
                                 is_complete = false;
+                                resume_cursor = Some(rc);
                                 break;
                             }
-                            page_num += 1;
-                            is_first_page_of_section = false;
-                            cur_page = make_page(page_num, section_index, &cur_sect, false);
-                            y_cursor = cur_page.geometry.content_rect.y.0;
-                            prev_space_after = 0;
                             continue;
                         } else {
-                            // Oversized single line on an empty page: always place at least 1 line
-                            // so pagination can NEVER enter an infinite loop!
                             fit_count = 1;
                             fit_h = lp.lines[line_idx].height_emu.0;
                         }
@@ -237,11 +425,12 @@ pub fn paginate_document(
                         paragraph_id: lp.paragraph_id,
                         source_index: lp.source_index,
                         rect_emu: RectEmu {
-                            x: col_rect.x,
+                            x: active_col_rect.x,
                             y: Emu(start_y),
-                            width: col_rect.width,
+                            width: active_col_rect.width,
                             height: Emu(fit_h),
                         },
+                        column_index: col_idx,
                         line_start: line_idx,
                         line_end: end_idx,
                         lines: frag_lines,
@@ -251,16 +440,22 @@ pub fn paginate_document(
                     line_idx = end_idx;
 
                     if line_idx < total_lines {
-                        pages.push(cur_page);
-                        if opts.max_pages.is_some_and(|m| pages.len() as u32 >= m) {
+                        if let Some(rc) = advance_column_or_page(
+                            &mut pages,
+                            &mut cur_page,
+                            &mut col_idx,
+                            &mut y_cursor,
+                            &mut prev_space_after,
+                            &mut page_num,
+                            &mut is_first_page_of_section,
+                            section_index,
+                            &cur_sect,
+                            blk_idx,
+                        ) {
                             is_complete = false;
+                            resume_cursor = Some(rc);
                             break;
                         }
-                        page_num += 1;
-                        is_first_page_of_section = false;
-                        cur_page = make_page(page_num, section_index, &cur_sect, false);
-                        y_cursor = cur_page.geometry.content_rect.y.0;
-                        prev_space_after = 0;
                     }
                 }
 
@@ -271,38 +466,91 @@ pub fn paginate_document(
 
                 prev_space_after = lp.space_after_emu.0;
                 let has_inline_pb = lp.has_inline_page_break;
+                // Reserve page-aware footnote space on the referencing page (§1).
+                if !lp.footnote_refs.is_empty() {
+                    let est_note_h = lp.inlines.default_line_height_emu;
+                    let cur_max_y = cur_page
+                        .geometry
+                        .content_rect
+                        .y
+                        .0
+                        .saturating_add(cur_page.geometry.content_rect.height.0)
+                        .saturating_sub(cur_page.footnotes.reserved_height_emu.0);
+                    let remaining = cur_max_y.saturating_sub(y_cursor).max(0);
+                    for &fn_id in &lp.footnote_refs {
+                        let _ = cur_page.footnotes.try_reserve(
+                            fn_id,
+                            lp.paragraph_id,
+                            est_note_h,
+                            cur_page.geometry.content_rect,
+                            Emu(remaining),
+                        );
+                    }
+                }
                 laid_out_paragraphs.push(lp);
 
-                // Inline explicit page break (`<w:br w:type="page"/>`)
                 if has_inline_pb && blk_idx + 1 < body_len {
-                    pages.push(cur_page);
-                    if opts.max_pages.is_some_and(|m| pages.len() as u32 >= m) {
+                    col_idx = cur_page.geometry.column_count.saturating_sub(1);
+                    if let Some(rc) = advance_column_or_page(
+                        &mut pages,
+                        &mut cur_page,
+                        &mut col_idx,
+                        &mut y_cursor,
+                        &mut prev_space_after,
+                        &mut page_num,
+                        &mut is_first_page_of_section,
+                        section_index,
+                        &cur_sect,
+                        blk_idx + 1,
+                    ) {
                         is_complete = false;
+                        resume_cursor = Some(rc);
                         break;
                     }
-                    page_num += 1;
-                    is_first_page_of_section = false;
-                    cur_page = make_page(page_num, section_index, &cur_sect, false);
-                    y_cursor = cur_page.geometry.content_rect.y.0;
-                    prev_space_after = 0;
                 }
 
-                // Section break on paragraph (`<w:pPr><w:sectPr>`)
-                if let Some(ref next_sect) = para.section_break {
-                    let advance = pages_to_advance_for_section_break(next_sect.break_type, page_num);
-                    cur_sect = next_sect.clone();
-                    section_index += 1;
-                    if advance > 0 && blk_idx + 1 < body_len {
-                        pages.push(cur_page);
-                        if opts.max_pages.is_some_and(|m| pages.len() as u32 >= m) {
-                            is_complete = false;
-                            break;
+                if let Some(ref ended_sect) = para.section_break {
+                    if blk_idx + 1 < body_len {
+                        let next_sect = section_props_for_block(doc, blk_idx + 1).clone();
+                        let advance =
+                            pages_to_advance_for_section_break(ended_sect.break_type, page_num);
+                        cur_sect = next_sect;
+                        section_index += 1;
+                        if advance > 0 {
+                            pages.push(cur_page);
+                            page_num += advance;
+                            is_first_page_of_section = true;
+                            col_idx = 0;
+                            let next_cursor = PaginationCursor {
+                                next_block_index: blk_idx + 1,
+                                section_index,
+                                page_number: page_num,
+                                is_first_page_of_section: true,
+                                prev_space_after_emu: 0,
+                            };
+                            if opts.max_pages.is_some_and(|m| pages.len() as u32 >= m) {
+                                is_complete = false;
+                                resume_cursor = Some(next_cursor);
+                                break;
+                            }
+                            cur_page = make_page(
+                                page_num,
+                                section_index,
+                                &cur_sect,
+                                true,
+                                next_cursor,
+                            );
+                            y_cursor = cur_page.geometry.content_rect.y.0;
+                            prev_space_after = 0;
+                        } else {
+                            // Continuous section break on same page: adopt new column geometry!
+                            cur_page.geometry = page_geometry_from_section(
+                                &cur_sect,
+                                page_num,
+                                opts.mirror_margins,
+                            );
+                            col_idx = 0;
                         }
-                        page_num += advance;
-                        is_first_page_of_section = true;
-                        cur_page = make_page(page_num, section_index, &cur_sect, true);
-                        y_cursor = cur_page.geometry.content_rect.y.0;
-                        prev_space_after = 0;
                     }
                 }
             }
@@ -315,7 +563,6 @@ pub fn paginate_document(
                     TextDirection::Ltr,
                     opts.default_tab_stop_emu,
                 );
-                // Collect leading repeated header row indices (`tblHeader`) WITHOUT duplicating source rows!
                 let header_indices: Vec<usize> = lt
                     .rows
                     .iter()
@@ -330,12 +577,20 @@ pub fn paginate_document(
                 let mut row_idx = 0usize;
                 let mut is_cont = false;
                 while row_idx < lt.rows.len() {
+                    let active_col_rect = cur_page.geometry.column_rect(col_idx);
+                    let cur_max_y = cur_page
+                        .geometry
+                        .content_rect
+                        .y
+                        .0
+                        .saturating_add(cur_page.geometry.content_rect.height.0)
+                        .saturating_sub(cur_page.footnotes.reserved_height_emu.0);
                     let start_y = if is_cont {
                         cur_page.geometry.content_rect.y.0
                     } else {
                         y_cursor.saturating_add(prev_space_after)
                     };
-                    let avail = max_y.saturating_sub(start_y);
+                    let avail = cur_max_y.saturating_sub(start_y);
                     let rep_h = if is_cont { header_h } else { 0 };
 
                     let mut fit_rows = 0usize;
@@ -351,16 +606,22 @@ pub fn paginate_document(
 
                     if fit_rows == 0 {
                         if !cur_page.paragraphs.is_empty() || !cur_page.tables.is_empty() {
-                            pages.push(cur_page);
-                            if opts.max_pages.is_some_and(|m| pages.len() as u32 >= m) {
+                            if let Some(rc) = advance_column_or_page(
+                                &mut pages,
+                                &mut cur_page,
+                                &mut col_idx,
+                                &mut y_cursor,
+                                &mut prev_space_after,
+                                &mut page_num,
+                                &mut is_first_page_of_section,
+                                section_index,
+                                &cur_sect,
+                                blk_idx,
+                            ) {
                                 is_complete = false;
+                                resume_cursor = Some(rc);
                                 break;
                             }
-                            page_num += 1;
-                            is_first_page_of_section = false;
-                            cur_page = make_page(page_num, section_index, &cur_sect, false);
-                            y_cursor = cur_page.geometry.content_rect.y.0;
-                            prev_space_after = 0;
                             is_cont = row_idx > 0;
                             continue;
                         } else {
@@ -373,7 +634,7 @@ pub fn paginate_document(
                     cur_page.tables.push(TableFragment {
                         table_id: lt.table_id,
                         rect_emu: RectEmu {
-                            x: col_rect.x,
+                            x: active_col_rect.x,
                             y: Emu(start_y),
                             width: lt.total_width_emu,
                             height: Emu(used_h),
@@ -392,15 +653,22 @@ pub fn paginate_document(
                     prev_space_after = 0;
 
                     if row_idx < lt.rows.len() {
-                        pages.push(cur_page);
-                        if opts.max_pages.is_some_and(|m| pages.len() as u32 >= m) {
+                        if let Some(rc) = advance_column_or_page(
+                            &mut pages,
+                            &mut cur_page,
+                            &mut col_idx,
+                            &mut y_cursor,
+                            &mut prev_space_after,
+                            &mut page_num,
+                            &mut is_first_page_of_section,
+                            section_index,
+                            &cur_sect,
+                            blk_idx,
+                        ) {
                             is_complete = false;
+                            resume_cursor = Some(rc);
                             break;
                         }
-                        page_num += 1;
-                        is_first_page_of_section = false;
-                        cur_page = make_page(page_num, section_index, &cur_sect, false);
-                        y_cursor = cur_page.geometry.content_rect.y.0;
                         is_cont = true;
                     }
                 }
@@ -411,24 +679,24 @@ pub fn paginate_document(
             }
             Block::PreservedUnknown(_) => {}
         }
+        blk_idx += 1;
     }
 
     if is_complete || pages.is_empty() {
         pages.push(cur_page);
     }
 
-    // Resolve `NUMPAGES` field once full pagination completes (stays `Pending` if progressive!).
     if is_complete {
         let total = pages.len() as u32;
         for p in &mut pages {
-            p.header_footer.total_pages =
-                crate::header_footer::PageFieldValue::Resolved(total.to_string());
+            p.header_footer.total_pages = PageFieldValue::Resolved(total.to_string());
         }
     }
 
     PaginationOutput {
         pages,
         is_complete,
+        resume_cursor,
         laid_out_paragraphs,
         laid_out_tables,
     }

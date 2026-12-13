@@ -15,6 +15,40 @@ use crate::error::OdfError;
 
 pub const MIMETYPE_ODS: &str = "application/vnd.oasis.opendocument.spreadsheet";
 pub const MIMETYPE_OTS: &str = "application/vnd.oasis.opendocument.spreadsheet-template";
+pub const MIMETYPE_ODT: &str = "application/vnd.oasis.opendocument.text";
+pub const MIMETYPE_OTT: &str = "application/vnd.oasis.opendocument.text-template";
+pub const MIMETYPE_ODP: &str = "application/vnd.oasis.opendocument.presentation";
+pub const MIMETYPE_OTP: &str = "application/vnd.oasis.opendocument.presentation-template";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OdfDocumentKind {
+    Spreadsheet { is_template: bool },
+    Text { is_template: bool },
+    Presentation { is_template: bool },
+}
+
+impl OdfDocumentKind {
+    pub fn from_mimetype(mt: &str) -> Option<Self> {
+        match mt.trim() {
+            MIMETYPE_ODS => Some(Self::Spreadsheet { is_template: false }),
+            MIMETYPE_OTS => Some(Self::Spreadsheet { is_template: true }),
+            MIMETYPE_ODT => Some(Self::Text { is_template: false }),
+            MIMETYPE_OTT => Some(Self::Text { is_template: true }),
+            MIMETYPE_ODP => Some(Self::Presentation { is_template: false }),
+            MIMETYPE_OTP => Some(Self::Presentation { is_template: true }),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OdfMetadata {
+    pub title: Option<String>,
+    pub creator: Option<String>,
+    pub subject: Option<String>,
+    pub generator: Option<String>,
+    pub date: Option<String>,
+}
 
 #[derive(Clone, Debug)]
 pub struct ManifestEntry {
@@ -33,6 +67,20 @@ pub struct OdfPackage {
 
 impl OdfPackage {
     pub fn open(path: &Path) -> Result<Self, OdfError> {
+        let pkg = Self::open_any(path)?;
+        if let Some(ref mt) = pkg.mimetype {
+            if !mt.is_empty() && mt != MIMETYPE_ODS && mt != MIMETYPE_OTS {
+                return Err(OdfError::InvalidFormat(format!(
+                    "Unsupported ODF mimetype '{mt}' (expected ODS/OTS spreadsheet)"
+                )));
+            }
+        }
+        Ok(pkg)
+    }
+
+    /// Opens any supported OpenDocument package (ODS/OTS, ODT/OTT, ODP/OTP) with manifest &
+    /// encryption inspection (GearODF 2.0, §3).
+    pub fn open_any(path: &Path) -> Result<Self, OdfError> {
         let reader = PackageReader::open(path).map_err(|e| OdfError::Package(e.to_string()))?;
 
         let mimetype = if reader.entry("mimetype").is_some() {
@@ -45,9 +93,9 @@ impl OdfPackage {
         };
 
         if let Some(ref mt) = mimetype {
-            if !mt.is_empty() && mt != MIMETYPE_ODS && mt != MIMETYPE_OTS {
+            if !mt.is_empty() && OdfDocumentKind::from_mimetype(mt).is_none() {
                 return Err(OdfError::InvalidFormat(format!(
-                    "Unsupported ODF mimetype '{mt}' (expected ODS/OTS spreadsheet)"
+                    "Unsupported ODF mimetype '{mt}'"
                 )));
             }
         }

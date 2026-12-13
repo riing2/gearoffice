@@ -1,0 +1,14 @@
+[package]
+name = "gear-formats"
+version.workspace = true
+edition.workspace = true
+publish = false
+description = "GearFormats 1.0 — Unified Multi-Format Office I/O Registry, Signature Detection, Legacy Readers & Media Auditor (ZERO ibis-* dependencies)"
+
+[dependencies]
+gear-core = { workspace = true }
+gear-ooxml = { workspace = true }
+gear-odf = { workspace = true }
+gear-pdf = { workspace = true }
+gear-writer-formats = { workspace = true }
+gear-presentation-formats = { workspace = true }

@@ -1890,3 +1890,18 @@ Các quy tắc nền tảng bắt buộc duy trì xuyên suốt mọi phiên ph�
 - **Bounded Resources & Active-Document Protection**: Sử dụng `gear_core::scheduler::GearScheduler` (pool giới hạn, 5 mức ưu tiên `P0..P4`, `DocumentRevisionGuard`, dedup, không busy-wait) và `gear_core::memory::GearMemoryBudget` (ưu tiên giữ cache của tài liệu đang mở, tự động giải phóng tài liệu nền khi áp lực bộ nhớ tăng, thu hồi 100% khi đóng tài liệu).
 - **Zero Redundant Parsing**: Không parse lại ZIP Central Directory hoặc `_rels/.rels` nhiều lần trong cùng một luồng mở tài liệu (`ibis_formats::save::open_progressive_with` phân loại `Kind` trực tiếp từ `ibis_ooxml::Package` đã mở).
 - **Grounded Benchmarks Only**: Mọi báo cáo hiệu năng phải dựa trên số đo thực tế từ bản biên dịch `--release` (`gearengine2_large_doc_bench`), ghi rõ kích thước file, số byte đọc từ đĩa, thời gian từng giai đoạn và trạng thái xác minh thực tế.
+
+
+---
+
+# PERMANENT ENGINE MIGRATION POLICY (ACTIVE FOR ALL MILESTONES)
+
+> Full policy document: [GEAROFFICE_ENGINE_POLICY.md](./GEAROFFICE_ENGINE_POLICY.md)
+
+1. **Product Identity:** Unified All-in-One GearOffice (Writer, Spreadsheet, Presentation, PDF), one `GearOffice.exe`, one installer, Rust + GPUI, existing UI, GearAI (DeepSeek). Never split into separate apps.
+2. **Engineering Priorities (strict order):** (1) Data integrity → (2) Microsoft Office compatibility → (3) Functional correctness → (4) Visual fidelity → (5) Performance → (6) Memory efficiency → (7) Independent source implementation. Never claim 100% compatibility without verified evidence.
+3. **Independent Implementation & Licensing:** Never rename, copy, or paraphrase `ibis-*` source to claim independence. Use public specifications, independent architecture, and license-compatible third-party crates. Never delete or alter `LICENSE`, `NOTICE`, copyright headers, or required attribution; never relicense unilaterally. Distinguish dependency independence, source provenance, functional migration, and legal obligations.
+4. **Document Integrity:** One authoritative editable model per native document; validated commands & transactions; save pipeline requires source identity, immutable changeset, staging package, full validation before atomic replacement, and revision-aware acknowledgement. Never overwrite on failed validation; never fabricate fake data; never lose unknown parts, macro payloads, or unloaded data.
+5. **Performance:** Lazy initialization, progressive opening, bounded memory, virtualized rendering, incremental computation, cancellation. Never block UI thread; never run legacy + native parsing unconditionally; never substitute headless benchmarks for real GUI behavior.
+6. **Current Execution Mode (`SOURCE_ONLY`):** Do NOT run `cargo build`, `cargo check`, `cargo test`, benchmarks, compilation, EXE packaging, or installers until the project owner explicitly authorizes verification mode. Test source may be added but not executed. Never enable unverified native backends by default.
+7. **Milestone Workflow:** Before each milestone, read `HEAD`, actual source, and prior reports; reuse existing engines; identify real consumers & blockers; never reset repo or overwrite user changes. After each milestone, update `MIGRATION_PROGRESS.md`, `MICROSOFT_OFFICE_COMPATIBILITY_MATRIX.md`, `SOURCE_PROVENANCE.md`, and `KNOWN_ISSUES.md`; label implemented / partial / unsupported / not verified; report exact changed files, functions, and production call paths. No placeholders; no unrequested milestone jumps; never commit personal data, government/agency documents, API keys, or credentials.

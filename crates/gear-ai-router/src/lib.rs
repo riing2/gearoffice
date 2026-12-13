@@ -12,6 +12,13 @@
 //! - Every active task is pinned to `(tab_id, document_id, document_revision, engine_kind)` so
 //!   switching tabs cannot bleed context or apply edits to the wrong document.
 
+pub mod native_bridges;
+
+pub use native_bridges::{
+    PdfNativeAiCommand, PresentationNativeAiCommand, SpreadsheetNativeAiCommand,
+    TypedSpreadsheetValue, WriterNativeAiCommand, validate_pdf_ai_command,
+};
+
 use std::collections::HashMap;
 use std::sync::{OnceLock, RwLock};
 
@@ -34,7 +41,9 @@ pub enum EngineKind {
     Writer,
     Spreadsheet,
     PresentationLegacy,
+    PresentationNative,
     DisabledPdf,
+    PdfOptIn,
 }
 
 impl EngineKind {
@@ -52,7 +61,9 @@ impl EngineKind {
             Self::Writer => "GearAI Writer Intelligence",
             Self::Spreadsheet => "GearAI Spreadsheet Intelligence",
             Self::PresentationLegacy => "GearOffice AI",
+            Self::PresentationNative => "GearAI Presentation Intelligence",
             Self::DisabledPdf => "GearOffice PDF (Thủ công)",
+            Self::PdfOptIn => "GearAI PDF (Phạm vi được cấp quyền)",
         }
     }
 
@@ -61,7 +72,9 @@ impl EngineKind {
             Self::Writer => "Soạn thảo, biên tập, rà soát thể thức & pháp luật Việt Nam",
             Self::Spreadsheet => "Bảng tính, công thức, thống kê, đối chiếu & xử lý dữ liệu lớn",
             Self::PresentationLegacy => "Tạo, chỉnh sửa, bố cục & ghi chú trực tiếp trên Slide",
-            Self::DisabledPdf => "Chỉnh sửa PDF thủ công chuyên sâu (chưa bật AI ở giai đoạn này)",
+            Self::PresentationNative => "Tạo slide, viết lại nội dung, sắp xếp shape & áp dụng theme native",
+            Self::DisabledPdf => "Chỉnh sửa PDF thủ công chuyên sâu (chưa bật AI mặc định)",
+            Self::PdfOptIn => "Tóm tắt trang đã chọn, tìm kiếm & chỉnh sửa/ghi chú PDF theo phạm vi cho phép",
         }
     }
 

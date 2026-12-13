@@ -17,6 +17,7 @@ pub mod hit_test;
 pub mod incremental;
 pub mod inline_layout;
 pub mod line_layout;
+pub mod list_layout;
 pub mod pagination;
 pub mod paragraph_layout;
 pub mod section_layout;
@@ -46,8 +47,10 @@ pub use line_layout::{
     LineFragment, LineSpacingRule, TabAlign, TabLeader, TabStop, aligned_line_x_offset,
     compute_line_box_metrics, resolve_line_height_emu,
 };
+pub use list_layout::{ListLevelFormat, MultilevelListTracker};
 pub use pagination::{
-    PageSnapshot, PaginationOptions, PaginationOutput, ParagraphFragment, paginate_document,
+    PageSnapshot, PageState, PaginationCursor, PaginationOptions, PaginationOutput,
+    ParagraphFragment, paginate_document, paginate_from_cursor, section_props_for_block,
 };
 pub use paragraph_layout::{LaidOutParagraph, layout_paragraph};
 pub use section_layout::{page_geometry_from_section, pages_to_advance_for_section_break};

@@ -139,3 +139,79 @@ All 9 submodules in `.gitmodules` point to `https://github.com/ibisjp/*.git`, wh
 | `crates/gear-typography` (1.1) | `INDEPENDENT` | **0** | `fontdb`, `ttf-parser`, `harfrust`, `unicode-segmentation`, `unicode-linebreak`, `unicode-bidi` (all MIT/Apache-2.0) | Updated with zero silent glyph loss, grapheme-cluster fallback, O(1) prefix-sum line breaking, and paragraph-level multi-run inline stream. |
 
 > **Legal Notice:** `LICENSE`, `NOTICE`, and AGPL-3.0-only headers remain unchanged. No relicensing has been claimed.
+
+
+---
+
+## GearRender 1.0 + GearWriter Native 1.0 Provenance Update (2026-12-13)
+
+| Crate / Module | Classification | Direct `ibis-*` Dependencies | Third-Party Dependencies | Notes |
+|---|---|---|---|---|
+| `crates/gear-render` | `INDEPENDENT` | **0** (`gear-core`, `gear-model-primitives`, `gear-typography`, `gear-layout`) | None direct | Clean-room UI-agnostic display list, single-source glyph rendering, bounded byte-budget cache, and virtualized page viewport scheduler. |
+| `crates/gear-writer` | `INDEPENDENT` | **0** (`gear-core`, `gear-model-primitives`, `gear-ooxml`, `gear-writer-model`, `gear-writer-formats`, `gear-typography`, `gear-layout`, `gear-render`) | None direct | Clean-room native Word runtime (`NativeWordSession`, validated commands, Vietnamese IME, transactional Undo/Redo, lossless save + rebind). |
+| `crates/ibis-office-shell/src/native_writer_render.rs` | `DERIVATIVE` (shell GPUI adapter) | Hosted inside AGPL `ibis-office-shell` | `gpui-kit` (Apache-2.0) | Thin GPUI adapter painting `gear_render::PageDisplayList` commands. |
+
+> **Legal Notice:** `LICENSE`, `NOTICE`, and AGPL-3.0-only headers remain untouched. Total workspace independent `gear-*` crates: 16 (`gear-core`, `gear-ooxml`, `gear-odf`, `gear-model-primitives`, `gear-writer-model`, `gear-writer-formats`, `gear-typography`, `gear-layout`, `gear-render`, `gear-writer`, `gear-spreadsheet`, `gear-calc`, `gear-ai`, `gear-ai-transport`, `gear-ai-writer`, `gear-ai-spreadsheet`, `gear-ai-router`, `gear-ai-ui` = 18 workspace members). Release binary `GearOffice.exe` still links legacy AGPL `ibis-*` crates and has NOT been relicensed.
+
+
+---
+
+## GearWriter Native 1.0 AI Bridge Provenance Update (2026-12-13)
+
+- `crates/gear-writer/src/ai_bridge.rs`: `INDEPENDENT` (0 `ibis-*` dependencies; clean-room selection-aware command bridge).
+- `crates/ibis-office-shell/src/{save.rs, text_keys.rs, native_writer.rs, native_writer_render.rs}`: `DERIVATIVE` shell routing hooks connecting GPUI workspace & Ctrl+S to `gear-writer`.
+
+
+---
+
+## GearWriter 2.0 Provenance Update (2026-12-13)
+
+- `crates/gear-layout/src/list_layout.rs`: `INDEPENDENT` (0 `ibis-*` deps; ECMA-376 §17.9 numbering semantics).
+- `crates/gear-writer/src/{table_ops.rs, tools.rs, compat_lab.rs}`: `INDEPENDENT` (0 `ibis-*` deps; clean-room tools & synthetic fixtures).
+
+
+---
+
+## GearSpreadsheet 3.0 + GearCalc 2.0 Provenance Update (2026-12-13)
+
+- `crates/gear-calc/src/{functions_2_0.rs, openformula.rs, auditing.rs}`: `INDEPENDENT` (0 `ibis-*` deps; standard mathematical/Excel/OpenFormula specifications).
+- `crates/gear-spreadsheet/src/{advanced_ops.rs, transform.rs, large_fixture.rs}`: `INDEPENDENT` (0 `ibis-*` deps; clean-room operations & synthetic regression fixture).
+
+
+---
+
+## GearPresentation 1.0 Provenance Update (2026-12-13)
+
+| Crate / Module | Classification | Direct `ibis-*` Dependencies | Notes |
+|---|---|---|---|
+| `crates/gear-presentation-model` | `INDEPENDENT` | **0** (`gear-core`, `gear-model-primitives`) | Clean-room PresentationML model (ECMA-376 Part 1 §19). |
+| `crates/gear-presentation-formats` | `INDEPENDENT` | **0** (`gear-core`, `gear-model-primitives`, `gear-ooxml`, `gear-presentation-model`) | Clean-room progressive PPTX/PPTM/PPSX/PPSM/POTX/POTM reader & targeted lossless writer. |
+| `crates/ibis-office-shell/src/native_presentation.rs` | `DERIVATIVE` (shell consumer) | Hosted inside AGPL `ibis-office-shell` | On-demand progressive presentation consumer. |
+
+
+### GearPDF Core 1.0 (2026-12-13)
+- `crates/gear-pdf/` — **INDEPENDENT** (clean-room Rust implementation based on ISO 32000-1 specification; 0 `ibis-*` dependencies; uses `flate2` MIT/Apache-2.0). Status: `NOT VERIFIED`.
+- `crates/ibis-office-shell/src/native_pdf.rs` — **INDEPENDENT** shell adapter connecting `gear-pdf` to `ibis-office-shell`. Status: `NOT VERIFIED`.
+
+
+### GearPDF Native 1.0 (2026-12-13)
+- `crates/gear-pdf-ui/` — **INDEPENDENT** (clean-room Rust native PDF session controller, virtualized viewer state, bounded cache, and local OCR contract; 0 `ibis-*` dependencies). Status: `NOT VERIFIED`.
+- `crates/gear-pdf/src/redaction.rs` — **INDEPENDENT** single-revision PDF content-stream scrubber. Status: `NOT VERIFIED`.
+
+
+### GearFormats 1.0 + GearODF 2.0 (2026-12-13)
+- `crates/gear-formats/` — **INDEPENDENT** (clean-room unified format registry, signature detector, bounded legacy readers, media auditor, and conversion contract; 0 `ibis-*` dependencies). Status: `NOT VERIFIED`.
+- `crates/gear-odf/src/{odt.rs, odp.rs}` — **INDEPENDENT** OpenDocument Text & Presentation readers (0 `ibis-*` dependencies). Status: `NOT VERIFIED`.
+- `crates/ibis-office-shell/src/native_formats.rs` — **INDEPENDENT** shell bridge for `gear-formats`. Status: `NOT VERIFIED`.
+
+
+### GearShell 1.0 + GearApp 1.0 + GearBoost 3.0 (2026-12-13)
+- `crates/gear-shell/` — **INDEPENDENT** (clean-room application shell core, document lifecycle, command router, services, GearRecovery, GearGuard, task coordinator; 0 `ibis-*` deps). Status: `NOT VERIFIED`.
+- `crates/gear-boost/` — **INDEPENDENT** (clean-room GearApp bootstrap, staged startup, global memory budgets, GPU adaptive policy, GearTest instrumentation, single-EXE packaging manifest; 0 `ibis-*` deps). Status: `NOT VERIFIED`.
+
+
+### Final Independence Audit Summary (2026-12-13 — `SOURCE_ONLY`)
+- **25 `crates/gear-*` crates**: **INDEPENDENT** (zero `ibis-*` dependencies; acyclic DAG verified statically; compile/runtime `NOT VERIFIED`).
+- **6 `forks/gpui-*` submodules**: **THIRD_PARTY / DERIVATIVE** (`Apache-2.0`, Zed Industries + ibis inc. patches).
+- **`ibis-*` crates in `GearOffice.exe`**: **UPSTREAM / DERIVATIVE** (`AGPL-3.0-only` + `NOTICE` §7(b) remain legally binding until clean-room GPUI app/shell/renderer cutover and legal review).
+- Full audit: `GEAROFFICE_FINAL_INDEPENDENCE_AUDIT.md`.

@@ -1,0 +1,11 @@
+[package]
+name = "gear-boost"
+version.workspace = true
+edition.workspace = true
+publish = false
+description = "GearApp 1.0 + GearBoost 3.0 — Staged Startup, Global Memory Budgets, GPU Adaptive Policy, GearTest Instrumentation & Single-EXE Packaging Manifest (ZERO ibis-* dependencies)"
+
+[dependencies]
+gear-core = { workspace = true }
+gear-shell = { workspace = true }
+gear-formats = { workspace = true }

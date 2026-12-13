@@ -1,0 +1,15 @@
+[package]
+name = "gear-shell"
+version.workspace = true
+edition.workspace = true
+publish = false
+description = "GearShell 1.0 — Independent Office Application Shell, Document Lifecycle, Command Routing, Services, GearRecovery & GearGuard (ZERO ibis-* dependencies)"
+
+[dependencies]
+gear-core = { workspace = true }
+gear-formats = { workspace = true }
+gear-writer = { workspace = true }
+gear-spreadsheet = { workspace = true }
+gear-presentation-model = { workspace = true }
+gear-pdf-ui = { workspace = true }
+gear-ai-router = { workspace = true }

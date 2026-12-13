@@ -15,13 +15,24 @@
 //! Policies, **ZERO** Tool Registries, and **ZERO** Writer or Spreadsheet business logic.
 
 pub mod clock;
+pub mod command_contract;
 pub mod deepseek_client;
 pub mod protocol;
+pub mod security;
 
 pub use clock::{
     FixedClock, RuntimeClock, RuntimeClockSnapshot, SystemClock, civil_from_days, days_from_civil,
     days_in_month, fmt_iso, fmt_vi_slash, format_vi_admin_date, is_leap_year, weekday_from_days,
     with_clock_override,
+};
+pub use command_contract::{
+    AiRequestEnvelope, AuthorizationDecision, DocumentTransactionReceipt, ExecutionLocality,
+    ParsedToolCall, StreamingToolAccumulator, ValidatedCommand, VerifiedToolResult,
+    evaluate_authorization,
+};
+pub use security::{
+    ExternalPayloadPolicy, UntrustedDocumentExcerpt, detect_prompt_injection_patterns,
+    redact_secrets_before_external_call,
 };
 pub use protocol::{
     CancellationToken, ToolAccess, ToolExecutionOutput, ToolSchemaSpec, TransportProvider,

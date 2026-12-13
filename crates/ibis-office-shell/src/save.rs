@@ -337,6 +337,89 @@ impl SlideEditor {
         if self.is_modify_locked() && self.path.as_deref().is_some_and(|own| same_file(own, &path)) {
             return Err(crate::i18n::text("file.modify-locked-no-overwrite").to_string());
         }
+        // GearPDF Native 1.0 Transactional Save / Save As path (§5):
+        // Validates source identity, page tree, references, xref, and parseability before atomic replace.
+        // Preserves original file & unsaved edits on failure; rebinds session for repeated saves on success.
+        if let Some(pdf_rt_arc) = self.native_pdf_session.clone() {
+            let is_pdf = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
+            if is_pdf {
+                let mut rt = pdf_rt_arc
+                    .lock()
+                    .map_err(|_| "NativePdfRuntime lock poisoned".to_string())?;
+                if rt.session.is_dirty()
+                    || self.path.as_deref().is_some_and(|p| p != path.as_path())
+                {
+                    rt.session.save_transactional(Some(&path)).map_err(|e| {
+                        crate::i18n::format(
+                            "file.cannot-write",
+                            &[("path", &path.display()), ("error", &e)],
+                        )
+                    })?;
+                    rt.viewer.cache.clear();
+                    drop(rt);
+
+                    let name: SharedString = path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default()
+                        .into();
+                    window.set_window_title(&format!("{name} - {}", crate::product::NAME));
+                    self.file_name = Some(name);
+                    self.recent_files = crate::recent_files::add(&path);
+                    self.set_file_path(Some(path.clone()));
+                    self.opened_from_legacy = false;
+                    self.watch.known = crate::file_watch::DiskStamp::stat(&path);
+                    self.watch.asked = None;
+                    self.document.mark_clean();
+                    self.last_autorecover_ms = crate::clock::unix_millis();
+                    self.cleanup_active_autorecover_file();
+                    self.is_recovered = false;
+                    return Ok(());
+                }
+            }
+        }
+        // GearWriter Native 1.0 Transactional Lossless Word Save path (opt-in native mode, §6 & §7).
+        if let Some(word_sess_arc) = self.native_word_session.clone() {
+            let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+            let is_native_word = ext.eq_ignore_ascii_case("docx")
+                || ext.eq_ignore_ascii_case("docm")
+                || ext.eq_ignore_ascii_case("dotx")
+                || ext.eq_ignore_ascii_case("dotm");
+            if is_native_word && self.protection_password.is_none() {
+                let mut sess = word_sess_arc
+                    .lock()
+                    .map_err(|_| "NativeWordSession lock poisoned".to_string())?;
+                sess.save_lossless(Some(&path)).map_err(|e| {
+                    crate::i18n::format("file.cannot-write", &[("path", &path.display()), ("error", &e)])
+                })?;
+                let still_dirty = sess.is_dirty();
+                drop(sess);
+
+                let name: SharedString = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default()
+                    .into();
+                window.set_window_title(&format!("{name} - {}", crate::product::NAME));
+                self.file_name = Some(name);
+                self.recent_files = crate::recent_files::add(&path);
+                self.set_file_path(Some(path.clone()));
+                self.opened_from_legacy = false;
+                self.watch.known = crate::file_watch::DiskStamp::stat(&path);
+                self.watch.asked = None;
+                // NEVER mark clean if newer concurrent mutations remain unsaved!
+                if !still_dirty {
+                    self.document.mark_clean();
+                }
+                self.last_autorecover_ms = crate::clock::unix_millis();
+                self.cleanup_active_autorecover_file();
+                self.is_recovered = false;
+                return Ok(());
+            }
+        }
         // GearSpreadsheet 2.0 + GearODF 1.0 Native Streaming Lossless Save path (P0 projection-safe!).
         if let Some(session) = self.native_session.clone() {
             let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");

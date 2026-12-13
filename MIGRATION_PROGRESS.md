@@ -65,3 +65,116 @@
 - **Upgraded independent crates:** `crates/gear-writer-formats` 1.1 (run-aware mutations, protected inline boundaries, staging-before-replace transactional save, prefix/namespace safety) and `crates/gear-typography` 1.1 (zero silent glyph loss, grapheme-cluster fallback, O(1) prefix-sum line breaking, paragraph-level multi-run inline stream).
 - **Production consumer updated:** `crates/ibis-office-shell/src/read_file.rs` (removed unconditional double-parsing P1) & `crates/ibis-office-shell/src/native_writer.rs` (on-demand cached capability-gated `GearLayout` preview + mandatory `SourceIdentity` on targeted save).
 - **Remaining legacy Word consumers:** Interactive Word editing & GPU painting remain on `ibis-office-docx` / `ibis-office-render` / `ibis-doc-model` until `GearRender` + native Word Editor milestones.
+
+
+---
+
+## GearRender 1.0 + GearWriter Native 1.0 + GearLayout 1.1 (2026-12-13 — `NOT VERIFIED`)
+
+- **New independent crates (0 `ibis-*` / GPUI dependencies):** `crates/gear-render` 1.0 and `crates/gear-writer` 1.0.
+- **Upgraded independent crate:** `crates/gear-layout` 1.1 (recursive capability gate, OOXML initial section resolution, multi-column flow, keep-with-next lookahead, resumable progressive pagination, true convergence-based incremental relayout).
+- **Shell integration (`crates/ibis-office-shell`):**
+  - Fixed P0 completeness-aware, 16 MiB byte-budgeted cache in `native_writer.rs` + safe opt-in gate (`GEAROFFICE_NATIVE_WORD=preview|edit`, defaults to `Legacy`).
+  - Added GPUI GPU render adapter `native_writer_render.rs` consuming `gear_render::PageDisplayList`.
+- **Remaining legacy Word consumers:** Default production DOCX open/render/edit still uses `ibis-office-docx` / `ibis-office-render` / `ibis-doc-model` until native stack is compiled, tested, and verified against Microsoft Word.
+
+
+---
+
+## GearRender 1.0 + GearLayout 1.1 Production Wiring Update (2026-12-13 — `NOT VERIFIED`)
+
+- **GearLayout 1.1 (`crates/gear-layout/src/pagination.rs`):** Wired page-aware footnote reservation (`cur_page.footnotes.try_reserve`) and same-page continuous section break geometry adoption.
+- **GPUI GPU Adapter (`crates/ibis-office-shell/src/native_writer_render.rs`):** Implemented `window.paint_glyph` (GPUI glyph atlas), `window.with_content_mask` (`PushClip`/`PopClip`), `PathBuilder` + `window.paint_path` (`DrawPath`), and virtualized `render_native_word_preview_element()`.
+- **Production Call Path (`editor.rs` + `workspace.rs`):** Connected opt-in `SlideEditor::native_word_session` (`GEAROFFICE_NATIVE_WORD=preview|edit`, default `Legacy` O(1) no-op) to `workspace.rs::render_workspace()`.
+
+
+---
+
+## GearWriter Native 1.0 Interactive Vertical Slice (2026-12-13 — `NOT VERIFIED`)
+
+- **Added `crates/gear-writer/src/ai_bridge.rs`:** Selection-aware GearAI Writer command interface (`capture_ai_context`, `execute_ai_word_action`).
+- **Upgraded `crates/gear-writer/src/session.rs`:** Added `hit_test_and_select_point()`, `interaction_overlay()`, and `paragraph_plain_text()`.
+- **Wired opt-in end-to-end production vertical slice (`crates/ibis-office-shell/`):**
+  - `save.rs::save_to()` routes `SlideEditor::native_word_session` directly to `NativeWordSession::save_lossless()`.
+  - `text_keys.rs::on_text_key()` routes keyboard input, navigation, grapheme-safe Backspace/Delete, and Undo/Redo to `native_writer::dispatch_native_word_keydown()`.
+  - `native_writer.rs` exposes `dispatch_native_word_ribbon_format()` for Ribbon controls.
+  - `native_writer_render.rs` composites transient `interaction_overlay` (caret + selection) over cached `PageDisplayList`.
+
+
+---
+
+## GearWriter 2.0 Professional Tools & Compatibility Lab (2026-12-13 — `NOT VERIFIED`)
+
+- **Added `crates/gear-layout/src/list_layout.rs`:** `MultilevelListTracker` (`decimal`, `lowerLetter`, `upperLetter`, `lowerRoman`, `upperRoman`, `bullet`, `%1.%2.`, auto sub-level reset, explicit restart).
+- **Upgraded `crates/gear-writer-formats/src/writer.rs`:** Added `underline` (`<w:u w:val="..."/>`) targeted XML write-back.
+- **Added `crates/gear-writer/src/{table_ops.rs, tools.rs, compat_lab.rs}`:** Structural `TableOp` + `apply_page_setup`, Find/Replace, Navigation Outline, Word Count, Format Painter, Print Preview / PDF Export Plan, local CSV Mail Merge, and Microsoft Word Compatibility Lab synthetic fixtures (Vietnamese A4 Decree 30, multi-section columns, 500-page stress).
+- **Shell wiring (`crates/ibis-office-shell/src/native_writer.rs`):** Exposed `native_word_statistics`, `native_word_navigation_outline`, and `dispatch_native_word_find_replace`.
+
+
+---
+
+## GearSpreadsheet Native 3.0 + GearCalc 2.0 (2026-12-13 — `NOT VERIFIED`)
+
+- **GearCalc 2.0 (`crates/gear-calc/src/{functions_2_0.rs, openformula.rs, auditing.rs}`):** Implemented Financial (`PMT`, `FV`, `PV`, `NPV`, `IRR`, `SLN`), Statistical (`MEDIAN`, `VAR.S/P`, `STDEV.S/P`, `PERCENTILE.INC`, `LARGE`/`SMALL`), Dynamic Arrays (`SEQUENCE`, `UNIQUE`, `SORT`, `FILTER`, `TEXTSPLIT`), `XLOOKUP`/`XMATCH`, 1900/1904 date conversion, OpenFormula translator, formula auditing, and `#SPILL!` collision checker.
+- **GearSpreadsheet 3.0 (`crates/gear-spreadsheet/src/{advanced_ops.rs, transform.rs, large_fixture.rs}`):** Implemented Fill Handle, AutoFilter, sparse Find, Named Ranges, Data Validation, local Power Query-compatible `LocalDataTable` pipeline, and synthetic 45,917-row Sheet 3 fixture generator.
+- **Unified shell commands (`crates/ibis-office-shell/src/native_sheet.rs`):** Added `execute_native_fill_handle()` and `find_in_native_sheet()` across both XLSX and ODS backends without altering working ODS scrolling/save.
+
+
+---
+
+## GearPresentation Model 1.0 + Formats 1.0 (2026-12-13 — `NOT VERIFIED`)
+
+- **New independent crates (0 `ibis-*` deps):** `crates/gear-presentation-model` 1.0 and `crates/gear-presentation-formats` 1.0 (progressive PPTX/PPTM/PPSX/PPSM/POTX/POTM reader + transactional targeted lossless writer).
+- **Shell consumer:** `crates/ibis-office-shell/src/native_presentation.rs` (on-demand progressive loader + mandatory `SourceIdentity` save).
+- **Legacy fallback:** `ibis-office-pptx` remains default renderer/editor until native Presentation rendering is verified.
+
+
+---
+
+## GearPDF Core 1.0 (2026-12-13 — `SOURCE_ONLY`, `NOT VERIFIED`)
+
+- Created independent `crates/gear-pdf/` (`0` `ibis-*` dependencies; depends only on `gear-core`, `gear-model-primitives`, `flate2`).
+- Audited `Cargo.lock` permissive PDF crates (`hayro-syntax 0.7.2`, `hayro-interpret 0.7.0`, `krilla 0.8.2`, `flate2 1.1.10`, `weezl 0.1.12`, `j2k-rs 0.8.0`).
+- Implemented ISO 32000 COS object model, hardened `PdfSecurityLimits`, progressive page index & on-demand content stream decoding, explicit `ToUnicodeMap` text extraction without glyph guessing, object-aware incremental `PdfMutation` writer, and transactional staging + re-parse validation + `ReplaceFileW` save.
+- Wired production consumer `crates/ibis-office-shell/src/native_pdf.rs`; legacy `ibis-pdf` / `ibis-office-pdf` retained as active visual rendering fallback until `hayro-interpret` → `gear-render` adapter is verified.
+- Full report: `GEARPDF_CORE_1_0_REPORT.md`. Status: `NOT VERIFIED`.
+
+
+---
+
+## GearPDF Native 1.0 (2026-12-13 — `SOURCE_ONLY`, `NOT VERIFIED`)
+
+- Upgraded `crates/gear-pdf/` with source-anchored `EditableTextObject` extraction (`beginbfrange` + inverse `ToUnicodeMap` encoding validation), true object-level `EditTextObject`, `AddText`, `AddHighlightAnnotation`, `SetFormFieldValue`, `InsertBlankPage`, `CropPage`, `AddWatermark`, `RemoveImageXObject`, and real single-revision redaction (`redaction.rs` purging `/Prev` revisions).
+- Created independent `crates/gear-pdf-ui/` (`0` `ibis-*` deps): `NativePdfSession` (authoritative model, transactional undo/redo, repeated save rebinding, strict `PdfPrivacyPolicy`), virtualized `PdfViewerController` + `BoundedPageCache`, and local-first `LocalOcrAdapter`.
+- Wired `SlideEditor.native_pdf_session` in `crates/ibis-office-shell/src/{native_pdf.rs, editor.rs, save.rs}` with safe fallback to `ibis-pdf` / `ibis-office-pdf` for unsupported PDFs and visual rendering.
+- Full report: `GEARPDF_NATIVE_1_0_REPORT.md`. Status: `NOT VERIFIED`.
+
+
+---
+
+## GearFormats 1.0 + GearODF 2.0 (2026-12-13 — `SOURCE_ONLY`, `NOT VERIFIED`)
+
+- Expanded `crates/gear-odf/` (`0` `ibis-*` deps) with `OdfPackage::open_any()`, `OdfMetadata`, `OdtDocument` (`ODT`/`OTT`), and `OdpDocument` (`ODP`/`OTP`) without forcing ODF → OOXML conversion or altering working ODS/OTS paths.
+- Created independent `crates/gear-formats/` (`0` `ibis-*` deps): content-first format registry (`registry.rs`), explicit conversion/import/export contract (`contract.rs`), bounded offline legacy readers (`legacy.rs`: OLE/CFB, CSV/TSV, RTF, HTML, TXT), and media/metafile/font auditor (`media.rs`).
+- Wired `crates/ibis-office-shell/src/native_formats.rs` into `ibis-office-shell`; retained legacy fallbacks where native parity is unverified.
+- Full report & capability matrix: `GEARFORMATS_1_0_GEARODF_2_0_REPORT.md`. Status: `NOT VERIFIED`.
+
+
+---
+
+## GearShell 1.0 + GearApp 1.0 + GearBoost 3.0 (2026-12-13 — `SOURCE_ONLY`, `NOT VERIFIED`)
+
+- Created independent `crates/gear-shell/` (`0` `ibis-*` deps): unified `DocumentLifecycleManager`, domain-isolated `CommandRouter`, `ShellServices`, `GearRecoveryJournal` & `GearGuard`, and revision-aware `ShellTaskCoordinator`.
+- Created independent `crates/gear-boost/` (`0` `ibis-*` deps): `GearAppBootstrap`, 6-stage `StartupOrchestrator`, 10-pool `GlobalMemoryArchitecture` (never evicts `UndoHistory`/`DocumentModels`), adaptive `GpuRenderPolicy`, `GearTestMetrics`/`PerformanceObjectives`, and `SingleExePackagingManifest`.
+- Registered both crates in `Cargo.toml`, `ibis-office-shell`, and `ibis-office-app` (preserving single `GearOffice.exe` and existing GPUI UI).
+- Full reports: `GEARSHELL_1_0_REPORT.md` & `GEARAPP_1_0_GEARBOOST_3_0_REPORT.md`. Status: `NOT VERIFIED`.
+
+
+---
+
+## Final Independence Audit (2026-12-13 — `SOURCE_ONLY`, `NOT VERIFIED`)
+
+- Completed static workspace-wide audit in `GEAROFFICE_FINAL_INDEPENDENCE_AUDIT.md`.
+- Confirmed **25 independent `gear-*` crates** with **0 `ibis-*` dependencies** and an **acyclic DAG**.
+- Confirmed `GearOffice.exe` (`crates/ibis-office-app`) still links 18 mandatory legacy `ibis-*` crates (active GPUI UI, rendering, and format fallbacks); therefore **GearOffice is NOT yet 100% independent** and **`AGPL-3.0-only` (`LICENSE`) + `NOTICE` obligations remain active**.
+- No unverified legacy fallbacks were deleted; exact remaining blockers are documented.
