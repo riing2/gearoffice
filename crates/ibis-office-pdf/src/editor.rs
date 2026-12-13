@@ -32,6 +32,18 @@ pub struct PdfDocument;
 /// Monotonic unique document identity for `PdfNativeTextureCache` (NEVER uses `file_size`!).
 static NEXT_PDF_NATIVE_DOC_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
+/// Shared bounded PDF render worker pool (GearBoost 4.0 §22 — replaces unbounded `std::thread::spawn`).
+#[cfg(not(target_family = "wasm"))]
+fn pdf_native_render_scheduler() -> &'static gear_core::GearScheduler {
+    static SCHED: std::sync::OnceLock<gear_core::GearScheduler> = std::sync::OnceLock::new();
+    SCHED.get_or_init(|| {
+        let workers = std::thread::available_parallelism()
+            .map(|n| (n.get() / 2).clamp(2, 4))
+            .unwrap_or(2);
+        gear_core::GearScheduler::new(workers)
+    })
+}
+
 /// Per-window PDF viewer & interactive editing state held in `SlideEditor::format`.
 pub struct State {
     pub viewer: Arc<Mutex<PdfViewerState>>,
@@ -54,7 +66,15 @@ pub struct State {
     pub native_tex_cache: Arc<Mutex<crate::native_canvas::PdfNativeTextureCache>>,
     /// Deduplication set `(page_index, revision)` for background native display-list builds.
     pub native_inflight: Arc<Mutex<std::collections::HashSet<(usize, u64)>>>,
+    /// Per-document cancellation token cancelled on `Drop` so closed PDFs never publish stale renders (§22).
+    pub native_render_cancel: gear_core::CancellationToken,
     _subscriptions: Vec<Subscription>,
+}
+
+impl Drop for State {
+    fn drop(&mut self) {
+        self.native_render_cancel.cancel();
+    }
 }
 
 /// What the drawing of the pages tells the pointer: the canvas's place in the window (its left, top and width),
@@ -86,6 +106,7 @@ impl ibis_office_shell::format::GestureView for State {
             native_doc_id: _,
             native_tex_cache: _,
             native_inflight: _,
+            native_render_cancel: _,
             _subscriptions: _,
         } = self;
     }
@@ -405,6 +426,7 @@ impl FormatEditor for PdfDocument {
             native_doc_id: NEXT_PDF_NATIVE_DOC_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             native_tex_cache: Arc::new(Mutex::new(crate::native_canvas::PdfNativeTextureCache::default())),
             native_inflight: Arc::new(Mutex::new(std::collections::HashSet::new())),
+            native_render_cancel: gear_core::CancellationToken::new(),
             _subscriptions: subscriptions,
         })
     }
@@ -1027,6 +1049,7 @@ impl FormatEditor for PdfDocument {
         let native_doc_id_paint = state.native_doc_id;
         let native_tex_cache_paint = state.native_tex_cache.clone();
         let native_inflight_paint = state.native_inflight.clone();
+        let native_cancel_paint = state.native_render_cancel.clone();
         let ws_editor = cx.entity().downgrade();
         let prev_ws_bounds = editor.workspace_bounds;
 
@@ -1172,8 +1195,8 @@ impl FormatEditor for PdfDocument {
                                                             painted_native = true;
                                                         }
                                                     } else {
-                                                        // Never block GPUI paint on heavy PDF interpretation:
-                                                        // schedule background display-list build once per (page, rev).
+                                                        // Never block GPUI paint or spawn unbounded threads (§22):
+                                                        // schedule on shared bounded `GearScheduler` with doc cancellation.
                                                         let should_spawn = native_inflight_paint
                                                             .lock()
                                                             .map(|mut set| set.insert((idx, rev)))
@@ -1181,16 +1204,31 @@ impl FormatEditor for PdfDocument {
                                                         if should_spawn {
                                                             let rt_bg = Arc::clone(rt_arc);
                                                             let inflight_bg = Arc::clone(&native_inflight_paint);
-                                                            std::thread::spawn(move || {
-                                                                if let Ok(mut guard) = rt_bg.lock() {
-                                                                    let _ = ibis_office_shell::native_pdf::render_native_pdf_page_on_demand(
-                                                                        &mut guard, idx, None,
-                                                                    );
-                                                                }
-                                                                if let Ok(mut set) = inflight_bg.lock() {
-                                                                    set.remove(&(idx, rev));
-                                                                }
-                                                            });
+                                                            let cancel_tok = native_cancel_paint.clone();
+                                                            let cancel_check = cancel_tok.clone();
+                                                            let dedup_key = format!(
+                                                                "pdf-native-render:{native_doc_id_paint}:{idx}:{rev}"
+                                                            );
+                                                            pdf_native_render_scheduler().submit(
+                                                                gear_core::TaskPriority::P1ActiveDocument,
+                                                                Some(dedup_key),
+                                                                cancel_tok,
+                                                                None,
+                                                                move || {
+                                                                    if !cancel_check.is_cancelled() {
+                                                                        if let Ok(mut guard) = rt_bg.lock() {
+                                                                            if guard.session.revision == rev {
+                                                                                let _ = ibis_office_shell::native_pdf::render_native_pdf_page_on_demand(
+                                                                                    &mut guard, idx, None,
+                                                                                );
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                    if let Ok(mut set) = inflight_bg.lock() {
+                                                                        set.remove(&(idx, rev));
+                                                                    }
+                                                                },
+                                                            );
                                                         }
                                                     }
                                                 }

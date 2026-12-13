@@ -388,3 +388,175 @@ fn workspace_opens_real_xlsx_ods_pptx_saves_and_rolls_back_on_error() {
     // Cleanup
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn safe_close_ods_undo_after_save_conflict_and_command_execution() {
+    let dir = std::env::temp_dir().join(format!("gear_shell_3_2_integrity_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let ods_path = dir.join("budget.ods");
+    build_synthetic_ods(&ods_path);
+
+    let mut router = NativeWorkspaceRouter::new(dir.join("recovery"), 2);
+    let tab = router.open_file(&ods_path).expect("open ods");
+    assert!(router.total_reserved_memory_bytes() > 0);
+    assert_eq!(router.session(tab.doc_id).unwrap().source_format(), SourceFormat::Ods);
+
+    // 1. Edit ODS cell (0,0) from "00123" -> "00999" (leading-zero string preserved!)
+    {
+        let Some(NativeDocumentSession::Spreadsheet { backend, .. }) =
+            router.session_mut(tab.doc_id)
+        else {
+            panic!("expected ODS spreadsheet");
+        };
+        backend
+            .apply_ods_cell_edit(
+                0,
+                0,
+                0,
+                gear_odf::OdfCellValue::Text(std::sync::Arc::from("00999")),
+                None,
+            )
+            .expect("apply ods edit");
+    }
+    router.sync_dirty_state(tab.doc_id);
+    let rec = router
+        .write_recovery_checkpoint(tab.doc_id, b"00999")
+        .expect("write recovery");
+    assert!(rec.journal_path.exists());
+
+    // 2. Safe close on dirty doc MUST NOT close or delete recovery journal!
+    let close_req = router.execute_command(tab.doc_id, "file.close");
+    assert!(matches!(
+        close_req.close_outcome,
+        Some(crate::workspace::CloseRequestOutcome::NeedsUnsavedConfirmation { .. })
+    ));
+    assert!(router.session(tab.doc_id).is_some());
+    assert!(rec.journal_path.exists());
+
+    // Cancel keeps session and recovery journal intact
+    assert_eq!(
+        router.resolve_close_document(tab.doc_id, crate::workspace::CloseDecision::Cancel),
+        crate::workspace::CloseRequestOutcome::Cancelled
+    );
+    assert!(router.session(tab.doc_id).is_some());
+    assert!(rec.journal_path.exists());
+
+    // 3. Real command execution: Zoom In + Save -> Undo -> Save -> Reopen verifies original "00123" restored!
+    let z = router.execute_command(tab.doc_id, "view.zoom-in");
+    assert!(z.succeeded);
+    assert_eq!(router.tab_view_state(tab.doc_id).unwrap().zoom_percent, 110);
+
+    let sv1 = router.execute_command(tab.doc_id, "file.save");
+    assert!(sv1.succeeded, "save failed: {}", sv1.message);
+    assert!(!rec.journal_path.exists(), "journal cleaned after confirmed save");
+
+    let wb_after_edit = gear_odf::OdfWorkbook::open(&ods_path).unwrap();
+    let (v1, _, _) = wb_after_edit.sheets[0].store.get_cell(0, 0).unwrap();
+    assert_eq!(v1.raw_display_string(), "00999");
+
+    // Undo after Save via unified executor!
+    let u = router.execute_command(tab.doc_id, "edit.undo");
+    assert!(u.succeeded, "undo failed: {}", u.message);
+    assert!(router.session(tab.doc_id).unwrap().is_dirty());
+
+    let sv2 = router.execute_command(tab.doc_id, "file.save");
+    assert!(sv2.succeeded, "save after undo failed: {}", sv2.message);
+    let wb_after_undo = gear_odf::OdfWorkbook::open(&ods_path).unwrap();
+    let (v2, _, _) = wb_after_undo.sheets[0].store.get_cell(0, 0).unwrap();
+    assert_eq!(v2.raw_display_string(), "00123");
+
+    // 4. External modification of source ODS MUST block Save As (§3)!
+    let copy_path = dir.join("budget_copy.ods");
+    // Modify file length externally
+    let mut raw = std::fs::read(&ods_path).unwrap();
+    raw.extend_from_slice(b"   ");
+    std::fs::write(&ods_path, &raw).unwrap();
+    let conflict_err = router.save_document_as(tab.doc_id, &copy_path);
+    assert!(conflict_err.is_err(), "expected external source conflict error on Save As");
+
+    // 5. Closing releases global reserved memory back to 0!
+    assert_eq!(
+        router.resolve_close_document(tab.doc_id, crate::workspace::CloseDecision::Discard),
+        crate::workspace::CloseRequestOutcome::Closed
+    );
+    assert_eq!(router.total_reserved_memory_bytes(), 0);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn synthetic_3_sheet_45917_row_ods_scroll_edit_save_reopen() {
+    // Mandatory synthetic large-sheet regression (§11): 3 sheets, Sheet 3 has 45,917 rows x 10 cols
+    // (459,170+ populated cells, synthetic data only — ZERO real resident data).
+    let dir = std::env::temp_dir().join(format!("gear_shell_large_ods_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let ods_path = dir.join("synthetic_45k.ods");
+    let mimetype = b"application/vnd.oasis.opendocument.spreadsheet";
+    let manifest = br#"<?xml version="1.0" encoding="UTF-8"?>
+<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0">
+  <manifest:file-entry manifest:full-path="/" manifest:media-type="application/vnd.oasis.opendocument.spreadsheet"/>
+  <manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/>
+</manifest:manifest>"#;
+
+    let mut content = String::with_capacity(64 * 1024);
+    content.push_str(r#"<?xml version="1.0" encoding="UTF-8"?><office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:body><office:spreadsheet>"#);
+    // Sheet 1: 59 populated rows
+    content.push_str(r#"<table:table table:name="Summary"><table:table-row table:number-rows-repeated="59"><table:table-cell office:value-type="string" table:number-columns-repeated="10"><text:p>S1</text:p></table:table-cell></table:table-row></table:table>"#);
+    // Sheet 2: 261 populated rows
+    content.push_str(r#"<table:table table:name="Detail"><table:table-row table:number-rows-repeated="261"><table:table-cell office:value-type="string" table:number-columns-repeated="10"><text:p>S2</text:p></table:table-cell></table:table-row></table:table>"#);
+    // Sheet 3: 45,917 populated rows x 10 cols + 1,002,659 trailing empty rows
+    content.push_str(r#"<table:table table:name="LargeData">"#);
+    content.push_str(r#"<table:table-row table:number-rows-repeated="45917"><table:table-cell office:value-type="string" table:number-columns-repeated="10"><text:p>SYN</text:p></table:table-cell></table:table-row>"#);
+    content.push_str(r#"<table:table-row table:number-rows-repeated="1002659"><table:table-cell table:number-columns-repeated="10"/></table:table-row>"#);
+    content.push_str(r#"</table:table></office:spreadsheet></office:body></office:document-content>"#);
+
+    write_minimal_zip(
+        &ods_path,
+        &[
+            ("mimetype", mimetype),
+            ("META-INF/manifest.xml", manifest),
+            ("content.xml", content.as_bytes()),
+        ],
+    );
+
+    let mut router = NativeWorkspaceRouter::new(dir.join("recovery"), 2);
+    let tab = router.open_file(&ods_path).expect("open 45k ods");
+    assert_eq!(tab.format, SourceFormat::Ods);
+
+    // Scroll to bottom (row 45,916), back to top (row 0), edit start/middle/end
+    {
+        let Some(NativeDocumentSession::Spreadsheet { backend, .. }) =
+            router.session_mut(tab.doc_id)
+        else {
+            panic!("expected ODS session");
+        };
+        assert_eq!(backend.sheet_count(), 3);
+        let bottom = backend.query_viewport(2, 45_910, 45_916, 0, 9);
+        assert!(!bottom.cells.is_empty());
+        let top = backend.query_viewport(2, 0, 5, 0, 9);
+        assert!(!top.cells.is_empty());
+
+        backend
+            .apply_ods_cell_edit(2, 0, 0, gear_odf::OdfCellValue::Text(std::sync::Arc::from("START_EDIT")), None)
+            .unwrap();
+        backend
+            .apply_ods_cell_edit(2, 22_958, 0, gear_odf::OdfCellValue::Text(std::sync::Arc::from("MID_EDIT")), None)
+            .unwrap();
+        backend
+            .apply_ods_cell_edit(2, 45_916, 0, gear_odf::OdfCellValue::Text(std::sync::Arc::from("END_EDIT")), None)
+            .unwrap();
+    }
+
+    router.save_document(tab.doc_id, None).expect("save 45k ods");
+
+    let reopened = gear_odf::OdfWorkbook::open(&ods_path).expect("reopen 45k ods");
+    assert_eq!(reopened.sheets[2].store.get_cell(0, 0).unwrap().0.raw_display_string(), "START_EDIT");
+    assert_eq!(reopened.sheets[2].store.get_cell(22_958, 0).unwrap().0.raw_display_string(), "MID_EDIT");
+    assert_eq!(reopened.sheets[2].store.get_cell(45_916, 0).unwrap().0.raw_display_string(), "END_EDIT");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

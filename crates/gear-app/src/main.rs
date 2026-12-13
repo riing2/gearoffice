@@ -1,37 +1,120 @@
 // Copyright (c) 2026 GearOffice Contributors (2Gear).
 // Internal independent crate — license to be finalized by the project owner.
-//! GearApp 3.0 — Independent All-in-One Native GPUI Application Entry Point (`crates/gear-app/src/main.rs`).
+//! GearOffice — Zero-ibis Native All-in-One Office Suite (`crates/gear-app/src/main.rs`).
 //!
-//! Provenance: VERIFIED INDEPENDENT — ZERO `ibis-*` dependencies.
-//! Launches an actual GPUI desktop window + interactive Home screen + native multi-engine
-//! `NativeWorkspaceRouter` (Writer -> GearWriter, Spreadsheet -> GearSpreadsheet/GearODF,
-//! Presentation -> GearPresentation, PDF -> GearPDF) with lazy on-demand engine initialization,
-//! GearGuard enforcement, local-only GearRecovery discovery, and unified keyboard shortcut routing.
+//! Sole production application root (`GearOffice.exe`). ZERO direct or transitive `ibis-*` dependencies.
+//! Hosts four real interactive native workspaces directly over authoritative Gear engines:
+//! - Writer       -> `NativeWordSession` (A4 canvas, ruler, margins, inline edit, Bold/Italic, Undo/Redo, lossless DOCX/DOCM save)
+//! - Spreadsheet  -> `GearWorkbook` (XLSX/XLSM) & `OdfWorkbook` (ODS/OTS) virtualized grid, A-Z headers, Name Box, Formula Bar, Sheet Tabs, Undo/Redo
+//! - Presentation -> `NativePresentationSession` thumbnails, 16:9 `SlideDisplayList` canvas, shape edit, slide reorder & Fullscreen `SlideshowSession` (F5)
+//! - PDF          -> `NativePdfSession` page thumbnails, virtualized page view, extracted text objects, signature guard, Undo/Redo & transactional save
 
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
+mod templates;
+
+use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Instant;
 
 use gear_boost::{GearAppBootstrap, OnDemandSubsystem, StartupStage};
 use gear_formats::DocumentDomain;
-use gear_shell::{
-    CommandRouteOutcome, ModuleAccentPalette, NativeDocumentSession, NativeSpreadsheetBackend,
-    NativeWorkspaceRouter, ShellWindowState, ShortcutInputContext, ThemeMode,
+use gear_odf::OdfCellValue;
+use gear_presentation::{
+    PresentationCommand, SlideCanvasCommand, SlideshowSession,
+    apply_slideshow_animation_to_display_list, render_slide_to_display_list,
 };
+use gear_shell::{
+    CloseDecision, CloseRequestOutcome, CommandRouteOutcome, DocumentId, LiquidGlassAdaptiveMode,
+    ModuleAccentPalette, NativeDocumentSession, NativeSpreadsheetBackend, NativeWorkspaceRouter,
+    ShellDialogKind, ShellWindowState, ShortcutInputContext, ThemeMode,
+};
+use gear_spreadsheet::{CellPatch, CellPatchValue, CellValue, format_a1_ref};
+use gear_writer::WriterCommand;
+use gear_writer_model::{Block, InlineContent};
 use gpui_kit::{
     App, AppContext, Bounds, Context, FocusHandle, Focusable, InteractiveElement, IntoElement,
-    KeyDownEvent, MouseButton, ParentElement, Render, SharedString, Styled, Window, WindowBounds,
-    WindowOptions, div, prelude::FluentBuilder, px, rgb, size,
+    KeyDownEvent, MouseButton, ParentElement, PathPromptOptions, Render, SharedString, Styled,
+    Window, WindowBounds, WindowOptions, div, prelude::FluentBuilder, px, rgb, size,
 };
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum UiLang {
+    Vi,
+    En,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HomeSection {
+    Start,
+    Settings,
+    About,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum InlineEditTarget {
+    WordParagraph {
+        doc_id: DocumentId,
+        para_idx: usize,
+        run_idx: usize,
+    },
+    SpreadsheetCell {
+        doc_id: DocumentId,
+        sheet_idx: usize,
+        row: u32,
+        col: u32,
+    },
+    PresentationShape {
+        doc_id: DocumentId,
+        slide_idx: usize,
+        shape_id: u32,
+    },
+}
+
+fn col_index_to_letters(mut col: u32) -> String {
+    let mut chars = Vec::new();
+    loop {
+        chars.push((b'A' + (col % 26) as u8) as char);
+        if col < 26 {
+            break;
+        }
+        col = col / 26 - 1;
+    }
+    chars.into_iter().rev().collect()
+}
+
 struct GearAppShellView {
+    launch_instant: Instant,
+    first_paint_recorded: bool,
+    first_home_paint_ms: Option<f64>,
     bootstrap: GearAppBootstrap,
     window_state: ShellWindowState,
     workspace: NativeWorkspaceRouter,
     focus_handle: FocusHandle,
+    lang: UiLang,
+    home_section: HomeSection,
+    pinned_paths: Vec<PathBuf>,
+    crash_journals: Vec<PathBuf>,
+    /// Actual active inline editor target & live text buffer (tracks real `in_text_input` context).
+    inline_target: Option<InlineEditTarget>,
+    inline_buffer: String,
+    ime_composing: bool,
+    /// Selected paragraph index for Word formatting actions.
+    word_selected_para: HashMap<DocumentId, usize>,
+    /// Selected cell per spreadsheet document `(row, col)` + top-left virtualized viewport `(r0, c0)`.
+    sheet_selection: HashMap<DocumentId, (u32, u32)>,
+    sheet_viewport_origin: HashMap<DocumentId, (u32, u32)>,
+    /// Active PowerPoint fullscreen slideshow session (`F5` / `Shift+F5`).
+    slideshow: Option<(DocumentId, SlideshowSession)>,
+    /// Pending unsaved-close confirmation `(doc_id, title)`.
+    pending_close: Option<(DocumentId, String)>,
 }
 
 impl GearAppShellView {
     fn new(
-        mut bootstrap: GearAppBootstrap,
+        launch_instant: Instant,
+        bootstrap: GearAppBootstrap,
         cli_paths: Vec<PathBuf>,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -39,14 +122,10 @@ impl GearAppShellView {
         window_state.theme = bootstrap.services.settings.theme;
         window_state.glass_mode = bootstrap.services.settings.graphics_mode;
 
-        // Stage 3: Mark interactive Home ready ONLY now that the actual GPUI window is created!
-        bootstrap.mark_interactive_home_ready();
-
-        // Stage 4: Local-only crash journal discovery (never uploads, never overwrites originals).
         let crash_journals = bootstrap.recovery.discover_crash_journals();
         if !crash_journals.is_empty() {
             window_state.status_bar.message = format!(
-                "Recovered {} local autosave journal(s) available for review",
+                "Phát hiện {} bản khôi phục cục bộ (GearRecovery)",
                 crash_journals.len()
             );
         }
@@ -58,17 +137,38 @@ impl GearAppShellView {
             NativeWorkspaceRouter::new(bootstrap.services.paths.recovery_dir.clone(), worker_count);
 
         let mut view = Self {
+            launch_instant,
+            first_paint_recorded: false,
+            first_home_paint_ms: None,
             bootstrap,
             window_state,
             workspace,
             focus_handle: cx.focus_handle(),
+            lang: UiLang::Vi,
+            home_section: HomeSection::Start,
+            pinned_paths: Vec::new(),
+            crash_journals,
+            inline_target: None,
+            inline_buffer: String::new(),
+            ime_composing: false,
+            word_selected_para: HashMap::new(),
+            sheet_selection: HashMap::new(),
+            sheet_viewport_origin: HashMap::new(),
+            slideshow: None,
+            pending_close: None,
         };
 
-        // Stage 5: On-demand document engine initialization ONLY for CLI-supplied files.
         for path in cli_paths {
             view.open_path(path);
         }
         view
+    }
+
+    fn t(&self, vi: &'static str, en: &'static str) -> &'static str {
+        match self.lang {
+            UiLang::Vi => vi,
+            UiLang::En => en,
+        }
     }
 
     fn open_path(&mut self, path: PathBuf) {
@@ -82,11 +182,14 @@ impl GearAppShellView {
                         self.bootstrap
                             .startup
                             .mark_subsystem_initialized(OnDemandSubsystem::WriterEngine);
+                        self.word_selected_para.insert(tab.doc_id, 0);
                     }
                     DocumentDomain::Spreadsheet => {
                         self.bootstrap
                             .startup
                             .mark_subsystem_initialized(OnDemandSubsystem::SpreadsheetEngine);
+                        self.sheet_selection.insert(tab.doc_id, (0, 0));
+                        self.sheet_viewport_origin.insert(tab.doc_id, (0, 0));
                     }
                     DocumentDomain::Presentation => {
                         self.bootstrap
@@ -101,16 +204,125 @@ impl GearAppShellView {
                     DocumentDomain::Unknown => {}
                 }
                 self.window_state.showing_home = false;
+                self.window_state.active_ribbon_tab = "home".to_string();
                 self.window_state.status_bar.message = format!(
-                    "Opened {} via native {:?} ({:?}) — {} security alert(s)",
+                    "Opened {} [{:?}] ({} security alert(s))",
                     path.display(),
-                    tab.domain,
                     tab.format,
                     tab.security_alerts.len()
                 );
             }
             Err(err) => {
                 self.window_state.status_bar.message = format!("Open failed: {err}");
+            }
+        }
+    }
+
+    fn prompt_open_file_dialog(&mut self, cx: &mut Context<Self>) {
+        let rx = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(
+                self.t("Mở tài liệu GearOffice", "Open GearOffice Document")
+                    .into(),
+            ),
+            extensions: vec![
+                "docx".into(),
+                "docm".into(),
+                "dotx".into(),
+                "dotm".into(),
+                "xlsx".into(),
+                "xlsm".into(),
+                "xltx".into(),
+                "xltm".into(),
+                "ods".into(),
+                "ots".into(),
+                "pptx".into(),
+                "pptm".into(),
+                "ppsx".into(),
+                "ppsm".into(),
+                "potx".into(),
+                "potm".into(),
+                "pdf".into(),
+            ],
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = rx.await {
+                if let Some(first) = paths.into_iter().next() {
+                    let _ = this.update(cx, |view, cx| {
+                        view.open_path(first);
+                        cx.notify();
+                    });
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn prompt_save_as_dialog(&mut self, cx: &mut Context<Self>) {
+        let Some(doc_id) = self.workspace.active_doc_id() else {
+            return;
+        };
+        if let Err(e) = self.commit_inline_edit() {
+            self.window_state.status_bar.message = format!("Commit failed: {e}");
+            return;
+        }
+        let Some(rec) = self.workspace.lifecycle.get(doc_id) else {
+            return;
+        };
+        let expected_revision = rec.revision;
+        let dir = rec
+            .path
+            .as_ref()
+            .and_then(|p| p.parent())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+        let suggested = rec.display_name.clone();
+
+        let rx = cx.prompt_for_new_path(&dir, Some(&suggested));
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(dst_path))) = rx.await {
+                let _ = this.update(cx, |view, cx| {
+                    let current_rev = view
+                        .workspace
+                        .lifecycle
+                        .get(doc_id)
+                        .map(|r| r.revision)
+                        .unwrap_or(u64::MAX);
+                    if current_rev != expected_revision {
+                        view.window_state.status_bar.message =
+                            "Save As aborted: document changed while dialog was open".to_string();
+                    } else {
+                        match view.workspace.save_document_as(doc_id, &dst_path) {
+                            Ok(()) => {
+                                view.window_state.status_bar.message =
+                                    format!("Saved As {}", dst_path.display());
+                            }
+                            Err(e) => {
+                                view.window_state.status_bar.message =
+                                    format!("Save As failed: {e}");
+                            }
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn create_new_document(&mut self, domain: DocumentDomain, template: bool) {
+        let res = match domain {
+            DocumentDomain::Writer => templates::create_new_word_docx(template),
+            DocumentDomain::Spreadsheet => templates::create_new_spreadsheet_xlsx(template),
+            DocumentDomain::Presentation => templates::create_new_presentation_pptx(),
+            _ => return,
+        };
+        match res {
+            Ok(path) => self.open_path(path),
+            Err(e) => {
+                self.window_state.status_bar.message = format!("New document failed: {e}");
             }
         }
     }
@@ -123,17 +335,336 @@ impl GearAppShellView {
         self.workspace.session(id).map(|s| s.domain())
     }
 
+    fn commit_inline_edit(&mut self) -> Result<bool, String> {
+        let Some(target) = self.inline_target.take() else {
+            return Ok(false);
+        };
+        let value = std::mem::take(&mut self.inline_buffer);
+        match target {
+            InlineEditTarget::WordParagraph {
+                doc_id,
+                para_idx,
+                run_idx,
+            } => {
+                let font_db = gear_typography::FontDatabase::global();
+                let Some(NativeDocumentSession::Writer { session, .. }) =
+                    self.workspace.session_mut(doc_id)
+                else {
+                    return Err("Word session no longer active".to_string());
+                };
+                let old_len = session
+                    .document
+                    .body
+                    .get(para_idx)
+                    .and_then(|b| match b {
+                        Block::Paragraph(p) => p.runs.get(run_idx).map(|r| {
+                            r.content
+                                .iter()
+                                .map(|ic| match ic {
+                                    InlineContent::Text { text, .. } => text.len(),
+                                    _ => 0,
+                                })
+                                .sum::<usize>()
+                        }),
+                        _ => None,
+                    })
+                    .unwrap_or(0);
+                session
+                    .execute(
+                        WriterCommand::ReplaceRunRange {
+                            body_paragraph_index: para_idx,
+                            run_index: run_idx,
+                            start_byte: 0,
+                            end_byte: old_len,
+                            replacement: value.clone(),
+                        },
+                        font_db,
+                    )
+                    .map_err(|e| format!("Word edit failed: {e:?}"))?;
+                self.workspace.sync_dirty_state(doc_id);
+                let _ = self
+                    .workspace
+                    .write_recovery_checkpoint(doc_id, value.as_bytes());
+                self.window_state.status_bar.message =
+                    format!("Updated paragraph {} (dirty)", para_idx + 1);
+                Ok(true)
+            }
+            InlineEditTarget::SpreadsheetCell {
+                doc_id,
+                sheet_idx,
+                row,
+                col,
+            } => {
+                let Some(NativeDocumentSession::Spreadsheet { backend, .. }) =
+                    self.workspace.session_mut(doc_id)
+                else {
+                    return Err("Spreadsheet session no longer active".to_string());
+                };
+                match backend {
+                    NativeSpreadsheetBackend::Ooxml(wb) => {
+                        let patch_val = if let Some(formula) = value.strip_prefix('=') {
+                            CellPatchValue::Formula {
+                                formula: formula.to_string(),
+                                cached_value: None,
+                                cached_is_string: false,
+                            }
+                        } else if value.is_empty() {
+                            CellPatchValue::Clear
+                        } else if (!value.starts_with('0')
+                            || value == "0"
+                            || value.starts_with("0."))
+                            && value.trim().parse::<f64>().is_ok()
+                        {
+                            CellPatchValue::Numeric(value.trim().to_string())
+                        } else {
+                            CellPatchValue::InlineString(value.clone())
+                        };
+                        wb.apply_cell_patch(
+                            sheet_idx,
+                            CellPatch {
+                                row,
+                                col,
+                                value: patch_val,
+                                style_override: None,
+                            },
+                        )
+                        .map_err(|e| e.to_string())?;
+                    }
+                    NativeSpreadsheetBackend::Odf { .. } => {
+                        let (odf_val, odf_formula) = if let Some(formula) = value.strip_prefix('=')
+                        {
+                            (OdfCellValue::Blank, Some(formula.to_string()))
+                        } else if value.is_empty() {
+                            (OdfCellValue::Blank, None)
+                        } else if (!value.starts_with('0')
+                            || value == "0"
+                            || value.starts_with("0."))
+                            && value.trim().parse::<f64>().is_ok()
+                        {
+                            let n = value.trim().parse::<f64>().unwrap_or(0.0);
+                            (
+                                OdfCellValue::Number {
+                                    raw: Arc::from(value.as_str()),
+                                    value: n,
+                                },
+                                None,
+                            )
+                        } else {
+                            (OdfCellValue::Text(Arc::from(value.as_str())), None)
+                        };
+                        backend.apply_ods_cell_edit(sheet_idx, row, col, odf_val, odf_formula)?;
+                    }
+                }
+                self.workspace.sync_dirty_state(doc_id);
+                let _ = self
+                    .workspace
+                    .write_recovery_checkpoint(doc_id, value.as_bytes());
+                self.window_state.status_bar.message =
+                    format!("Updated cell {} (dirty)", format_a1_ref(row, col));
+                Ok(true)
+            }
+            InlineEditTarget::PresentationShape {
+                doc_id,
+                slide_idx,
+                shape_id,
+            } => {
+                let Some(NativeDocumentSession::Presentation(pres)) =
+                    self.workspace.session_mut(doc_id)
+                else {
+                    return Err("Presentation session no longer active".to_string());
+                };
+                pres.execute(PresentationCommand::EditRunText {
+                    slide_index: slide_idx,
+                    xml_shape_id: shape_id,
+                    paragraph_index: 0,
+                    run_index: 0,
+                    new_text: value.clone(),
+                })
+                .map_err(|e| e.to_string())?;
+                self.workspace.sync_dirty_state(doc_id);
+                let _ = self
+                    .workspace
+                    .write_recovery_checkpoint(doc_id, value.as_bytes());
+                self.window_state.status_bar.message =
+                    format!("Updated shape #{shape_id} on slide {} (dirty)", slide_idx + 1);
+                Ok(true)
+            }
+        }
+    }
+
+    fn run_command(&mut self, command_id: &str, cx: &mut Context<Self>) {
+        match command_id {
+            "file.open" => {
+                self.prompt_open_file_dialog(cx);
+                return;
+            }
+            "file.new" => {
+                let domain = self.active_domain().unwrap_or(DocumentDomain::Writer);
+                self.create_new_document(domain, false);
+                return;
+            }
+            "file.save-as" => {
+                self.prompt_save_as_dialog(cx);
+                return;
+            }
+            _ => {}
+        }
+        let Some(doc_id) = self.workspace.active_doc_id() else {
+            self.window_state.status_bar.message = "No active document".to_string();
+            return;
+        };
+        if command_id == "file.save" {
+            if let Err(e) = self.commit_inline_edit() {
+                self.window_state.status_bar.message = format!("Commit failed: {e}");
+                return;
+            }
+        }
+        let res = self.workspace.execute_command(doc_id, command_id);
+        self.window_state.status_bar.message = res.message;
+        if let Some(vs) = self.workspace.tab_view_state(doc_id) {
+            self.window_state.status_bar.zoom_percent = vs.zoom_percent;
+        }
+        if let Some(CloseRequestOutcome::NeedsUnsavedConfirmation { doc_id, title }) =
+            res.close_outcome
+        {
+            self.pending_close = Some((doc_id, title));
+            self.window_state.active_dialog = ShellDialogKind::UnsavedChangesConfirm { doc_id };
+        } else if matches!(res.close_outcome, Some(CloseRequestOutcome::Closed)) {
+            if self.workspace.tabs.is_empty() {
+                self.window_state.showing_home = true;
+            }
+        }
+    }
+
+    fn start_slideshow(&mut self, from_current: bool) {
+        let Some(doc_id) = self.workspace.active_doc_id() else {
+            return;
+        };
+        let Some(NativeDocumentSession::Presentation(pres)) = self.workspace.session_mut(doc_id)
+        else {
+            return;
+        };
+        let start_idx = if from_current {
+            pres.active_slide_index
+        } else {
+            0
+        };
+        let _ = pres.select_slide(start_idx);
+        let mut ss = SlideshowSession::new(pres.doc.slides.len());
+        ss.start_from_slide(start_idx);
+        self.slideshow = Some((doc_id, ss));
+        self.window_state.status_bar.message =
+            format!("Slideshow active — Slide {} (Esc to exit)", start_idx + 1);
+    }
+
     fn handle_key_down(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        let key = ev.keystroke.key.as_str();
         let ctrl_or_cmd = ev.keystroke.modifiers.control || ev.keystroke.modifiers.platform;
         let shift = ev.keystroke.modifiers.shift;
         let alt = ev.keystroke.modifiers.alt;
+
+        // 1. Fullscreen Slideshow controls
+        if let Some((doc_id, mut ss)) = self.slideshow.take() {
+            match key {
+                "escape" => {
+                    self.window_state.status_bar.message = "Exited slideshow".to_string();
+                    cx.notify();
+                    return;
+                }
+                "right" | "space" | "pagedown" | "enter" => {
+                    ss.next();
+                    if let Some(NativeDocumentSession::Presentation(pres)) =
+                        self.workspace.session_mut(doc_id)
+                    {
+                        let _ = pres.select_slide(ss.current_slide);
+                    }
+                }
+                "left" | "pageup" | "backspace" => {
+                    ss.prev();
+                    if let Some(NativeDocumentSession::Presentation(pres)) =
+                        self.workspace.session_mut(doc_id)
+                    {
+                        let _ = pres.select_slide(ss.current_slide);
+                    }
+                }
+                _ => {}
+            }
+            self.slideshow = Some((doc_id, ss));
+            cx.notify();
+            return;
+        }
+
+        // 2. Global Ctrl+O / Ctrl+N even on Home Screen
+        if ctrl_or_cmd && !alt && !self.ime_composing && self.pending_close.is_none() {
+            match key.to_ascii_lowercase().as_str() {
+                "o" => {
+                    self.prompt_open_file_dialog(cx);
+                    return;
+                }
+                "n" => {
+                    self.run_command("file.new", cx);
+                    cx.notify();
+                    return;
+                }
+                _ => {}
+            }
+        }
+
+        // 3. F5 / Shift+F5 for Presentation Slideshow
+        if key.eq_ignore_ascii_case("f5")
+            && !ctrl_or_cmd
+            && !alt
+            && self.active_domain() == Some(DocumentDomain::Presentation)
+        {
+            self.start_slideshow(shift);
+            cx.notify();
+            return;
+        }
+
+        // 4. Inline text editor input
+        let in_text_input = self.inline_target.is_some();
+        if in_text_input && !ctrl_or_cmd && !alt {
+            match key {
+                "enter" => {
+                    if let Err(e) = self.commit_inline_edit() {
+                        self.window_state.status_bar.message = e;
+                    }
+                    cx.notify();
+                    return;
+                }
+                "escape" => {
+                    self.inline_target = None;
+                    self.inline_buffer.clear();
+                    self.window_state.status_bar.message = "Edit cancelled".to_string();
+                    cx.notify();
+                    return;
+                }
+                "backspace" => {
+                    self.inline_buffer.pop();
+                    cx.notify();
+                    return;
+                }
+                _ => {
+                    if let Some(ch) = ev.keystroke.key_char.as_deref() {
+                        if !ch.is_empty() && !ch.chars().all(|c| c.is_control()) {
+                            self.inline_buffer.push_str(ch);
+                            cx.notify();
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+
+        // 5. Unified command router dispatch
         let ctx = ShortcutInputContext {
-            modal_dialog_open: self.window_state.active_dialog != gear_shell::ShellDialogKind::None,
-            in_text_input: false,
-            ime_composing: false,
+            modal_dialog_open: self.pending_close.is_some()
+                || self.window_state.active_dialog != ShellDialogKind::None,
+            in_text_input,
+            ime_composing: self.ime_composing,
         };
         if let Some(outcome) = self.workspace.dispatch_keyboard_shortcut(
-            &ev.keystroke.key,
+            key,
             ctrl_or_cmd,
             shift,
             alt,
@@ -141,90 +672,36 @@ impl GearAppShellView {
         ) {
             match outcome {
                 CommandRouteOutcome::Dispatched { command_id, .. } => {
-                    if command_id == "file.save" {
-                        if let Some(id) = self.workspace.active_doc_id() {
-                            match self.workspace.save_document(id, None) {
-                                Ok(()) => {
-                                    self.window_state.status_bar.message =
-                                        "Saved transactionally via native GearEngine".to_string();
-                                }
-                                Err(e) => {
-                                    self.window_state.status_bar.message =
-                                        format!("Save failed: {e}");
-                                }
-                            }
-                        }
-                    } else {
-                        self.window_state.status_bar.message =
-                            format!("Command dispatched: {command_id}");
-                    }
+                    self.run_command(&command_id, cx);
                     cx.notify();
                 }
                 CommandRouteOutcome::Rejected { command_id, reason } => {
                     self.window_state.status_bar.message =
-                        format!("Command {command_id} unavailable: {reason}");
+                        format!("Command {command_id} disabled: {reason}");
                     cx.notify();
                 }
             }
         }
     }
 
-    fn active_session_summary(&self) -> (String, String) {
-        let Some(id) = self.workspace.active_doc_id() else {
-            return (
-                "GearOffice Native Home".to_string(),
-                "Select a document or pass a DOCX/XLSX/ODS/PPTX/PDF path to open lazily."
-                    .to_string(),
-            );
-        };
-        let Some(sess) = self.workspace.session(id) else {
-            return ("No active session".to_string(), String::new());
-        };
-        match sess {
-            NativeDocumentSession::Writer(ws) => (
-                format!("GearWriter Native — {:?}", sess.source_format()),
-                format!(
-                    "Dirty: {} | Lossless DOCX/DOCM round-trip active",
-                    ws.is_dirty()
-                ),
-            ),
-            NativeDocumentSession::Spreadsheet {
-                format, backend, ..
-            } => {
-                let engine_name = match backend {
-                    NativeSpreadsheetBackend::Ooxml(_) => "GearSpreadsheet (OOXML)",
-                    NativeSpreadsheetBackend::Odf { .. } => "GearODF (OpenDocument)",
-                };
-                (
-                    format!("{engine_name} — Format Identity: {format:?}"),
-                    format!(
-                        "{} worksheet(s): {} | Dirty: {}",
-                        backend.sheet_count(),
-                        backend.sheet_names().join(", "),
-                        backend.is_dirty()
-                    ),
-                )
+    fn format_cell_display(val: &CellValue) -> String {
+        match val {
+            CellValue::Blank | CellValue::EmptyString => String::new(),
+            CellValue::Text(s) | CellValue::RichText(s) => s.to_string(),
+            CellValue::SharedString { resolved, .. } => resolved.to_string(),
+            CellValue::Number { raw: Some(r), .. } => r.to_string(),
+            CellValue::Number { value, raw: None } => format!("{value}"),
+            CellValue::DateSerial { serial, .. } => format!("{serial}"),
+            CellValue::Boolean(b) => if *b { "TRUE" } else { "FALSE" }.to_string(),
+            CellValue::Error(e) => format!("{e:?}"),
+            CellValue::Formula { expr, cached, .. } => {
+                let c = Self::format_cell_display(cached);
+                if c.is_empty() {
+                    format!("={expr}")
+                } else {
+                    c
+                }
             }
-            NativeDocumentSession::Presentation(pres) => (
-                format!("GearPresentation Native — {:?}", pres.format_kind),
-                format!(
-                    "{} slide(s) | Active slide: {} | Native save: {} | Dirty: {}",
-                    pres.doc.slides.len(),
-                    pres.active_slide_index + 1,
-                    pres.capabilities.native_save_supported,
-                    pres.is_dirty()
-                ),
-            ),
-            NativeDocumentSession::Pdf(pdf) => (
-                "GearPDF Native — Authoritative Session".to_string(),
-                format!(
-                    "{} page(s) | Native render: {} | Signed: {} | Dirty: {}",
-                    pdf.doc.page_count(),
-                    pdf.capabilities().native_render_supported,
-                    pdf.capabilities().has_digital_signatures,
-                    pdf.is_dirty()
-                ),
-            ),
         }
     }
 }
@@ -237,21 +714,1160 @@ impl Focusable for GearAppShellView {
 
 impl Render for GearAppShellView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // First-paint startup instrumentation
+        if !self.first_paint_recorded {
+            self.first_paint_recorded = true;
+            let elapsed_ms = self.launch_instant.elapsed().as_secs_f64() * 1000.0;
+            self.first_home_paint_ms = Some(elapsed_ms);
+            self.bootstrap.mark_interactive_home_ready();
+        }
+
+        // Fullscreen Slideshow overlay (F5 / Shift+F5)
+        if let Some((doc_id, ref ss)) = self.slideshow {
+            let slide_idx = ss.current_slide;
+            let mut slide_lines: Vec<String> = Vec::new();
+            let mut slide_count = 0usize;
+            if let Some(NativeDocumentSession::Presentation(pres)) = self.workspace.session(doc_id)
+            {
+                slide_count = pres.doc.slides.len();
+                if let Some(slide) = pres.doc.slides.get(slide_idx) {
+                    let mut dl = render_slide_to_display_list(
+                        slide,
+                        pres.doc.slide_size,
+                        &pres.doc.theme,
+                    );
+                    apply_slideshow_animation_to_display_list(&mut dl, ss, 1.0);
+                    for cmd in dl.commands {
+                        if let SlideCanvasCommand::DrawTextRun { text, .. } = cmd {
+                            slide_lines.push(text);
+                        }
+                    }
+                }
+            }
+            return div()
+                .id("gear-slideshow-root")
+                .track_focus(&self.focus_handle)
+                .on_key_down(cx.listener(Self::handle_key_down))
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .size_full()
+                .bg(rgb(0x0B1120))
+                .text_color(rgb(0xF8FAFC))
+                .gap(px(16.0))
+                .child(
+                    div()
+                        .w(px(960.0))
+                        .h(px(540.0))
+                        .p(px(40.0))
+                        .rounded(px(12.0))
+                        .bg(rgb(0xFFFFFF))
+                        .text_color(rgb(0x0F172A))
+                        .flex()
+                        .flex_col()
+                        .gap(px(12.0))
+                        .children(if slide_lines.is_empty() {
+                            vec![div().text_xl().child(format!("Slide {}", slide_idx + 1))]
+                        } else {
+                            slide_lines
+                                .into_iter()
+                                .map(|line| div().text_lg().child(line))
+                                .collect()
+                        }),
+                )
+                .child(div().text_color(rgb(0x94A3B8)).child(format!(
+                    "GearOffice Slideshow — Slide {} / {} | → / Space: Next | ←: Prev | Esc: Exit",
+                    slide_idx + 1,
+                    slide_count
+                )));
+        }
+
         let domain = self.active_domain();
         let palette = ModuleAccentPalette::for_domain(domain);
         let dark = matches!(self.window_state.theme, ThemeMode::Dark);
-        let bg_color = if dark { rgb(0x0F172A) } else { rgb(0xF8FAFC) };
-        let surface_color = if dark { rgb(0x1E293B) } else { rgb(0xFFFFFF) };
-        let border_color = if dark { rgb(0x334155) } else { rgb(0xE2E8F0) };
+        let bg_color = if dark { rgb(0x0B1220) } else { rgb(0xF1F5F9) };
+        let surface_color = if dark { rgb(0x162033) } else { rgb(0xFFFFFF) };
+        let glass_card = if dark { rgb(0x1E293B) } else { rgb(0xF8FAFC) };
+        let border_color = if dark { rgb(0x334155) } else { rgb(0xCBD5E1) };
         let text_primary = if dark { rgb(0xF8FAFC) } else { rgb(0x0F172A) };
         let text_muted = if dark { rgb(0x94A3B8) } else { rgb(0x475569) };
 
-        let ribbon_tabs = ShellWindowState::ribbon_tabs_for_domain(domain);
-        let (title_text, detail_text) = self.active_session_summary();
+        let active_doc_id = self.workspace.active_doc_id();
+        let caps = active_doc_id
+            .and_then(|id| self.workspace.session(id))
+            .map(|s| s.capabilities());
+        let can_edit = caps.is_some_and(|c| c.native_edit);
+        let can_save = caps.is_some_and(|c| c.native_save);
         let status_msg = self.window_state.status_bar.message.clone();
         let showing_home = self.window_state.showing_home;
         let tabs_snapshot = self.workspace.tabs.clone();
         let recent_snapshot = self.workspace.lifecycle.recent_files().to_vec();
+        let pinned_snapshot = self.pinned_paths.clone();
+        let crash_count = self.crash_journals.len();
+        let pending_close = self.pending_close.clone();
+        let inline_active = self.inline_target.is_some();
+        let inline_buf_display = self.inline_buffer.clone();
+        let ai_open = self.window_state.ai_panel_open;
+        let mem_mb = self.workspace.total_reserved_memory_bytes() as f64 / (1024.0 * 1024.0);
+        let first_paint_str = self
+            .first_home_paint_ms
+            .map(|ms| format!("{ms:.1} ms"))
+            .unwrap_or_else(|| "pending".to_string());
+
+        // Dynamic Ribbon tab names per module (§7)
+        let ribbon_tab_labels: Vec<&'static str> = match domain {
+            Some(DocumentDomain::Writer) => vec![
+                "File", "Home", "Insert", "Design", "Layout", "References", "Mailings", "Review",
+                "View",
+            ],
+            Some(DocumentDomain::Spreadsheet) => vec![
+                "File", "Home", "Insert", "Page Layout", "Formulas", "Data", "Review", "View",
+            ],
+            Some(DocumentDomain::Presentation) => vec![
+                "File", "Home", "Insert", "Design", "Transitions", "Animations", "Slide Show",
+                "Review", "View",
+            ],
+            Some(DocumentDomain::Pdf) => vec![
+                "File", "Home", "Edit", "Organize", "Annotate", "View", "Protect", "Export",
+            ],
+            _ => vec!["Home", "Templates", "Settings", "About"],
+        };
+
+        // Main Workspace or Complete Home Screen (§6–§11)
+        let workspace_body = if showing_home || active_doc_id.is_none() {
+            match self.home_section {
+                HomeSection::Settings => div()
+                    .p(px(24.0))
+                    .rounded(px(14.0))
+                    .bg(surface_color)
+                    .border_1()
+                    .border_color(border_color)
+                    .flex()
+                    .flex_col()
+                    .gap(px(14.0))
+                    .child(div().text_xl().child(self.t("Cài đặt GearOffice", "GearOffice Settings")))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(10.0))
+                            .child(self.t("Giao diện:", "Theme:"))
+                            .child(
+                                div()
+                                    .id("set-theme-btn")
+                                    .px(px(12.0))
+                                    .py(px(6.0))
+                                    .rounded(px(8.0))
+                                    .bg(rgb(0x3B82F6))
+                                    .text_color(rgb(0xFFFFFF))
+                                    .cursor_pointer()
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(|this, _, _, cx| {
+                                            this.window_state.theme = match this.window_state.theme {
+                                                ThemeMode::Light => ThemeMode::Dark,
+                                                ThemeMode::Dark => ThemeMode::System,
+                                                ThemeMode::System => ThemeMode::Light,
+                                            };
+                                            cx.notify();
+                                        }),
+                                    )
+                                    .child(format!("{:?}", self.window_state.theme)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(10.0))
+                            .child(self.t("Chế độ Liquid Glass:", "Liquid Glass Mode:"))
+                            .child(
+                                div()
+                                    .id("set-glass-btn")
+                                    .px(px(12.0))
+                                    .py(px(6.0))
+                                    .rounded(px(8.0))
+                                    .bg(glass_card)
+                                    .border_1()
+                                    .border_color(border_color)
+                                    .cursor_pointer()
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(|this, _, _, cx| {
+                                            this.window_state.glass_mode =
+                                                match this.window_state.glass_mode {
+                                                    LiquidGlassAdaptiveMode::AdaptivePerformance => {
+                                                        LiquidGlassAdaptiveMode::FullVisualQuality
+                                                    }
+                                                    LiquidGlassAdaptiveMode::FullVisualQuality => {
+                                                        LiquidGlassAdaptiveMode::MaximumPerformance
+                                                    }
+                                                    _ => {
+                                                        LiquidGlassAdaptiveMode::AdaptivePerformance
+                                                    }
+                                                };
+                                            cx.notify();
+                                        }),
+                                    )
+                                    .child(format!("{:?}", self.window_state.glass_mode)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(10.0))
+                            .child(self.t("Ngôn ngữ:", "Language:"))
+                            .child(
+                                div()
+                                    .id("set-lang-btn")
+                                    .px(px(12.0))
+                                    .py(px(6.0))
+                                    .rounded(px(8.0))
+                                    .bg(glass_card)
+                                    .border_1()
+                                    .border_color(border_color)
+                                    .cursor_pointer()
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(|this, _, _, cx| {
+                                            this.lang = match this.lang {
+                                                UiLang::Vi => UiLang::En,
+                                                UiLang::En => UiLang::Vi,
+                                            };
+                                            cx.notify();
+                                        }),
+                                    )
+                                    .child(match self.lang {
+                                        UiLang::Vi => "Tiếng Việt",
+                                        UiLang::En => "English",
+                                    }),
+                            ),
+                    ),
+
+                HomeSection::About => div()
+                    .p(px(24.0))
+                    .rounded(px(14.0))
+                    .bg(surface_color)
+                    .border_1()
+                    .border_color(border_color)
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.0))
+                    .child(div().text_xl().child("GearOffice — All-in-One Native Rust + GPUI Suite"))
+                    .child(div().text_color(text_muted).child(
+                        "Architecture: Unified GearOffice.exe | Engines: GearWriter, GearSpreadsheet, GearCalc, GearPresentation, GearPDF, GearOOXML, GearODF, GearTypography, GearLayout, GearRender, GearAI, GearBoost.",
+                    ))
+                    .child(div().text_color(text_muted).child(
+                        "Zero ibis-* production dependencies. Native GPU-accelerated Liquid Glass interface.",
+                    )),
+
+                HomeSection::Start => div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(16.0))
+                    // Quick-Create & Open Action Cards (§6)
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(12.0))
+                            .child(
+                                div()
+                                    .id("home-new-word")
+                                    .flex_1()
+                                    .p(px(16.0))
+                                    .rounded(px(12.0))
+                                    .bg(rgb(0x2563EB))
+                                    .text_color(rgb(0xFFFFFF))
+                                    .cursor_pointer()
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(|this, _, _, cx| {
+                                            this.create_new_document(DocumentDomain::Writer, false);
+                                            cx.notify();
+                                        }),
+                                    )
+                                    .child(self.t("+ Word mới (DOCX)", "+ New Word (DOCX)")),
+                            )
+                            .child(
+                                div()
+                                    .id("home-new-excel")
+                                    .flex_1()
+                                    .p(px(16.0))
+                                    .rounded(px(12.0))
+                                    .bg(rgb(0x16834A))
+                                    .text_color(rgb(0xFFFFFF))
+                                    .cursor_pointer()
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(|this, _, _, cx| {
+                                            this.create_new_document(
+                                                DocumentDomain::Spreadsheet,
+                                                false,
+                                            );
+                                            cx.notify();
+                                        }),
+                                    )
+                                    .child(self.t("+ Excel mới (XLSX)", "+ New Excel (XLSX)")),
+                            )
+                            .child(
+                                div()
+                                    .id("home-new-ppt")
+                                    .flex_1()
+                                    .p(px(16.0))
+                                    .rounded(px(12.0))
+                                    .bg(rgb(0xEA580C))
+                                    .text_color(rgb(0xFFFFFF))
+                                    .cursor_pointer()
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(|this, _, _, cx| {
+                                            this.create_new_document(
+                                                DocumentDomain::Presentation,
+                                                false,
+                                            );
+                                            cx.notify();
+                                        }),
+                                    )
+                                    .child(self.t(
+                                        "+ PowerPoint mới (PPTX)",
+                                        "+ New PowerPoint (PPTX)",
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .id("home-open-pdf")
+                                    .flex_1()
+                                    .p(px(16.0))
+                                    .rounded(px(12.0))
+                                    .bg(rgb(0xDC2626))
+                                    .text_color(rgb(0xFFFFFF))
+                                    .cursor_pointer()
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(|this, _, _, cx| {
+                                            this.prompt_open_file_dialog(cx);
+                                        }),
+                                    )
+                                    .child(self.t("Mở PDF / Tài liệu…", "Open PDF / File…")),
+                            ),
+                    )
+                    // Templates Row (§6)
+                    .child(
+                        div()
+                            .p(px(16.0))
+                            .rounded(px(12.0))
+                            .bg(surface_color)
+                            .border_1()
+                            .border_color(border_color)
+                            .flex()
+                            .flex_col()
+                            .gap(px(10.0))
+                            .child(self.t("Mẫu tài liệu chuẩn", "Document Templates"))
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap(px(10.0))
+                                    .child(
+                                        div()
+                                            .id("tpl-vn-admin")
+                                            .px(px(12.0))
+                                            .py(px(8.0))
+                                            .rounded(px(8.0))
+                                            .bg(glass_card)
+                                            .border_1()
+                                            .border_color(border_color)
+                                            .cursor_pointer()
+                                            .on_mouse_down(
+                                                MouseButton::Left,
+                                                cx.listener(|this, _, _, cx| {
+                                                    this.create_new_document(
+                                                        DocumentDomain::Writer,
+                                                        true,
+                                                    );
+                                                    cx.notify();
+                                                }),
+                                            )
+                                            .child("Văn bản hành chính A4 (Times New Roman)"),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("tpl-budget")
+                                            .px(px(12.0))
+                                            .py(px(8.0))
+                                            .rounded(px(8.0))
+                                            .bg(glass_card)
+                                            .border_1()
+                                            .border_color(border_color)
+                                            .cursor_pointer()
+                                            .on_mouse_down(
+                                                MouseButton::Left,
+                                                cx.listener(|this, _, _, cx| {
+                                                    this.create_new_document(
+                                                        DocumentDomain::Spreadsheet,
+                                                        true,
+                                                    );
+                                                    cx.notify();
+                                                }),
+                                            )
+                                            .child("Bảng dự toán tháng (XLSX + SUM)"),
+                                    ),
+                            ),
+                    )
+                    // Pinned + Recent Documents + Recovery
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(12.0))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .p(px(16.0))
+                                    .rounded(px(12.0))
+                                    .bg(surface_color)
+                                    .border_1()
+                                    .border_color(border_color)
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(6.0))
+                                    .child(self.t("Tài liệu gần đây", "Recent Documents"))
+                                    .children(recent_snapshot.into_iter().take(6).map(|entry| {
+                                        let p = entry.path.clone();
+                                        let p_pin = entry.path.clone();
+                                        let label = format!(
+                                            "{} [{:?}]",
+                                            entry.path.display(),
+                                            entry.format
+                                        );
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(6.0))
+                                            .child(
+                                                div()
+                                                    .id(SharedString::from(format!(
+                                                        "recent-{}",
+                                                        entry.path.display()
+                                                    )))
+                                                    .flex_1()
+                                                    .px(px(8.0))
+                                                    .py(px(4.0))
+                                                    .rounded(px(6.0))
+                                                    .cursor_pointer()
+                                                    .on_mouse_down(
+                                                        MouseButton::Left,
+                                                        cx.listener(move |this, _, _, cx| {
+                                                            this.open_path(p.clone());
+                                                            cx.notify();
+                                                        }),
+                                                    )
+                                                    .child(label),
+                                            )
+                                            .child(
+                                                div()
+                                                    .id(SharedString::from(format!(
+                                                        "pin-{}",
+                                                        entry.path.display()
+                                                    )))
+                                                    .px(px(6.0))
+                                                    .py(px(2.0))
+                                                    .rounded(px(4.0))
+                                                    .bg(glass_card)
+                                                    .cursor_pointer()
+                                                    .on_mouse_down(
+                                                        MouseButton::Left,
+                                                        cx.listener(move |this, _, _, cx| {
+                                                            if !this.pinned_paths.contains(&p_pin) {
+                                                                this.pinned_paths.push(p_pin.clone());
+                                                            }
+                                                            cx.notify();
+                                                        }),
+                                                    )
+                                                    .child("Pin"),
+                                            )
+                                    })),
+                            )
+                            .child(
+                                div()
+                                    .w(px(320.0))
+                                    .p(px(16.0))
+                                    .rounded(px(12.0))
+                                    .bg(surface_color)
+                                    .border_1()
+                                    .border_color(border_color)
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(6.0))
+                                    .child(self.t("Đã ghim & Khôi phục", "Pinned & Recovery"))
+                                    .children(pinned_snapshot.into_iter().map(|p| {
+                                        let label = p.display().to_string();
+                                        div()
+                                            .id(SharedString::from(format!("pinned-{label}")))
+                                            .px(px(8.0))
+                                            .py(px(4.0))
+                                            .rounded(px(6.0))
+                                            .cursor_pointer()
+                                            .on_mouse_down(
+                                                MouseButton::Left,
+                                                cx.listener(move |this, _, _, cx| {
+                                                    this.open_path(p.clone());
+                                                    cx.notify();
+                                                }),
+                                            )
+                                            .child(format!("★ {label}"))
+                                    }))
+                                    .child(div().text_color(text_muted).child(format!(
+                                        "GearRecovery local journals: {crash_count}"
+                                    ))),
+                            ),
+                    ),
+            }
+        } else {
+            let doc_id = active_doc_id.unwrap();
+            match self.workspace.session(doc_id) {
+                // GEARWRITER A4 PAGE WORKSPACE (§8)
+                Some(NativeDocumentSession::Writer { format, session }) => {
+                    let selected_para = self.word_selected_para.get(&doc_id).copied().unwrap_or(0);
+                    let mut para_rows: Vec<(usize, String)> = Vec::new();
+                    for (pi, block) in session.document.body.iter().enumerate().take(60) {
+                        if let Block::Paragraph(p) = block {
+                            let text: String = p
+                                .runs
+                                .iter()
+                                .flat_map(|r| r.content.iter())
+                                .filter_map(|ic| match ic {
+                                    InlineContent::Text { text, .. } => Some(text.as_str()),
+                                    _ => None,
+                                })
+                                .collect();
+                            para_rows.push((pi, text));
+                        }
+                    }
+                    let page_count = session.layout.pages.len().max(1);
+                    div()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap(px(10.0))
+                        // Ruler strip
+                        .child(
+                            div()
+                                .w(px(794.0))
+                                .px(px(16.0))
+                                .py(px(4.0))
+                                .rounded(px(6.0))
+                                .bg(surface_color)
+                                .border_1()
+                                .border_color(border_color)
+                                .text_color(text_muted)
+                                .child(format!(
+                                    "A4 Ruler | Format: {format:?} | Pages: {page_count} | Click paragraph to edit inline"
+                                )),
+                        )
+                        // A4 White Page Canvas
+                        .child(
+                            div()
+                                .w(px(794.0))
+                                .min_h(px(520.0))
+                                .p(px(48.0))
+                                .rounded(px(6.0))
+                                .bg(rgb(0xFFFFFF))
+                                .text_color(rgb(0x0F172A))
+                                .border_1()
+                                .border_color(border_color)
+                                .flex()
+                                .flex_col()
+                                .gap(px(8.0))
+                                .children(para_rows.into_iter().map(|(pi, text)| {
+                                    let existing = text.clone();
+                                    let is_sel = pi == selected_para;
+                                    div()
+                                        .id(SharedString::from(format!("w-para-{pi}")))
+                                        .px(px(8.0))
+                                        .py(px(4.0))
+                                        .rounded(px(4.0))
+                                        .bg(if is_sel { rgb(0xEFF6FF) } else { rgb(0xFFFFFF) })
+                                        .cursor_pointer()
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(move |this, _, _, cx| {
+                                                this.word_selected_para.insert(doc_id, pi);
+                                                this.inline_target =
+                                                    Some(InlineEditTarget::WordParagraph {
+                                                        doc_id,
+                                                        para_idx: pi,
+                                                        run_idx: 0,
+                                                    });
+                                                this.inline_buffer = existing.clone();
+                                                cx.notify();
+                                            }),
+                                        )
+                                        .child(if text.is_empty() {
+                                            "¶".to_string()
+                                        } else {
+                                            text
+                                        })
+                                })),
+                        )
+                }
+
+                // GEARSPREADSHEET VIRTUALIZED GRID WORKSPACE (§9)
+                Some(NativeDocumentSession::Spreadsheet {
+                    format,
+                    backend,
+                    grid,
+                    ..
+                }) => {
+                    let active_sheet = grid.active_sheet_index;
+                    let sheet_names = backend.sheet_names();
+                    let (r0, c0) = self
+                        .sheet_viewport_origin
+                        .get(&doc_id)
+                        .copied()
+                        .unwrap_or((0, 0));
+                    let (sel_r, sel_c) = self
+                        .sheet_selection
+                        .get(&doc_id)
+                        .copied()
+                        .unwrap_or((0, 0));
+                    let vis_rows = 15u32;
+                    let vis_cols = 7u32;
+                    let slice = backend.query_viewport(
+                        active_sheet,
+                        r0,
+                        r0 + vis_rows - 1,
+                        c0,
+                        c0 + vis_cols - 1,
+                    );
+                    let mut cell_map: HashMap<(u32, u32), String> = HashMap::new();
+                    for c in slice.cells {
+                        cell_map.insert((c.row, c.col), Self::format_cell_display(&c.typed));
+                    }
+                    let sel_val = cell_map
+                        .get(&(sel_r, sel_c))
+                        .cloned()
+                        .unwrap_or_default();
+
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(8.0))
+                        // Name Box + Formula Bar + Virtualized Scroll Controls
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.0))
+                                .p(px(8.0))
+                                .rounded(px(8.0))
+                                .bg(surface_color)
+                                .border_1()
+                                .border_color(border_color)
+                                .child(
+                                    div()
+                                        .px(px(10.0))
+                                        .py(px(3.0))
+                                        .rounded(px(4.0))
+                                        .bg(glass_card)
+                                        .child(format_a1_ref(sel_r, sel_c)),
+                                )
+                                .child(div().flex_1().child(format!("fx  {sel_val}")))
+                                .child(
+                                    div()
+                                        .id("sheet-top")
+                                        .px(px(8.0))
+                                        .py(px(3.0))
+                                        .rounded(px(4.0))
+                                        .bg(glass_card)
+                                        .cursor_pointer()
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(move |this, _, _, cx| {
+                                                this.sheet_viewport_origin.insert(doc_id, (0, 0));
+                                                cx.notify();
+                                            }),
+                                        )
+                                        .child("⤒ Top"),
+                                )
+                                .child(
+                                    div()
+                                        .id("sheet-up")
+                                        .px(px(8.0))
+                                        .py(px(3.0))
+                                        .rounded(px(4.0))
+                                        .bg(glass_card)
+                                        .cursor_pointer()
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(move |this, _, _, cx| {
+                                                let e = this
+                                                    .sheet_viewport_origin
+                                                    .entry(doc_id)
+                                                    .or_insert((0, 0));
+                                                e.0 = e.0.saturating_sub(15);
+                                                cx.notify();
+                                            }),
+                                        )
+                                        .child("▲ Up"),
+                                )
+                                .child(
+                                    div()
+                                        .id("sheet-down")
+                                        .px(px(8.0))
+                                        .py(px(3.0))
+                                        .rounded(px(4.0))
+                                        .bg(glass_card)
+                                        .cursor_pointer()
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(move |this, _, _, cx| {
+                                                let e = this
+                                                    .sheet_viewport_origin
+                                                    .entry(doc_id)
+                                                    .or_insert((0, 0));
+                                                e.0 = e.0.saturating_add(15);
+                                                cx.notify();
+                                            }),
+                                        )
+                                        .child("▼ Down"),
+                                ),
+                        )
+                        // Virtualized Grid with Column Headers (A..G) + Row Numbers
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .border_1()
+                                .border_color(border_color)
+                                .bg(surface_color)
+                                .child(
+                                    div()
+                                        .flex()
+                                        .bg(glass_card)
+                                        .border_b_1()
+                                        .border_color(border_color)
+                                        .child(
+                                            div()
+                                                .w(px(56.0))
+                                                .px(px(6.0))
+                                                .py(px(4.0))
+                                                .text_color(text_muted)
+                                                .child(format!("{format:?}")),
+                                        )
+                                        .children((c0..(c0 + vis_cols)).map(|c| {
+                                            div()
+                                                .flex_1()
+                                                .px(px(6.0))
+                                                .py(px(4.0))
+                                                .border_l_1()
+                                                .border_color(border_color)
+                                                .text_color(text_muted)
+                                                .child(col_index_to_letters(c))
+                                        })),
+                                )
+                                .children((r0..(r0 + vis_rows)).map(|r| {
+                                    div()
+                                        .flex()
+                                        .border_b_1()
+                                        .border_color(border_color)
+                                        .child(
+                                            div()
+                                                .w(px(56.0))
+                                                .px(px(6.0))
+                                                .py(px(3.0))
+                                                .bg(glass_card)
+                                                .text_color(text_muted)
+                                                .child(format!("{}", r + 1)),
+                                        )
+                                        .children((c0..(c0 + vis_cols)).map(|c| {
+                                            let val = cell_map
+                                                .get(&(r, c))
+                                                .cloned()
+                                                .unwrap_or_default();
+                                            let selected = r == sel_r && c == sel_c;
+                                            let edit_val = val.clone();
+                                            div()
+                                                .id(SharedString::from(format!("cell-{r}-{c}")))
+                                                .flex_1()
+                                                .px(px(6.0))
+                                                .py(px(3.0))
+                                                .border_l_1()
+                                                .border_color(if selected {
+                                                    rgb(palette.primary_rgb)
+                                                } else {
+                                                    border_color
+                                                })
+                                                .cursor_pointer()
+                                                .on_mouse_down(
+                                                    MouseButton::Left,
+                                                    cx.listener(move |this, _, _, cx| {
+                                                        this.sheet_selection
+                                                            .insert(doc_id, (r, c));
+                                                        this.inline_target = Some(
+                                                            InlineEditTarget::SpreadsheetCell {
+                                                                doc_id,
+                                                                sheet_idx: active_sheet,
+                                                                row: r,
+                                                                col: c,
+                                                            },
+                                                        );
+                                                        this.inline_buffer = edit_val.clone();
+                                                        cx.notify();
+                                                    }),
+                                                )
+                                                .child(val)
+                                        }))
+                                })),
+                        )
+                        // Sheet Tabs
+                        .child(
+                            div()
+                                .flex()
+                                .gap(px(6.0))
+                                .children(sheet_names.into_iter().enumerate().map(|(idx, name)| {
+                                    let is_cur = idx == active_sheet;
+                                    div()
+                                        .id(SharedString::from(format!("sheet-tab-{idx}")))
+                                        .px(px(12.0))
+                                        .py(px(4.0))
+                                        .rounded(px(6.0))
+                                        .bg(if is_cur {
+                                            rgb(palette.primary_rgb)
+                                        } else {
+                                            surface_color
+                                        })
+                                        .text_color(if is_cur {
+                                            rgb(0xFFFFFF)
+                                        } else {
+                                            text_primary
+                                        })
+                                        .cursor_pointer()
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(move |this, _, _, cx| {
+                                                if let Some(NativeDocumentSession::Spreadsheet {
+                                                    backend,
+                                                    grid,
+                                                    ..
+                                                }) = this.workspace.session_mut(doc_id)
+                                                {
+                                                    if let NativeSpreadsheetBackend::Ooxml(wb) =
+                                                        backend
+                                                    {
+                                                        let _ = wb.activate_sheet(idx);
+                                                    }
+                                                    grid.active_sheet_index = idx;
+                                                    this.sheet_viewport_origin
+                                                        .insert(doc_id, (0, 0));
+                                                }
+                                                cx.notify();
+                                            }),
+                                        )
+                                        .child(name)
+                                })),
+                        )
+                }
+
+                // GEARPRESENTATION WORKSPACE (§10)
+                Some(NativeDocumentSession::Presentation(pres)) => {
+                    let active_idx = pres.active_slide_index;
+                    let total_slides = pres.doc.slides.len();
+                    let mut shape_runs: Vec<(u32, String)> = Vec::new();
+                    if let Some(slide) = pres.doc.slides.get(active_idx) {
+                        let dl = render_slide_to_display_list(
+                            slide,
+                            pres.doc.slide_size,
+                            &pres.doc.theme,
+                        );
+                        for cmd in dl.commands {
+                            if let SlideCanvasCommand::DrawTextRun {
+                                xml_shape_id, text, ..
+                            } = cmd
+                            {
+                                shape_runs.push((xml_shape_id, text));
+                            }
+                        }
+                    }
+                    div()
+                        .flex()
+                        .gap(px(12.0))
+                        .flex_1()
+                        // Thumbnails + Reorder Controls
+                        .child(
+                            div()
+                                .w(px(196.0))
+                                .flex()
+                                .flex_col()
+                                .gap(px(6.0))
+                                .p(px(8.0))
+                                .rounded(px(8.0))
+                                .bg(surface_color)
+                                .border_1()
+                                .border_color(border_color)
+                                .child(
+                                    div()
+                                        .flex()
+                                        .gap(px(4.0))
+                                        .child(
+                                            div()
+                                                .id("ppt-move-up")
+                                                .flex_1()
+                                                .px(px(6.0))
+                                                .py(px(3.0))
+                                                .rounded(px(4.0))
+                                                .bg(glass_card)
+                                                .cursor_pointer()
+                                                .on_mouse_down(
+                                                    MouseButton::Left,
+                                                    cx.listener(move |this, _, _, cx| {
+                                                        if active_idx > 0 {
+                                                            if let Some(
+                                                                NativeDocumentSession::Presentation(
+                                                                    p,
+                                                                ),
+                                                            ) = this.workspace.session_mut(doc_id)
+                                                            {
+                                                                let _ = p.execute(
+                                                                    PresentationCommand::ReorderSlides {
+                                                                        from_index: active_idx,
+                                                                        to_index: active_idx - 1,
+                                                                    },
+                                                                );
+                                                            }
+                                                            this.workspace.sync_dirty_state(doc_id);
+                                                            cx.notify();
+                                                        }
+                                                    }),
+                                                )
+                                                .child("▲ Up"),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("ppt-move-down")
+                                                .flex_1()
+                                                .px(px(6.0))
+                                                .py(px(3.0))
+                                                .rounded(px(4.0))
+                                                .bg(glass_card)
+                                                .cursor_pointer()
+                                                .on_mouse_down(
+                                                    MouseButton::Left,
+                                                    cx.listener(move |this, _, _, cx| {
+                                                        if active_idx + 1 < total_slides {
+                                                            if let Some(
+                                                                NativeDocumentSession::Presentation(
+                                                                    p,
+                                                                ),
+                                                            ) = this.workspace.session_mut(doc_id)
+                                                            {
+                                                                let _ = p.execute(
+                                                                    PresentationCommand::ReorderSlides {
+                                                                        from_index: active_idx,
+                                                                        to_index: active_idx + 1,
+                                                                    },
+                                                                );
+                                                            }
+                                                            this.workspace.sync_dirty_state(doc_id);
+                                                            cx.notify();
+                                                        }
+                                                    }),
+                                                )
+                                                .child("▼ Down"),
+                                        ),
+                                )
+                                .children((0..total_slides.min(30)).map(|si| {
+                                    let is_cur = si == active_idx;
+                                    div()
+                                        .id(SharedString::from(format!("slide-thumb-{si}")))
+                                        .px(px(10.0))
+                                        .py(px(8.0))
+                                        .rounded(px(6.0))
+                                        .bg(if is_cur {
+                                            rgb(palette.primary_rgb)
+                                        } else {
+                                            glass_card
+                                        })
+                                        .text_color(if is_cur {
+                                            rgb(0xFFFFFF)
+                                        } else {
+                                            text_primary
+                                        })
+                                        .cursor_pointer()
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(move |this, _, _, cx| {
+                                                if let Some(NativeDocumentSession::Presentation(
+                                                    pres,
+                                                )) = this.workspace.session_mut(doc_id)
+                                                {
+                                                    let _ = pres.select_slide(si);
+                                                }
+                                                cx.notify();
+                                            }),
+                                        )
+                                        .child(format!("Slide {}", si + 1))
+                                })),
+                        )
+                        // 16:9 Slide Canvas
+                        .child(
+                            div()
+                                .flex_1()
+                                .p(px(28.0))
+                                .rounded(px(10.0))
+                                .bg(rgb(0xFFFFFF))
+                                .text_color(rgb(0x0F172A))
+                                .border_1()
+                                .border_color(border_color)
+                                .flex()
+                                .flex_col()
+                                .gap(px(10.0))
+                                .child(div().text_color(text_muted).child(format!(
+                                    "Slide {} / {} — Click text shape to edit inline | F5: Slideshow",
+                                    active_idx + 1,
+                                    total_slides
+                                )))
+                                .children(shape_runs.into_iter().map(|(sid, text)| {
+                                    let existing = text.clone();
+                                    div()
+                                        .id(SharedString::from(format!("ppt-shape-{sid}")))
+                                        .p(px(12.0))
+                                        .rounded(px(6.0))
+                                        .border_1()
+                                        .border_color(border_color)
+                                        .cursor_pointer()
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(move |this, _, _, cx| {
+                                                this.inline_target = Some(
+                                                    InlineEditTarget::PresentationShape {
+                                                        doc_id,
+                                                        slide_idx: active_idx,
+                                                        shape_id: sid,
+                                                    },
+                                                );
+                                                this.inline_buffer = existing.clone();
+                                                cx.notify();
+                                            }),
+                                        )
+                                        .child(text)
+                                })),
+                        )
+                }
+
+                // GEARPDF WORKSPACE (§11)
+                Some(NativeDocumentSession::Pdf(pdf)) => {
+                    let page_idx = self
+                        .workspace
+                        .tab_view_state(doc_id)
+                        .map(|v| v.active_sub_index)
+                        .unwrap_or(0);
+                    let total_pages = pdf.doc.page_count().max(1);
+                    let signed = pdf.capabilities().has_digital_signatures;
+                    let page_text = pdf
+                        .inspect_page_text_objects(page_idx)
+                        .unwrap_or_default();
+                    div()
+                        .flex()
+                        .gap(px(12.0))
+                        .flex_1()
+                        // Page Thumbnails Sidebar
+                        .child(
+                            div()
+                                .w(px(160.0))
+                                .p(px(8.0))
+                                .rounded(px(8.0))
+                                .bg(surface_color)
+                                .border_1()
+                                .border_color(border_color)
+                                .flex()
+                                .flex_col()
+                                .gap(px(6.0))
+                                .children((0..total_pages.min(25)).map(|pi| {
+                                    let is_cur = pi == page_idx;
+                                    div()
+                                        .id(SharedString::from(format!("pdf-thumb-{pi}")))
+                                        .px(px(10.0))
+                                        .py(px(6.0))
+                                        .rounded(px(6.0))
+                                        .bg(if is_cur {
+                                            rgb(palette.primary_rgb)
+                                        } else {
+                                            glass_card
+                                        })
+                                        .text_color(if is_cur {
+                                            rgb(0xFFFFFF)
+                                        } else {
+                                            text_primary
+                                        })
+                                        .cursor_pointer()
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(move |this, _, _, cx| {
+                                                if let Some(vs) =
+                                                    this.workspace.tab_view_state_mut(doc_id)
+                                                {
+                                                    vs.active_sub_index = pi;
+                                                }
+                                                cx.notify();
+                                            }),
+                                        )
+                                        .child(format!("Page {}", pi + 1))
+                                })),
+                        )
+                        // PDF Page Canvas
+                        .child(
+                            div()
+                                .flex_1()
+                                .flex()
+                                .flex_col()
+                                .gap(px(10.0))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(10.0))
+                                        .child(format!(
+                                            "GearPDF Native — Page {} / {} {}",
+                                            page_idx + 1,
+                                            total_pages,
+                                            if signed {
+                                                "[DIGITALLY SIGNED — Original Protected]"
+                                            } else {
+                                                "[Editable]"
+                                            }
+                                        )),
+                                )
+                                .child(
+                                    div()
+                                        .p(px(28.0))
+                                        .rounded(px(8.0))
+                                        .bg(rgb(0xFFFFFF))
+                                        .text_color(rgb(0x0F172A))
+                                        .border_1()
+                                        .border_color(border_color)
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(6.0))
+                                        .children(if page_text.is_empty() {
+                                            vec![div().child(format!(
+                                                "PDF Page {} (vector/image content or empty text stream)",
+                                                page_idx + 1
+                                            ))]
+                                        } else {
+                                            page_text
+                                                .into_iter()
+                                                .take(50)
+                                                .map(|obj| div().child(obj.text))
+                                                .collect()
+                                        }),
+                                ),
+                        )
+                }
+
+                None => div().child("Session unavailable"),
+            }
+        };
 
         div()
             .id("gear-app-root")
@@ -275,15 +1891,16 @@ impl Render for GearAppShellView {
                     .child(
                         div()
                             .id("gear-home-btn")
-                            .px(px(10.0))
+                            .px(px(12.0))
                             .py(px(4.0))
-                            .rounded(px(6.0))
+                            .rounded(px(8.0))
                             .bg(rgb(palette.accent_rgb))
                             .cursor_pointer()
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(|this, _, _, cx| {
                                     this.window_state.showing_home = true;
+                                    this.home_section = HomeSection::Start;
                                     cx.notify();
                                 }),
                             )
@@ -298,9 +1915,6 @@ impl Render for GearAppShellView {
                         };
                         div()
                             .id(SharedString::from(format!("tab-{}", doc_id.0)))
-                            .flex()
-                            .items_center()
-                            .gap(px(6.0))
                             .px(px(10.0))
                             .py(px(4.0))
                             .rounded(px(6.0))
@@ -327,104 +1941,369 @@ impl Render for GearAppShellView {
                     }))
                     .child(
                         div()
-                            .id("gear-theme-toggle")
+                            .id("gear-ai-btn")
                             .ml_auto()
                             .px(px(10.0))
                             .py(px(4.0))
                             .rounded(px(6.0))
-                            .bg(rgb(0x1E293B))
+                            .bg(rgb(ModuleAccentPalette::GEAR_AI.primary_rgb))
                             .cursor_pointer()
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(|this, _, _, cx| {
-                                    this.window_state.theme = match this.window_state.theme {
-                                        ThemeMode::Dark => ThemeMode::Light,
-                                        _ => ThemeMode::Dark,
-                                    };
+                                    this.window_state.ai_panel_open =
+                                        !this.window_state.ai_panel_open;
                                     cx.notify();
                                 }),
                             )
-                            .child(if dark { "Light Mode" } else { "Dark Mode" }),
+                            .child("GearAI"),
                     ),
             )
-            // Context-Aware Ribbon Strip
+            // Dynamic Ribbon Tab Strip (§7)
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(12.0))
+                    .gap(px(10.0))
                     .px(px(16.0))
-                    .py(px(6.0))
+                    .py(px(4.0))
                     .bg(surface_color)
                     .border_b_1()
                     .border_color(border_color)
-                    .children(ribbon_tabs.into_iter().map(|rt| {
+                    .children(ribbon_tab_labels.into_iter().map(|lbl| {
                         div()
+                            .id(SharedString::from(format!("rtab-{lbl}")))
                             .px(px(8.0))
-                            .py(px(3.0))
+                            .py(px(2.0))
                             .rounded(px(4.0))
-                            .text_color(text_primary)
-                            .child(rt.label)
+                            .cursor_pointer()
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |this, _, _, cx| {
+                                    if lbl == "Settings" {
+                                        this.window_state.showing_home = true;
+                                        this.home_section = HomeSection::Settings;
+                                    } else if lbl == "About" {
+                                        this.window_state.showing_home = true;
+                                        this.home_section = HomeSection::About;
+                                    } else if lbl == "Home" || lbl == "Templates" {
+                                        if this.window_state.showing_home {
+                                            this.home_section = HomeSection::Start;
+                                        }
+                                    }
+                                    this.window_state.active_ribbon_tab = lbl.to_lowercase();
+                                    cx.notify();
+                                }),
+                            )
+                            .child(lbl)
                     })),
             )
-            // Main Workspace / Interactive Home Area
+            // Unified Actionable Ribbon Command Bar (§7 & §12)
             .child(
                 div()
                     .flex()
-                    .flex_col()
-                    .flex_1()
-                    .p(px(24.0))
-                    .gap(px(16.0))
+                    .items_center()
+                    .gap(px(8.0))
+                    .px(px(16.0))
+                    .py(px(6.0))
+                    .bg(glass_card)
+                    .border_b_1()
+                    .border_color(border_color)
                     .child(
                         div()
-                            .p(px(20.0))
-                            .rounded(px(12.0))
+                            .id("rib-open")
+                            .px(px(10.0))
+                            .py(px(4.0))
+                            .rounded(px(6.0))
                             .bg(surface_color)
                             .border_1()
                             .border_color(border_color)
-                            .flex()
-                            .flex_col()
-                            .gap(px(8.0))
-                            .child(div().text_xl().child(title_text))
-                            .child(div().text_color(text_muted).child(detail_text)),
+                            .cursor_pointer()
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _, _, cx| {
+                                    this.run_command("file.open", cx);
+                                }),
+                            )
+                            .child(self.t("Mở (Ctrl+O)", "Open (Ctrl+O)")),
                     )
-                    .when(showing_home, |parent| {
-                        parent.child(
+                    .child(
+                        div()
+                            .id("rib-save")
+                            .px(px(10.0))
+                            .py(px(4.0))
+                            .rounded(px(6.0))
+                            .bg(if can_save {
+                                rgb(palette.primary_rgb)
+                            } else {
+                                surface_color
+                            })
+                            .text_color(if can_save { rgb(0xFFFFFF) } else { text_muted })
+                            .cursor_pointer()
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _, _, cx| {
+                                    this.run_command("file.save", cx);
+                                    cx.notify();
+                                }),
+                            )
+                            .child(self.t("Lưu (Ctrl+S)", "Save (Ctrl+S)")),
+                    )
+                    .child(
+                        div()
+                            .id("rib-save-as")
+                            .px(px(10.0))
+                            .py(px(4.0))
+                            .rounded(px(6.0))
+                            .bg(surface_color)
+                            .border_1()
+                            .border_color(border_color)
+                            .cursor_pointer()
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _, _, cx| {
+                                    this.run_command("file.save-as", cx);
+                                }),
+                            )
+                            .child(self.t("Lưu thành…", "Save As…")),
+                    )
+                    .child(
+                        div()
+                            .id("rib-undo")
+                            .px(px(10.0))
+                            .py(px(4.0))
+                            .rounded(px(6.0))
+                            .bg(surface_color)
+                            .border_1()
+                            .border_color(border_color)
+                            .text_color(if can_edit { text_primary } else { text_muted })
+                            .cursor_pointer()
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _, _, cx| {
+                                    this.run_command("edit.undo", cx);
+                                    cx.notify();
+                                }),
+                            )
+                            .child("Undo"),
+                    )
+                    .child(
+                        div()
+                            .id("rib-redo")
+                            .px(px(10.0))
+                            .py(px(4.0))
+                            .rounded(px(6.0))
+                            .bg(surface_color)
+                            .border_1()
+                            .border_color(border_color)
+                            .text_color(if can_edit { text_primary } else { text_muted })
+                            .cursor_pointer()
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _, _, cx| {
+                                    this.run_command("edit.redo", cx);
+                                    cx.notify();
+                                }),
+                            )
+                            .child("Redo"),
+                    )
+                    .when(domain == Some(DocumentDomain::Presentation), |bar| {
+                        bar.child(
                             div()
+                                .id("rib-f5")
+                                .px(px(10.0))
+                                .py(px(4.0))
+                                .rounded(px(6.0))
+                                .bg(rgb(0xEA580C))
+                                .text_color(rgb(0xFFFFFF))
+                                .cursor_pointer()
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.start_slideshow(false);
+                                        cx.notify();
+                                    }),
+                                )
+                                .child("Slideshow (F5)"),
+                        )
+                    })
+                    .child(
+                        div()
+                            .id("rib-close")
+                            .ml_auto()
+                            .px(px(10.0))
+                            .py(px(4.0))
+                            .rounded(px(6.0))
+                            .bg(surface_color)
+                            .border_1()
+                            .border_color(border_color)
+                            .cursor_pointer()
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _, _, cx| {
+                                    this.run_command("file.close", cx);
+                                    cx.notify();
+                                }),
+                            )
+                            .child(self.t("Đóng tab", "Close Tab")),
+                    ),
+            )
+            // Safe Unsaved-Close Confirmation Bar (§13)
+            .when_some(pending_close, |root, (cid, title)| {
+                root.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(10.0))
+                        .px(px(16.0))
+                        .py(px(8.0))
+                        .bg(rgb(0xFEF3C7))
+                        .text_color(rgb(0x92400E))
+                        .child(format!("Unsaved changes in '{title}':"))
+                        .child(
+                            div()
+                                .id("close-save-btn")
+                                .px(px(10.0))
+                                .py(px(4.0))
+                                .rounded(px(4.0))
+                                .bg(rgb(0x16834A))
+                                .text_color(rgb(0xFFFFFF))
+                                .cursor_pointer()
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |this, _, _, cx| {
+                                        let out = this
+                                            .workspace
+                                            .resolve_close_document(cid, CloseDecision::Save);
+                                        match out {
+                                            CloseRequestOutcome::Closed => {
+                                                this.pending_close = None;
+                                                this.window_state.active_dialog =
+                                                    ShellDialogKind::None;
+                                                if this.workspace.tabs.is_empty() {
+                                                    this.window_state.showing_home = true;
+                                                }
+                                                this.window_state.status_bar.message =
+                                                    "Saved and closed".to_string();
+                                            }
+                                            CloseRequestOutcome::SaveFailed { error, .. } => {
+                                                this.window_state.status_bar.message = format!(
+                                                    "Save failed (tab kept open): {error}"
+                                                );
+                                            }
+                                            _ => {}
+                                        }
+                                        cx.notify();
+                                    }),
+                                )
+                                .child("Save & Close"),
+                        )
+                        .child(
+                            div()
+                                .id("close-discard-btn")
+                                .px(px(10.0))
+                                .py(px(4.0))
+                                .rounded(px(4.0))
+                                .bg(rgb(0xDC2626))
+                                .text_color(rgb(0xFFFFFF))
+                                .cursor_pointer()
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |this, _, _, cx| {
+                                        this.workspace
+                                            .resolve_close_document(cid, CloseDecision::Discard);
+                                        this.pending_close = None;
+                                        this.window_state.active_dialog = ShellDialogKind::None;
+                                        if this.workspace.tabs.is_empty() {
+                                            this.window_state.showing_home = true;
+                                        }
+                                        this.window_state.status_bar.message =
+                                            "Discarded unsaved changes and closed".to_string();
+                                        cx.notify();
+                                    }),
+                                )
+                                .child("Discard"),
+                        )
+                        .child(
+                            div()
+                                .id("close-cancel-btn")
+                                .px(px(10.0))
+                                .py(px(4.0))
+                                .rounded(px(4.0))
+                                .bg(rgb(0xFFFFFF))
+                                .cursor_pointer()
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |this, _, _, cx| {
+                                        this.workspace
+                                            .resolve_close_document(cid, CloseDecision::Cancel);
+                                        this.pending_close = None;
+                                        this.window_state.active_dialog = ShellDialogKind::None;
+                                        this.window_state.status_bar.message =
+                                            "Close cancelled".to_string();
+                                        cx.notify();
+                                    }),
+                                )
+                                .child("Cancel"),
+                        ),
+                )
+            })
+            // Live Inline Editor Input Bar
+            .when(inline_active, |root| {
+                root.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(10.0))
+                        .px(px(16.0))
+                        .py(px(8.0))
+                        .bg(rgb(0xDBEAFE))
+                        .text_color(rgb(0x1E3A8A))
+                        .child(format!("Editing: {inline_buf_display}▎"))
+                        .child(div().ml_auto().child("Enter: Commit | Esc: Cancel")),
+                )
+            })
+            // Main Workspace + Optional GearAI Side Panel (§14)
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .p(px(16.0))
+                    .gap(px(12.0))
+                    .child(div().flex().flex_col().flex_1().child(workspace_body))
+                    .when(ai_open, |row| {
+                        let ai_status = match domain {
+                            Some(DocumentDomain::Pdf) => {
+                                "PDF Privacy Guard: PDF content is NEVER sent to cloud AI automatically."
+                            }
+                            Some(DocumentDomain::Writer) => {
+                                "GearAI Writer Engine (DeepSeek) — ready for authoritative Word commands."
+                            }
+                            Some(DocumentDomain::Spreadsheet) => {
+                                "GearAI Spreadsheet Engine (DeepSeek) — ready for authoritative workbook commands."
+                            }
+                            Some(DocumentDomain::Presentation) => {
+                                "GearAI Presentation — read-only context mode."
+                            }
+                            _ => "Open a Word or Spreadsheet document to activate GearAI.",
+                        };
+                        row.child(
+                            div()
+                                .w(px(300.0))
                                 .p(px(16.0))
                                 .rounded(px(12.0))
                                 .bg(surface_color)
                                 .border_1()
-                                .border_color(border_color)
+                                .border_color(rgb(ModuleAccentPalette::GEAR_AI.primary_rgb))
                                 .flex()
                                 .flex_col()
-                                .gap(px(6.0))
-                                .child("Recent Documents (Lazy Native Opening)")
-                                .children(recent_snapshot.into_iter().take(6).map(|entry| {
-                                    let p = entry.path.clone();
-                                    let label = format!(
-                                        "{} [{:?}]",
-                                        entry.path.display(),
-                                        entry.format
-                                    );
+                                .gap(px(8.0))
+                                .child(
                                     div()
-                                        .id(SharedString::from(format!(
-                                            "recent-{}",
-                                            entry.path.display()
-                                        )))
-                                        .px(px(8.0))
-                                        .py(px(4.0))
-                                        .rounded(px(6.0))
-                                        .cursor_pointer()
-                                        .on_mouse_down(
-                                            MouseButton::Left,
-                                            cx.listener(move |this, _, _, cx| {
-                                                this.open_path(p.clone());
-                                                cx.notify();
-                                            }),
-                                        )
-                                        .child(label)
-                                })),
+                                        .text_color(rgb(ModuleAccentPalette::GEAR_AI.primary_rgb))
+                                        .child("GearOffice AI"),
+                                )
+                                .child(div().text_color(text_muted).child(ai_status)),
                         )
                     }),
             )
@@ -442,7 +2321,7 @@ impl Render for GearAppShellView {
                     .text_color(text_muted)
                     .child(status_msg)
                     .child(format!(
-                        "GearApp 3.0 Native GPUI | Zoom {}%",
+                        "GearOffice (Zero-ibis) | First Paint: {first_paint_str} | Reserved: {mem_mb:.0} MiB | Zoom {}%",
                         self.window_state.status_bar.zoom_percent
                     )),
             )
@@ -450,12 +2329,12 @@ impl Render for GearAppShellView {
 }
 
 fn main() {
+    let launch_instant = Instant::now();
     // Stage 1: Minimal process initialization — ZERO heavy document engines, fonts, or AI!
     let bootstrap = GearAppBootstrap::bootstrap_minimal();
 
     let raw_args: Vec<String> = std::env::args().skip(1).collect();
     if raw_args.iter().any(|a| a == "--headless-smoke") {
-        // Non-GUI smoke path for CI/automated verification without opening a desktop window.
         let cli_paths: Vec<PathBuf> = raw_args
             .into_iter()
             .filter(|a| a != "--headless-smoke")
@@ -467,7 +2346,7 @@ fn main() {
         }
         let open_ids: Vec<_> = ws.tabs.iter().map(|t| t.doc_id).collect();
         for id in open_ids {
-            ws.close_document(id);
+            let _ = ws.request_close_document(id);
         }
         return;
     }
@@ -476,13 +2355,13 @@ fn main() {
 
     // Stage 2: Launch actual native GPUI desktop event loop & window.
     gpui_kit::application().run(move |cx: &mut App| {
-        let bounds = Bounds::centered(None, size(px(1200.0), px(780.0)), cx);
+        let bounds = Bounds::centered(None, size(px(1320.0), px(840.0)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             ..WindowOptions::default()
         };
         let _ = cx.open_window(options, move |_window, cx| {
-            cx.new(|cx| GearAppShellView::new(bootstrap, cli_paths, cx))
+            cx.new(|cx| GearAppShellView::new(launch_instant, bootstrap, cli_paths, cx))
         });
         cx.activate(true);
     });

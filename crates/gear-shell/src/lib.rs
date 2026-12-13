@@ -35,6 +35,7 @@ pub use ui_shell::{
     TabStripItem,
 };
 pub use workspace::{
-    NativeDocumentSession, NativeSpreadsheetBackend, NativeWorkspaceRouter, OpenedWorkspaceTab,
-    TabViewState,
+    CloseDecision, CloseRequestOutcome, CommandExecutionResult, NativeDocumentSession,
+    NativeSpreadsheetBackend, NativeWorkspaceRouter, OdfCellTransaction, OpenedWorkspaceTab,
+    SessionCapabilities, TabViewState,
 };
