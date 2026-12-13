@@ -64,18 +64,17 @@ if (Test-Path -LiteralPath $vswhere -PathType Leaf) {
 }
 [IO.File]::WriteAllText((Join-Path $bundle 'portable.flag'), "$product portable mode`n", $utf8)
 foreach ($file in @('LICENSE','NOTICE','COMMERCIAL-LICENSE.md','docs/TRADEMARK.md','docs/THIRD-PARTY-NOTICES.md')) {
-    Copy-Item -LiteralPath (Join-Path $RepositoryRoot $file) -Destination $licenses
+    $srcPath = Join-Path $RepositoryRoot $file
+    if (Test-Path -LiteralPath $srcPath -PathType Leaf) {
+        Copy-Item -LiteralPath $srcPath -Destination $licenses
+    }
 }
-$artborders = Join-Path $bundle 'Resources/artborders'
-[void][IO.Directory]::CreateDirectory($artborders)
-foreach ($file in @('OfficeOpenXML-WordprocessingMLArtBorders.zip', 'ECMA-NOTICE.txt')) {
-    Copy-Item -LiteralPath (Join-Path $RepositoryRoot "crates/ibis-formats/data/artborders/$file") -Destination $artborders
+$sharedAssets = Join-Path $RepositoryRoot 'assets/notices'
+if (Test-Path -LiteralPath $sharedAssets -PathType Container) {
+    Get-ChildItem -LiteralPath $sharedAssets -File | ForEach-Object {
+        Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $licenses $_.Name)
+    }
 }
-foreach ($asset in @(
-    @('crates/ibis-office-render/fonts/carlito/OFL.txt','Carlito-OFL.txt'),
-    @('crates/ibis-formats/data/ECMA-NOTICE.txt','ECMA-NOTICE.txt'),
-    @('crates/ibis-office-shell/icons/material/README.md','Material-Symbols.txt')
-)) { Copy-Item -LiteralPath (Join-Path $RepositoryRoot $asset[0]) -Destination (Join-Path $licenses $asset[1]) }
 
 # Resolve only the zero-ibis Windows application's normal + build dependency tree.
 $treeArgs = @('+1.95.0','tree','--locked','--offline','-p','gear-app','--target',$target,'-e','normal,build','--prefix','none','--format','{p}|{l}')

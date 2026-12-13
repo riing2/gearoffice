@@ -12,6 +12,8 @@ path = "src/main.rs"
 
 [dependencies]
 gear-core = { workspace = true }
+gear-ooxml = { workspace = true }
+gear-model-primitives = { workspace = true }
 gear-boost = { workspace = true }
 gear-shell = { workspace = true }
 gear-formats = { workspace = true }
@@ -26,5 +28,6 @@ gear-presentation = { workspace = true }
 gear-pdf = { workspace = true }
 gear-pdf-ui = { workspace = true }
 gear-ai-router = { workspace = true }
+gear-ai-transport = { workspace = true }
 gpui-kit = { workspace = true }
-image = { version = "0.25", default-features = false }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "bmp", "webp"] }

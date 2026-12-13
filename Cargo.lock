@@ -2162,11 +2162,14 @@ name = "gear-app"
 version = "0.8.0"
 dependencies = [
  "gear-ai-router",
+ "gear-ai-transport",
  "gear-boost",
  "gear-core",
  "gear-formats",
  "gear-layout",
+ "gear-model-primitives",
  "gear-odf",
+ "gear-ooxml",
  "gear-pdf",
  "gear-pdf-ui",
  "gear-presentation",

@@ -11,15 +11,20 @@
 
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod ai_panel;
 mod canvas;
 mod templates;
+mod theme;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
+use ai_panel::GearAiPanelState;
+use canvas::{PdfRenderCache, SlideImageCache, StyledRunSpan};
 use gear_boost::{GearAppBootstrap, OnDemandSubsystem, StartupStage};
+use gear_core::{CancellationToken, GearScheduler, TaskPriority};
 use gear_formats::DocumentDomain;
 use gear_odf::OdfCellValue;
 use gear_pdf::GearPdfPageDisplayList;
@@ -37,10 +42,11 @@ use gear_writer::WriterCommand;
 use gear_writer_model::{Block, InlineContent};
 use gpui_kit::{
     App, AppContext, Bounds, ClipboardItem, Context, FocusHandle, Focusable, InteractiveElement,
-    IntoElement, KeyDownEvent, MouseButton, ParentElement, PathPromptOptions, Render,
+    IntoElement, KeyDownEvent, MouseButton, ParentElement, PathPromptOptions, Render, RenderImage,
     ScrollDelta, ScrollWheelEvent, SharedString, Styled, Window, WindowBounds, WindowOptions,
     canvas as gpui_canvas, div, prelude::FluentBuilder, px, rgb, size,
 };
+use theme::DesignTokens;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum UiLang {
@@ -113,11 +119,22 @@ struct GearAppShellView {
     slideshow: Option<(DocumentId, SlideshowSession)>,
     /// Selected shape ID in PowerPoint canvas.
     ppt_selected_shape: HashMap<DocumentId, u32>,
-    /// Cached rendered native PDF page display lists keyed by `(doc_id, page_idx, revision)`.
-    pdf_display_cache: HashMap<(DocumentId, usize, u64), Arc<GearPdfPageDisplayList>>,
-    /// GearAI interactive chat log (`(role, message)`) + selected DeepSeek model.
-    ai_messages: Vec<(String, String)>,
-    ai_model: &'static str,
+    /// Byte-budgeted LRU cache for decoded PowerPoint embedded images (§15).
+    slide_image_cache: SlideImageCache,
+    /// Byte-budgeted LRU cache for PDF display lists AND pre-built GPU textures (§22).
+    pdf_cache: PdfRenderCache,
+    /// Bounded background worker pool for heavy PDF page interpretation (§21).
+    pdf_scheduler: GearScheduler,
+    /// In-flight `(doc_id, page_idx, rev)` deduplication set for background PDF renders.
+    pdf_inflight: Arc<Mutex<HashSet<(DocumentId, usize, u64)>>>,
+    /// Completed background PDF renders waiting to be drained into `pdf_cache` on next frame.
+    pdf_ready_inbox: Arc<Mutex<Vec<(DocumentId, usize, u64, Result<Arc<GearPdfPageDisplayList>, String>)>>>,
+    /// Last render error per `(doc_id, page_idx, rev)` (never silently skipped, §20).
+    pdf_page_errors: HashMap<(DocumentId, usize, u64), String>,
+    /// Per-document PDF background cancellation tokens.
+    pdf_cancels: HashMap<DocumentId, CancellationToken>,
+    /// Real DeepSeek / GearAI panel state (§24).
+    ai_panel: GearAiPanelState,
     /// Pending unsaved-close confirmation `(doc_id, title)`.
     pending_close: Option<(DocumentId, String)>,
 }
@@ -167,9 +184,14 @@ impl GearAppShellView {
             sheet_viewport_origin: HashMap::new(),
             slideshow: None,
             ppt_selected_shape: HashMap::new(),
-            pdf_display_cache: HashMap::new(),
-            ai_messages: Vec::new(),
-            ai_model: "deepseek-chat",
+            slide_image_cache: SlideImageCache::default(),
+            pdf_cache: PdfRenderCache::default(),
+            pdf_scheduler: GearScheduler::new(worker_count.clamp(2, 4)),
+            pdf_inflight: Arc::new(Mutex::new(HashSet::new())),
+            pdf_ready_inbox: Arc::new(Mutex::new(Vec::new())),
+            pdf_page_errors: HashMap::new(),
+            pdf_cancels: HashMap::new(),
+            ai_panel: GearAiPanelState::default(),
             pending_close: None,
         };
 
@@ -361,25 +383,13 @@ impl GearAppShellView {
         match target {
             InlineEditTarget::AiPrompt => {
                 let prompt = value.trim().to_string();
-                if prompt.is_empty() {
-                    self.inline_target = None;
-                    self.inline_buffer.clear();
-                    return Ok(false);
-                }
-                self.ai_messages.push(("You".to_string(), prompt.clone()));
-                let reply = match self.active_domain() {
-                    Some(DocumentDomain::Pdf) => {
-                        "PDF Privacy Guard active: PDF contents are never automatically sent to cloud AI. Use local PDF tools on the Ribbon.".to_string()
-                    }
-                    Some(domain) => format!(
-                        "[{}] Analyzed {:?} context for: \"{}\". Authoritative session ready (no unverified mutations applied).",
-                        self.ai_model, domain, prompt
-                    ),
-                    None => "Open a Word, Spreadsheet, or Presentation document to run GearAI commands.".to_string(),
-                };
-                self.ai_messages.push(("GearAI".to_string(), reply));
                 self.inline_target = None;
                 self.inline_buffer.clear();
+                if prompt.is_empty() {
+                    return Ok(false);
+                }
+                self.ai_panel
+                    .submit_prompt(prompt, self.active_domain(), None);
                 return Ok(true);
             }
             InlineEditTarget::WordParagraph {
@@ -695,7 +705,12 @@ impl GearAppShellView {
                     return;
                 }
                 "backspace" => {
-                    self.inline_buffer.pop();
+                    // Grapheme-cluster-safe deletion (preserves Vietnamese combining marks, §25!)
+                    let end = self.inline_buffer.len();
+                    let range = gear_typography::backspace_range(&self.inline_buffer, end);
+                    if range.start < range.end && range.end <= self.inline_buffer.len() {
+                        self.inline_buffer.drain(range);
+                    }
                     cx.notify();
                     return;
                 }
@@ -777,21 +792,42 @@ impl Render for GearAppShellView {
             self.bootstrap.mark_interactive_home_ready();
         }
 
-        // Fullscreen Slideshow overlay (F5 / Shift+F5) using REAL `paint_slide_display_list` (§8)
+        // Drain completed background PDF renders into byte-budgeted LRU cache (§21 & §22),
+        // discarding any stale results for documents that have already been closed!
+        if let Ok(mut inbox) = self.pdf_ready_inbox.lock() {
+            for (d_id, p_idx, rev, res) in inbox.drain(..) {
+                if self.workspace.session(d_id).is_none() {
+                    continue;
+                }
+                match res {
+                    Ok(dl) => {
+                        self.pdf_page_errors.remove(&(d_id, p_idx, rev));
+                        self.pdf_cache.insert_page(d_id, p_idx, rev, dl);
+                    }
+                    Err(e) => {
+                        self.pdf_page_errors.insert((d_id, p_idx, rev), e);
+                    }
+                }
+            }
+        }
+
+        // Fullscreen Slideshow overlay (F5 / Shift+F5) using REAL `paint_slide_display_list` + decoded images (§8 & §15)
         if let Some((doc_id, ref ss)) = self.slideshow {
             let slide_idx = ss.current_slide;
             let mut slide_count = 0usize;
             let mut display_list = None;
+            let mut resolved_images: HashMap<u32, Result<Arc<RenderImage>, String>> =
+                HashMap::new();
             if let Some(NativeDocumentSession::Presentation(pres)) = self.workspace.session(doc_id)
             {
                 slide_count = pres.doc.slides.len();
+                let pkg_path = pres.path.clone();
                 if let Some(slide) = pres.doc.slides.get(slide_idx) {
                     let mut dl = render_slide_to_display_list(
                         slide,
                         pres.doc.slide_size,
                         &pres.doc.theme,
                     );
-                    // Compute actual animation progress from `SlideshowSession` timing (NEVER fixed 1.0!)
                     let active_duration = ss
                         .animations
                         .get(ss.completed_click_steps.saturating_sub(1))
@@ -803,9 +839,23 @@ impl Render for GearAppShellView {
                         1.0
                     };
                     apply_slideshow_animation_to_display_list(&mut dl, ss, progress);
+                    for cmd in &dl.commands {
+                        if let SlideCanvasCommand::DrawPicture {
+                            xml_shape_id,
+                            media_part: Some(part),
+                            ..
+                        } = cmd
+                        {
+                            let r = self
+                                .slide_image_cache
+                                .get_or_load(doc_id, &pkg_path, part);
+                            resolved_images.insert(*xml_shape_id, r);
+                        }
+                    }
                     display_list = Some(Arc::new(dl));
                 }
             }
+            let resolved_images_arc = Arc::new(resolved_images);
             return div()
                 .id("gear-slideshow-root")
                 .track_focus(&self.focus_handle)
@@ -824,7 +874,14 @@ impl Render for GearAppShellView {
                         |_, _, _| {},
                         move |bounds, _, window, cx| {
                             if let Some(ref dl) = display_list {
-                                canvas::paint_slide_display_list(dl, None, bounds, window, cx);
+                                canvas::paint_slide_display_list(
+                                    dl,
+                                    &resolved_images_arc,
+                                    None,
+                                    bounds,
+                                    window,
+                                    cx,
+                                );
                             }
                         },
                     )),
@@ -838,13 +895,17 @@ impl Render for GearAppShellView {
 
         let domain = self.active_domain();
         let palette = ModuleAccentPalette::for_domain(domain);
-        let dark = matches!(self.window_state.theme, ThemeMode::Dark);
-        let bg_color = if dark { rgb(0x0B1220) } else { rgb(0xF1F5F9) };
-        let surface_color = if dark { rgb(0x162033) } else { rgb(0xFFFFFF) };
-        let glass_card = if dark { rgb(0x1E293B) } else { rgb(0xF8FAFC) };
-        let border_color = if dark { rgb(0x334155) } else { rgb(0xCBD5E1) };
-        let text_primary = if dark { rgb(0xF8FAFC) } else { rgb(0x0F172A) };
-        let text_muted = if dark { rgb(0x94A3B8) } else { rgb(0x475569) };
+        let tokens = DesignTokens::resolve(
+            self.window_state.theme,
+            self.window_state.glass_mode,
+            domain,
+        );
+        let bg_color = tokens.chrome_bg;
+        let surface_color = tokens.surface;
+        let glass_card = tokens.surface_elevated;
+        let border_color = tokens.border;
+        let text_primary = tokens.text_primary;
+        let text_muted = tokens.text_muted;
 
         let active_doc_id = self.workspace.active_doc_id();
         let caps = active_doc_id
@@ -1313,32 +1374,68 @@ impl Render for GearAppShellView {
                     let page_dl = gear_render::build_page_display_list(&session.layout, clamped_page)
                         .map(Arc::new);
                     let mut para_texts: HashMap<usize, String> = HashMap::new();
-                    let mut editable_paras_on_page: Vec<(usize, String)> = Vec::new();
+                    let mut para_runs: HashMap<usize, Vec<StyledRunSpan>> = HashMap::new();
+                    let mut editable_runs_on_page: Vec<(usize, usize, String)> = Vec::new();
                     if let Some(ref ps) = page_snap {
                         for frag in &ps.paragraphs {
                             if let Some(Block::Paragraph(p)) =
                                 session.document.body.get(frag.source_index)
                             {
-                                let txt: String = p
-                                    .runs
-                                    .iter()
-                                    .flat_map(|r| r.content.iter())
-                                    .filter_map(|ic| match ic {
-                                        InlineContent::Text { text, .. } => Some(text.as_str()),
-                                        _ => None,
-                                    })
-                                    .collect();
-                                para_texts.insert(frag.source_index, txt.clone());
-                                if !editable_paras_on_page
-                                    .iter()
-                                    .any(|(i, _)| *i == frag.source_index)
-                                {
-                                    editable_paras_on_page.push((frag.source_index, txt));
+                                let mut full = String::new();
+                                let mut spans = Vec::new();
+                                for (ri, run) in p.runs.iter().enumerate() {
+                                    let run_start = full.len();
+                                    let mut run_txt = String::new();
+                                    for ic in &run.content {
+                                        if let InlineContent::Text { text, .. } = ic {
+                                            run_txt.push_str(text);
+                                        }
+                                    }
+                                    full.push_str(&run_txt);
+                                    let run_end = full.len();
+                                    let color_rgb = match run.props.color {
+                                        Some(gear_model_primitives::ColorSpec::Rgb(c)) => c.0,
+                                        _ => 0x0F172A,
+                                    };
+                                    spans.push(StyledRunSpan {
+                                        byte_start: run_start,
+                                        byte_end: run_end,
+                                        font_family: run
+                                            .props
+                                            .font_ascii
+                                            .clone()
+                                            .unwrap_or_else(|| "Calibri".to_string()),
+                                        font_size_half_pt: run
+                                            .props
+                                            .font_size
+                                            .map(|hp| hp.0)
+                                            .unwrap_or(22), // 11pt OOXML default
+                                        bold: run.props.bold.unwrap_or(false),
+                                        italic: run.props.italic.unwrap_or(false),
+                                        underline: run
+                                            .props
+                                            .underline
+                                            .as_deref()
+                                            .is_some_and(|u| u != "none"),
+                                        strikethrough: run.props.strike.unwrap_or(false),
+                                        color_rgb,
+                                    });
+                                    // Preserve exact run boundaries when selecting for inline edit (§8)!
+                                    if !run_txt.is_empty()
+                                        && !editable_runs_on_page
+                                            .iter()
+                                            .any(|(pi, rj, _)| *pi == frag.source_index && *rj == ri)
+                                    {
+                                        editable_runs_on_page.push((frag.source_index, ri, run_txt));
+                                    }
                                 }
+                                para_texts.insert(frag.source_index, full);
+                                para_runs.insert(frag.source_index, spans);
                             }
                         }
                     }
                     let para_texts_arc = Arc::new(para_texts);
+                    let para_runs_arc = Arc::new(para_runs);
                     let fmt_tag = format!("{format:?}");
 
                     div()
@@ -1444,6 +1541,7 @@ impl Render for GearAppShellView {
                                                 dl,
                                                 ps,
                                                 &para_texts_arc,
+                                                &para_runs_arc,
                                                 bounds,
                                                 window,
                                                 cx,
@@ -1453,7 +1551,7 @@ impl Render for GearAppShellView {
                                 )))
                                 .child(
                                     div()
-                                        .w(px(220.0))
+                                        .w(px(230.0))
                                         .p(px(8.0))
                                         .rounded(px(8.0))
                                         .bg(surface_color)
@@ -1462,14 +1560,16 @@ impl Render for GearAppShellView {
                                         .flex()
                                         .flex_col()
                                         .gap(px(4.0))
-                                        .child(div().text_color(text_muted).child("Edit Paragraph"))
-                                        .children(editable_paras_on_page.into_iter().map(
-                                            |(pi, text)| {
-                                                let existing = text.clone();
+                                        .child(div().text_color(text_muted).child("Edit Run (Preserves Sibling Runs)"))
+                                        .children(editable_runs_on_page.into_iter().take(24).map(
+                                            |(pi, ri, run_text)| {
+                                                let existing = run_text.clone();
                                                 let preview: String =
-                                                    text.chars().take(24).collect();
+                                                    run_text.chars().take(22).collect();
                                                 div()
-                                                    .id(SharedString::from(format!("w-edit-{pi}")))
+                                                    .id(SharedString::from(format!(
+                                                        "w-edit-{pi}-{ri}"
+                                                    )))
                                                     .px(px(8.0))
                                                     .py(px(4.0))
                                                     .rounded(px(4.0))
@@ -1484,14 +1584,14 @@ impl Render for GearAppShellView {
                                                                 InlineEditTarget::WordParagraph {
                                                                     doc_id,
                                                                     para_idx: pi,
-                                                                    run_idx: 0,
+                                                                    run_idx: ri,
                                                                 },
                                                             );
                                                             this.inline_buffer = existing.clone();
                                                             cx.notify();
                                                         }),
                                                     )
-                                                    .child(format!("¶{}: {}", pi + 1, preview))
+                                                    .child(format!("¶{}.r{}: {}", pi + 1, ri + 1, preview))
                                             },
                                         )),
                                 ),
@@ -1789,12 +1889,15 @@ impl Render for GearAppShellView {
                         )
                 }
 
-                // GEARPRESENTATION REAL GPUI CANVAS WORKSPACE (§7)
+                // GEARPRESENTATION REAL GPUI CANVAS WORKSPACE WITH REAL DECODED IMAGES (§15 & §16)
                 Some(NativeDocumentSession::Presentation(pres)) => {
                     let active_idx = pres.active_slide_index;
                     let total_slides = pres.doc.slides.len();
+                    let pkg_path = pres.path.clone();
                     let selected_shape = self.ppt_selected_shape.get(&doc_id).copied();
                     let mut shape_runs: Vec<(u32, String)> = Vec::new();
+                    let mut resolved_images: HashMap<u32, Result<Arc<RenderImage>, String>> =
+                        HashMap::new();
                     let slide_dl = pres.doc.slides.get(active_idx).map(|slide| {
                         let dl = render_slide_to_display_list(
                             slide,
@@ -1802,17 +1905,30 @@ impl Render for GearAppShellView {
                             &pres.doc.theme,
                         );
                         for cmd in &dl.commands {
-                            if let SlideCanvasCommand::DrawTextRun {
-                                xml_shape_id, text, ..
-                            } = cmd
-                            {
-                                if !shape_runs.iter().any(|(id, _)| *id == *xml_shape_id) {
-                                    shape_runs.push((*xml_shape_id, text.clone()));
+                            match cmd {
+                                SlideCanvasCommand::DrawTextRun {
+                                    xml_shape_id, text, ..
+                                } => {
+                                    if !shape_runs.iter().any(|(id, _)| *id == *xml_shape_id) {
+                                        shape_runs.push((*xml_shape_id, text.clone()));
+                                    }
                                 }
+                                SlideCanvasCommand::DrawPicture {
+                                    xml_shape_id,
+                                    media_part: Some(part),
+                                    ..
+                                } => {
+                                    let r = self
+                                        .slide_image_cache
+                                        .get_or_load(doc_id, &pkg_path, part);
+                                    resolved_images.insert(*xml_shape_id, r);
+                                }
+                                _ => {}
                             }
                         }
                         Arc::new(dl)
                     });
+                    let resolved_images_arc = Arc::new(resolved_images);
                     div()
                         .flex()
                         .gap(px(12.0))
@@ -1946,6 +2062,7 @@ impl Render for GearAppShellView {
                                         if let Some(ref dl) = slide_dl {
                                             canvas::paint_slide_display_list(
                                                 dl,
+                                                &resolved_images_arc,
                                                 selected_shape,
                                                 bounds,
                                                 window,
@@ -2005,7 +2122,7 @@ impl Render for GearAppShellView {
                         )
                 }
 
-                // GEARPDF REAL NATIVE VECTOR/GLYPH/IMAGE GPUI CANVAS (§9 — ZERO ibis-pdf!)
+                // GEARPDF BACKGROUND-SCHEDULED + BYTE-BUDGETED LRU GPU CANVAS (§20, §21, §22)
                 Some(NativeDocumentSession::Pdf(pdf)) => {
                     let page_idx = self
                         .workspace
@@ -2016,23 +2133,95 @@ impl Render for GearAppShellView {
                     let clamped_p = page_idx.min(total_pages - 1);
                     let signed = pdf.capabilities().has_digital_signatures;
                     let rev = pdf.revision;
-                    let cache_key = (doc_id, clamped_p, rev);
-                    let rendered_dl: Result<Arc<GearPdfPageDisplayList>, String> =
-                        if let Some(hit) = self.pdf_display_cache.get(&cache_key) {
-                            Ok(Arc::clone(hit))
-                        } else {
-                            match pdf.render_page_native(clamped_p, None) {
-                                Ok(dl) => {
-                                    let arc = Arc::new(dl);
-                                    if self.pdf_display_cache.len() > 24 {
-                                        self.pdf_display_cache.clear();
+                    let pdf_path = pdf.path.clone();
+
+                    enum PdfPageViewState {
+                        Ready(Arc<GearPdfPageDisplayList>, Arc<HashMap<usize, Arc<RenderImage>>>),
+                        Loading,
+                        Error(String),
+                    }
+
+                    let page_state = if let Some(err) =
+                        self.pdf_page_errors.get(&(doc_id, clamped_p, rev))
+                    {
+                        PdfPageViewState::Error(err.clone())
+                    } else if let Some(dl) = self.pdf_cache.get_page(doc_id, clamped_p, rev) {
+                        match canvas::check_pdf_display_list_fidelity(&dl) {
+                            Err(fidelity_err) => PdfPageViewState::Error(fidelity_err),
+                            Ok(()) => {
+                                let mut tex_map = HashMap::new();
+                                let mut tex_err = None;
+                                for (op_idx, op) in dl.ops.iter().enumerate() {
+                                    if let gear_pdf::GearPdfDrawOp::Image {
+                                        width,
+                                        height,
+                                        rgba,
+                                        ..
+                                    } = op
+                                    {
+                                        match self.pdf_cache.get_or_build_image(
+                                            doc_id, clamped_p, rev, op_idx, *width, *height, rgba,
+                                        ) {
+                                            Ok(rimg) => {
+                                                tex_map.insert(op_idx, rimg);
+                                            }
+                                            Err(e) => {
+                                                tex_err = Some(e);
+                                                break;
+                                            }
+                                        }
                                     }
-                                    self.pdf_display_cache.insert(cache_key, Arc::clone(&arc));
-                                    Ok(arc)
                                 }
-                                Err(e) => Err(e.to_string()),
+                                if let Some(e) = tex_err {
+                                    PdfPageViewState::Error(e)
+                                } else {
+                                    PdfPageViewState::Ready(dl, Arc::new(tex_map))
+                                }
                             }
-                        };
+                        }
+                    } else {
+                        // NEVER block GPUI render thread: schedule on bounded `GearScheduler` (§21)!
+                        let key = (doc_id, clamped_p, rev);
+                        let should_submit = self
+                            .pdf_inflight
+                            .lock()
+                            .map(|mut s| s.insert(key))
+                            .unwrap_or(false);
+                        if should_submit {
+                            let cancel = self
+                                .pdf_cancels
+                                .entry(doc_id)
+                                .or_insert_with(CancellationToken::new)
+                                .clone();
+                            let cancel_check = cancel.clone();
+                            let inbox = Arc::clone(&self.pdf_ready_inbox);
+                            let inflight = Arc::clone(&self.pdf_inflight);
+                            let dedup = format!("gearapp-pdf:{}:{clamped_p}:{rev}", doc_id.0);
+                            self.pdf_scheduler.submit(
+                                TaskPriority::P1ActiveDocument,
+                                Some(dedup),
+                                cancel,
+                                None,
+                                move || {
+                                    if !cancel_check.is_cancelled() {
+                                        let res = gear_pdf::PdfDocument::open(&pdf_path)
+                                            .and_then(|doc| doc.render_page_native(clamped_p, None))
+                                            .map(Arc::new)
+                                            .map_err(|e| e.to_string());
+                                        if !cancel_check.is_cancelled() {
+                                            if let Ok(mut q) = inbox.lock() {
+                                                q.push((doc_id, clamped_p, rev, res));
+                                            }
+                                        }
+                                    }
+                                    if let Ok(mut s) = inflight.lock() {
+                                        s.remove(&key);
+                                    }
+                                },
+                            );
+                        }
+                        PdfPageViewState::Loading
+                    };
 
                     div()
                         .flex()
@@ -2082,7 +2271,7 @@ impl Render for GearAppShellView {
                                         .child(format!("Page {}", pi + 1))
                                 })),
                         )
-                        // Real Native PDF GPU Canvas (vector paths, glyph outlines, images, clipping)
+                        // Real Native PDF GPU Canvas (vector paths, glyph outlines, cached images, clipping)
                         .child(
                             div()
                                 .flex_1()
@@ -2111,22 +2300,36 @@ impl Render for GearAppShellView {
                                             }
                                         )),
                                 )
-                                .child(match rendered_dl {
-                                    Ok(dl_arc) => div().flex_1().min_h(px(480.0)).child(gpui_canvas(
-                                        |_, _, _| {},
-                                        move |bounds, _, window, _| {
-                                            canvas::paint_gear_pdf_display_list(
-                                                &dl_arc, bounds, window,
-                                            );
-                                        },
-                                    )),
-                                    Err(err) => div()
+                                .child(match page_state {
+                                    PdfPageViewState::Ready(dl_arc, tex_arc) => div()
+                                        .flex_1()
+                                        .min_h(px(480.0))
+                                        .child(gpui_canvas(
+                                            |_, _, _| {},
+                                            move |bounds, _, window, _| {
+                                                let _ = canvas::paint_gear_pdf_display_list(
+                                                    &dl_arc, &tex_arc, bounds, window,
+                                                );
+                                            },
+                                        )),
+                                    PdfPageViewState::Loading => div()
+                                        .p(px(20.0))
+                                        .rounded(px(8.0))
+                                        .bg(surface_color)
+                                        .border_1()
+                                        .border_color(border_color)
+                                        .text_color(text_muted)
+                                        .child(format!(
+                                            "Rendering PDF page {} on background worker…",
+                                            clamped_p + 1
+                                        )),
+                                    PdfPageViewState::Error(err) => div()
                                         .p(px(20.0))
                                         .rounded(px(8.0))
                                         .bg(rgb(0xFEE2E2))
                                         .text_color(rgb(0x991B1B))
                                         .child(format!(
-                                            "PDF native renderer could not render page {}: {err}",
+                                            "PDF native fidelity gate / render error (page {}): {err}",
                                             clamped_p + 1
                                         )),
                                 }),
@@ -2540,8 +2743,9 @@ impl Render for GearAppShellView {
                     .gap(px(12.0))
                     .child(div().flex().flex_col().flex_1().child(workspace_body))
                     .when(ai_open, |row| {
-                        let msgs = self.ai_messages.clone();
-                        let cur_model = self.ai_model;
+                        let msgs = self.ai_panel.snapshot_messages();
+                        let cur_model = self.ai_panel.model;
+                        let busy = self.ai_panel.is_busy();
                         row.child(
                             div()
                                 .w(px(320.0))
@@ -2563,7 +2767,7 @@ impl Render for GearAppShellView {
                                                 .text_color(rgb(
                                                     ModuleAccentPalette::GEAR_AI.primary_rgb,
                                                 ))
-                                                .child("GearOffice AI"),
+                                                .child("GearOffice AI (DeepSeek)"),
                                         )
                                         .child(
                                             div()
@@ -2576,12 +2780,7 @@ impl Render for GearAppShellView {
                                                 .on_mouse_down(
                                                     MouseButton::Left,
                                                     cx.listener(|this, _, _, cx| {
-                                                        this.ai_model =
-                                                            if this.ai_model == "deepseek-chat" {
-                                                                "deepseek-reasoner"
-                                                            } else {
-                                                                "deepseek-chat"
-                                                            };
+                                                        this.ai_panel.toggle_model();
                                                         cx.notify();
                                                     }),
                                                 )
@@ -2627,8 +2826,28 @@ impl Render for GearAppShellView {
                                                         cx.notify();
                                                     }),
                                                 )
-                                                .child("Ask GearAI…"),
+                                                .child(if busy { "Streaming…" } else { "Ask GearAI…" }),
                                         )
+                                        .when(busy, |bar| {
+                                            bar.child(
+                                                div()
+                                                    .id("ai-cancel-btn")
+                                                    .px(px(8.0))
+                                                    .py(px(6.0))
+                                                    .rounded(px(6.0))
+                                                    .bg(rgb(0xDC2626))
+                                                    .text_color(rgb(0xFFFFFF))
+                                                    .cursor_pointer()
+                                                    .on_mouse_down(
+                                                        MouseButton::Left,
+                                                        cx.listener(|this, _, _, cx| {
+                                                            this.ai_panel.cancel_active();
+                                                            cx.notify();
+                                                        }),
+                                                    )
+                                                    .child("Stop"),
+                                            )
+                                        })
                                         .child(
                                             div()
                                                 .id("ai-clear-btn")
@@ -2640,7 +2859,7 @@ impl Render for GearAppShellView {
                                                 .on_mouse_down(
                                                     MouseButton::Left,
                                                     cx.listener(|this, _, _, cx| {
-                                                        this.ai_messages.clear();
+                                                        this.ai_panel.clear();
                                                         cx.notify();
                                                     }),
                                                 )
