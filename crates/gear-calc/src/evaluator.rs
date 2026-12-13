@@ -748,18 +748,19 @@ impl GearCalcEngine {
                 if crit.is_error() || crit.is_pending() {
                     return crit;
                 }
+                let compiled = crate::coercion::CompiledCriteria::compile(&crit);
                 let cells = match source.get_populated_range(rs, r0, c0, r1, c1) {
                     Ok(c) => c,
                     Err(p) => return CalcValue::PendingDependency(p),
                 };
                 let mut matched = 0u64;
                 for (_, _, v) in &cells {
-                    if matches_criteria(v, &crit) {
+                    if compiled.matches(v) {
                         matched += 1;
                     }
                 }
                 // Account for unpopulated blanks if criteria matches Blank!
-                if matches_criteria(&CalcValue::Blank, &crit) {
+                if compiled.matches(&CalcValue::Blank) {
                     let total = ((r1 - r0) as u64 + 1) * ((c1 - c0) as u64 + 1);
                     let unpopulated = total.saturating_sub(cells.len() as u64);
                     matched += unpopulated;
@@ -790,15 +791,17 @@ impl GearCalcEngine {
                 } else {
                     (cs, cr0, cc0)
                 };
+                let compiled = crate::coercion::CompiledCriteria::compile(&crit);
                 let cells = match source.get_populated_range(cs, cr0, cc0, cr1, cc1) {
                     Ok(c) => c,
                     Err(p) => return CalcValue::PendingDependency(p),
                 };
+                let same_range = ss == cs && sr0 == cr0 && sc0 == cc0;
                 let mut sum = 0.0;
                 let mut cnt = 0usize;
                 for (rr, cc, v) in cells {
-                    if matches_criteria(&v, &crit) {
-                        let target_v = if ss == cs && sr0 == cr0 && sc0 == cc0 {
+                    if compiled.matches(&v) {
+                        let target_v = if same_range {
                             v
                         } else {
                             source.get_cell_value(ss, sr0 + (rr - cr0), sc0 + (cc - cc0))

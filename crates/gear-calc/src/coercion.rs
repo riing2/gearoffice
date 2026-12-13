@@ -222,3 +222,146 @@ pub fn matches_criteria(cell: &CalcValue, criteria: &CalcValue) -> bool {
         }
     }
 }
+
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CmpOp {
+    Eq,
+    Ne,
+    Gt,
+    Ge,
+    Lt,
+    Le,
+}
+
+/// Pre-compiled Excel criteria for `SUMIF`/`COUNTIF`/`AVERAGEIF` hot loops.
+/// Compiled ONCE per range evaluation instead of re-parsing `f64` / wildcards on every row!
+#[derive(Clone, Debug)]
+pub enum CompiledCriteria {
+    Blank,
+    Number(f64),
+    Boolean(bool),
+    Error(CalcError),
+    Never,
+    EmptyTextEq,
+    EmptyTextNe,
+    NumericOp(CmpOp, f64),
+    TextExactAscii { op: CmpOp, pattern: String },
+    TextWildcard { op: CmpOp, pattern: String, lowered: String },
+}
+
+impl CompiledCriteria {
+    pub fn compile(criteria: &CalcValue) -> Self {
+        match criteria {
+            CalcValue::Blank | CalcValue::EmptyString => Self::Blank,
+            CalcValue::Number(n) => Self::Number(*n),
+            CalcValue::Boolean(b) => Self::Boolean(*b),
+            CalcValue::Error(e) => Self::Error(e.clone()),
+            CalcValue::PendingDependency(_) => Self::Never,
+            CalcValue::Text(raw) => {
+                let s = raw.as_ref();
+                let (op, rest) = if let Some(r) = s.strip_prefix("<>") {
+                    (CmpOp::Ne, r)
+                } else if let Some(r) = s.strip_prefix(">=") {
+                    (CmpOp::Ge, r)
+                } else if let Some(r) = s.strip_prefix("<=") {
+                    (CmpOp::Le, r)
+                } else if let Some(r) = s.strip_prefix('>') {
+                    (CmpOp::Gt, r)
+                } else if let Some(r) = s.strip_prefix('<') {
+                    (CmpOp::Lt, r)
+                } else if let Some(r) = s.strip_prefix('=') {
+                    (CmpOp::Eq, r)
+                } else {
+                    (CmpOp::Eq, s)
+                };
+
+                if rest.is_empty() {
+                    return match op {
+                        CmpOp::Eq => Self::EmptyTextEq,
+                        CmpOp::Ne => Self::EmptyTextNe,
+                        _ => Self::TextExactAscii {
+                            op,
+                            pattern: String::new(),
+                        },
+                    };
+                }
+                if let Ok(rhs_num) = rest.trim().parse::<f64>() {
+                    return Self::NumericOp(op, rhs_num);
+                }
+                let has_wildcard = rest.contains('*') || rest.contains('?') || rest.contains('~');
+                if !has_wildcard && rest.is_ascii() && matches!(op, CmpOp::Eq | CmpOp::Ne) {
+                    Self::TextExactAscii {
+                        op,
+                        pattern: rest.to_string(),
+                    }
+                } else {
+                    Self::TextWildcard {
+                        op,
+                        pattern: rest.to_string(),
+                        lowered: rest.to_lowercase(),
+                    }
+                }
+            }
+        }
+    }
+
+    #[inline]
+    pub fn matches(&self, cell: &CalcValue) -> bool {
+        match self {
+            Self::Blank | Self::EmptyTextEq => {
+                matches!(cell, CalcValue::Blank | CalcValue::EmptyString)
+            }
+            Self::EmptyTextNe => !matches!(cell, CalcValue::Blank | CalcValue::EmptyString),
+            Self::Number(cn) => match cell {
+                CalcValue::Number(n) => (n - cn).abs() < 1e-12,
+                _ => false,
+            },
+            Self::Boolean(cb) => matches!(cell, CalcValue::Boolean(b) if b == cb),
+            Self::Error(ce) => matches!(cell, CalcValue::Error(e) if e == ce),
+            Self::Never => false,
+            Self::NumericOp(op, rhs_num) => {
+                if let CalcValue::Number(lhs_num) = cell {
+                    match op {
+                        CmpOp::Eq => (lhs_num - rhs_num).abs() < 1e-12,
+                        CmpOp::Ne => (lhs_num - rhs_num).abs() >= 1e-12,
+                        CmpOp::Gt => lhs_num > rhs_num,
+                        CmpOp::Ge => lhs_num >= rhs_num,
+                        CmpOp::Lt => lhs_num < rhs_num,
+                        CmpOp::Le => lhs_num <= rhs_num,
+                    }
+                } else {
+                    *op == CmpOp::Ne
+                }
+            }
+            Self::TextExactAscii { op, pattern } => {
+                let cell_txt = match cell {
+                    CalcValue::Text(t) => t.as_ref(),
+                    CalcValue::EmptyString => "",
+                    _ => return *op == CmpOp::Ne,
+                };
+                let eq = cell_txt.eq_ignore_ascii_case(pattern);
+                if *op == CmpOp::Eq { eq } else { !eq }
+            }
+            Self::TextWildcard {
+                op,
+                pattern,
+                lowered,
+            } => {
+                let cell_txt = match cell {
+                    CalcValue::Text(t) => t.as_ref(),
+                    CalcValue::EmptyString => "",
+                    _ => return *op == CmpOp::Ne,
+                };
+                match op {
+                    CmpOp::Eq => wildcard_match(pattern, cell_txt),
+                    CmpOp::Ne => !wildcard_match(pattern, cell_txt),
+                    CmpOp::Gt => cell_txt.to_lowercase() > *lowered,
+                    CmpOp::Ge => cell_txt.to_lowercase() >= *lowered,
+                    CmpOp::Lt => cell_txt.to_lowercase() < *lowered,
+                    CmpOp::Le => cell_txt.to_lowercase() <= *lowered,
+                }
+            }
+        }
+    }
+}
