@@ -337,21 +337,22 @@ impl SlideEditor {
         if self.is_modify_locked() && self.path.as_deref().is_some_and(|own| same_file(own, &path)) {
             return Err(crate::i18n::text("file.modify-locked-no-overwrite").to_string());
         }
-        // GearSpreadsheet 1.0 Native Streaming Lossless Save path (zero eager archive load!).
-        if let Some(wb) = self.native_workbook.clone() {
+        // GearSpreadsheet 1.2 + GearCalc 1.1 Native Streaming Lossless Save path (P0 projection-safe!).
+        if let Some(session) = self.native_session.clone() {
             let is_native_xlsx = path
                 .extension()
                 .and_then(|e| e.to_str())
                 .is_some_and(|e| e.eq_ignore_ascii_case("xlsx") || e.eq_ignore_ascii_case("xlsm"));
             if is_native_xlsx && self.protection_password.is_none() {
                 let pres = self.presentation_for_save();
-                crate::native_sheet::sync_presentation_edits_to_native_workbook(&wb, &pres)?;
+                crate::native_sheet::sync_and_recalc_native_session(&session, &pres)?;
                 let mode = if self.path.as_deref() == Some(path.as_path()) {
                     gear_spreadsheet::SaveMode::InPlace
                 } else {
                     gear_spreadsheet::SaveMode::SaveAsRebind
                 };
-                let stats = wb
+                let stats = session
+                    .wb
                     .save_lossless_with_mode(&path, mode)
                     .map_err(|e| crate::i18n::format("file.cannot-write", &[("path", &path.display()), ("error", &e)]))?;
                 let name: SharedString = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default().into();

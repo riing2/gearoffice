@@ -662,9 +662,9 @@ pub struct SlideEditor {
     pub show_toolbar: bool,
     /// Whether the editor is currently streaming CSV rows in the background.
     pub(crate) is_csv_streaming: bool,
-    /// GearSpreadsheet 1.0 authoritative native workbook backend (when opened via native XLSX vertical slice).
+    /// GearSpreadsheet 1.2 + GearCalc 1.1 authoritative native runtime session.
     #[cfg(not(target_family = "wasm"))]
-    pub native_workbook: Option<std::sync::Arc<gear_spreadsheet::GearWorkbook>>,
+    pub native_session: Option<std::sync::Arc<crate::native_sheet::NativeWorkbookSession>>,
     /// Last title sent to Win32/OS window title bar so `render_window` avoids redundant syscalls every frame.
     last_window_title: String,
 }
@@ -1028,7 +1028,7 @@ impl SlideEditor {
             show_toolbar: true,
             is_csv_streaming: false,
             #[cfg(not(target_family = "wasm"))]
-            native_workbook: None,
+            native_session: None,
             last_window_title: String::new(),
         }
     }
@@ -1651,9 +1651,9 @@ impl SlideEditor {
                         this.document.set_file(None);
                     } else {
                         this.load(loaded.presentation, name, window, cx);
-                        // Attach authoritative native GearSpreadsheet backend when active.
-                        this.native_workbook = if loaded.native_backend_active {
-                            loaded.lazy_workbook.clone()
+                        // Attach authoritative native GearSpreadsheet + GearCalc session when active.
+                        this.native_session = if loaded.native_backend_active {
+                            loaded.native_session.clone()
                         } else {
                             None
                         };
@@ -3546,10 +3546,15 @@ impl SlideEditor {
             // P0 Async Sheet Switch (§17-18): NEVER parse worksheets synchronously on the UI thread!
             // Schedule background materialization with stale-slide guard and notify GPUI when ready.
             #[cfg(not(target_family = "wasm"))]
-            if let Some(wb) = self.native_workbook.clone() {
+            if let Some(session) = self.native_session.clone() {
+                let wb = std::sync::Arc::clone(&session.wb);
+                let expected_wb_id = session.workbook_id;
                 let needs_load = wb
                     .sheet_state(index)
-                    .is_some_and(|s| !matches!(s.loading, gear_spreadsheet::LoadingState::Ready));
+                    .is_some_and(|s| {
+                        !matches!(s.loading, gear_spreadsheet::LoadingState::Ready)
+                            || !session.is_sheet_projected(index, s.load_generation)
+                    });
                 if needs_load {
                     let target_slide = slide;
                     cx.spawn_in(window, async move |this, cx| {
@@ -3560,11 +3565,19 @@ impl SlideEditor {
                             })
                             .await;
                         match res {
-                            Ok(Some(new_sheet)) => {
+                            Ok(Some((new_sheet, load_gen))) => {
                                 let _ = this.update(cx, |this, cx| {
-                                    // Stale-generation guard: only apply if workbook is still open
+                                    // P0 Stale Workbook Guard (§17): verify workbook_id still matches!
+                                    let same_wb = this
+                                        .native_session
+                                        .as_ref()
+                                        .is_some_and(|s| s.workbook_id == expected_wb_id);
+                                    if !same_wb {
+                                        return;
+                                    }
                                     if let Some(s) = this.document.presentation_mut().slide_mut(target_slide) {
                                         crate::native_sheet::apply_materialized_sheet_to_slide(new_sheet, s);
+                                        session.mark_sheet_projected(index, load_gen);
                                         if this.current_slide == target_slide {
                                             cx.notify();
                                         }
@@ -5179,7 +5192,7 @@ impl SlideEditor {
                 show_toolbar: _,
                 is_csv_streaming: _,
                 #[cfg(not(target_family = "wasm"))]
-                native_workbook: _,
+                native_session: _,
                 last_window_title: _,
                 jtd_original: _,
                 jtd_gallery: _,

@@ -234,7 +234,83 @@ fn sparse_whole_column_performance_and_dependency_graph_circular_detection() {
     assert_eq!(order, vec![b1, c1]);
     assert!(circ.is_empty());
 
-    // Mutate E1 -> detects cycle {E1, F1} cleanly without infinite loop!
-    let (_ord2, circ2) = graph.incremental_recalc_order(&[e1]);
-    assert!(circ2.contains(&e1) && circ2.contains(&f1));
+    // Mutate E1 -> Tarjan SCC separates cycle_nodes {E1, F1} from downstream_blocked {G1}!
+    let g1 = CellAddr { sheet: 0, row: 0, col: 6 };
+    graph.register_formula(g1, &parse_formula("=E1+10").unwrap(), resolve);
+    let (_ord2, cycle_nodes, downstream_blocked) = graph.classify_cycles(&[e1]);
+    assert!(cycle_nodes.contains(&e1) && cycle_nodes.contains(&f1));
+    assert!(!cycle_nodes.contains(&g1), "G1 is downstream, NOT part of the cycle!");
+    assert!(downstream_blocked.contains(&g1));
+}
+
+#[test]
+fn gearcalc_1_1_xlookup_all_modes_ref_translation_and_dense_100k_bench() {
+    use gear_calc::shift_formula_references;
+
+    // 1. Formula Reference Translation (§26): relative, absolute, mixed, Vietnamese sheet, string protection, #REF!
+    assert_eq!(shift_formula_references("=A2+B2", 1, 0), "=A3+B3");
+    assert_eq!(shift_formula_references("=$A$2+B2", 1, 2), "=$A$2+D3");
+    assert_eq!(shift_formula_references("=A$2+$B2", 1, 1), "=B$2+$B3");
+    assert_eq!(
+        shift_formula_references("='Dữ liệu gốc'!A2+SUM(A1:D1)", 1, 0),
+        "='Dữ liệu gốc'!A3+SUM(A2:D2)"
+    );
+    assert_eq!(shift_formula_references(r#"="A1"&A1"#, 1, 0), r#"="A1"&A2"#);
+    assert_eq!(shift_formula_references("=A1+B2", -1, 0), "=#REF!+B1");
+
+    // 2. XLOOKUP all modes: match_mode (-1 next smaller, 1 next larger, 2 wildcard), search_mode (-1 reverse)
+    let mut wb = MockWorkbook::new(&["Data"]);
+    // Sorted keys in A1:A4 = [10, 20, 20, 40], values in B1:B4 = ["first_10", "first_20", "last_20", "val_40"]
+    wb.set(0, 0, 0, CalcValue::Number(10.0));
+    wb.set(0, 1, 0, CalcValue::Number(20.0));
+    wb.set(0, 2, 0, CalcValue::Number(20.0));
+    wb.set(0, 3, 0, CalcValue::Number(40.0));
+    wb.set(0, 0, 1, CalcValue::text("first_10"));
+    wb.set(0, 1, 1, CalcValue::text("first_20"));
+    wb.set(0, 2, 1, CalcValue::text("last_20"));
+    wb.set(0, 3, 1, CalcValue::text("val_40"));
+
+    // Wildcard lookup keys in C1:C2 = ["NB086-Alpha", "NB099-Beta"], D1:D2 = [111, 222]
+    wb.set(0, 0, 2, CalcValue::text("NB086-Alpha"));
+    wb.set(0, 1, 2, CalcValue::text("NB099-Beta"));
+    wb.set(0, 0, 3, CalcValue::Number(111.0));
+    wb.set(0, 1, 3, CalcValue::Number(222.0));
+
+    let eng = GearCalcEngine::new();
+    // Exact first-to-last vs last-to-first (`search_mode = -1`)
+    assert_eq!(
+        eng.evaluate_formula(&wb, 0, 10, 0, r#"=XLOOKUP(20, A1:A4, B1:B4, "NF", 0, 1)"#),
+        CalcValue::text("first_20")
+    );
+    assert_eq!(
+        eng.evaluate_formula(&wb, 0, 10, 0, r#"=XLOOKUP(20, A1:A4, B1:B4, "NF", 0, -1)"#),
+        CalcValue::text("last_20")
+    );
+    // Next smaller (`match_mode = -1`) & next larger (`match_mode = 1`)
+    assert_eq!(
+        eng.evaluate_formula(&wb, 0, 10, 0, r#"=XLOOKUP(25, A1:A4, B1:B4, "NF", -1)"#),
+        CalcValue::text("first_20")
+    );
+    assert_eq!(
+        eng.evaluate_formula(&wb, 0, 10, 0, r#"=XLOOKUP(25, A1:A4, B1:B4, "NF", 1)"#),
+        CalcValue::text("val_40")
+    );
+    // Wildcard (`match_mode = 2`)
+    assert_num(
+        eng.evaluate_formula(&wb, 0, 10, 0, r#"=XLOOKUP("*Beta", C1:C2, D1:D2, 0, 2)"#),
+        222.0,
+    );
+
+    // 3. Dense 100k-row SUMIF benchmark (100,000 real populated rows, NOT 3 cells!)
+    let mut dense = MockWorkbook::new(&["Dense100k"]);
+    for r in 0..100_000u32 {
+        let tag = if r % 2 == 0 { "NB086" } else { "NB099" };
+        dense.set(0, r, 0, CalcValue::text(tag));
+        dense.set(0, r, 1, CalcValue::Number(1.0));
+    }
+    let t0 = Instant::now();
+    let res = eng.evaluate_formula(&dense, 0, 0, 5, r#"=SUMIF(A1:A100000, "NB086", B1:B100000)"#);
+    let ms = t0.elapsed().as_secs_f64() * 1000.0;
+    assert_num(res, 50_000.0);
+    println!("GEARCALC_1_1_DENSE_100K_SUMIF | 100,000 populated rows = {ms:.2} ms");
 }

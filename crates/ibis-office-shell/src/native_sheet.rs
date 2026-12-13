@@ -1,46 +1,213 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (c) GearOffice contributors.
-//! GearSpreadsheet 1.1 Production Native Integration (`ibis-office-shell`).
+//! GearSpreadsheet 1.2 + GearCalc 1.1 Production Native Runtime (`ibis-office-shell`).
 //!
-//! Fixes every P0 fidelity, sparse-coordinate, async-switching, and save-deletion bug:
-//! - Hardened capability gate BEFORE any `std::fs::read(path)` (protects signatures, PivotTables,
-//!   Charts/Drawings, External Links, Conditional Formatting / Data Validation if present).
-//! - Projects real `StyleRegistry` styles (`fonts`, `fills`, `borders`, `alignment`, `numFmts`)
-//!   and `WorksheetLayoutMeta` (custom row heights, col widths, hidden rows/cols, merges, gridlines)
-//!   into the GPUI view — NO MORE hardcoded `style: 0` or uniform sizes!
-//! - Uses `wb.max_occupied_row(idx)` instead of `row_count` (fixes sparse `A1` + `A500000` bug!).
-//! - Supports asynchronous background materialization on tab switch (zero UI-thread blocking!).
-//! - Detects BOTH cell edits AND cell deletions (`CellPatchValue::Clear`) on save!
+//! Key P0/P1 guarantees:
+//! - **P0 Unprojected-Sheet Save Protection (§6):** Tracks `projected_sheets: HashMap<usize, u64>`
+//!   (`sheet_idx -> load_generation`) inside [`NativeWorkbookSession`]. A placeholder sheet whose
+//!   UI projection was never populated can NEVER trigger destructive deletion on Save!
+//! - **P0 Stale Workbook Guard (§17):** Unique monotonic `workbook_id: u64` ensures an async
+//!   background worker from a closed workbook can NEVER mutate a newly opened workbook.
+//! - **Theme Colors + Merges + Freeze Panes (§13, §15):** Resolves `ColorRef::Theme { theme, tint }`
+//!   via `wb.theme()` and projects `layout.merges` + `layout.freeze_pane` into the GPUI `Sheet`.
+//! - **Production `GearCalc` Runtime Bridge (§20, §21):** Evaluates supported formulas directly
+//!   over `GearWorkbook` via `gear_calc::GearCalcEngine` (zero `ibis-calc`!) while preserving
+//!   unsupported or `PendingDependency` formulas untouched.
 
 #[cfg(not(target_family = "wasm"))]
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 #[cfg(not(target_family = "wasm"))]
 use std::path::Path;
 #[cfg(not(target_family = "wasm"))]
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+#[cfg(not(target_family = "wasm"))]
+use std::sync::{Arc, Mutex};
 
+#[cfg(not(target_family = "wasm"))]
+use gear_calc::{CalcError as GearCalcError, CalcValue as GearCalcVal, EvalDataSource, GearCalcEngine};
 #[cfg(not(target_family = "wasm"))]
 use gear_spreadsheet::{
     CellPatch, CellPatchValue, CellValue as GearCellValue, ColorRef, GearWorkbook, LoadingState,
-    StreamedCell, StyleRegistry, WorksheetLayoutMeta, WorksheetVisibility,
+    StreamedCell, StyleRegistry, ThemePalette, WorksheetLayoutMeta, WorksheetVisibility,
 };
 #[cfg(not(target_family = "wasm"))]
 use ibis_doc_model::{
-    Border, BorderLine, CellAlign, CellError as ModelCellError, CellKind, CellStyle, CellUnderline,
-    CellValue as ModelCellValue, CellVerticalAlign, EMU_PER_POINT, EmuRect, EmuSize, Presentation,
-    Rgb, Shape, ShapeKind, Sheet, SheetCell, SheetState, Slide, Workbook, WorkbookSheet,
+    Border, BorderLine, CellAlign, CellError as ModelCellError, CellKind, CellRange, CellStyle,
+    CellUnderline, CellValue as ModelCellValue, CellVerticalAlign, EMU_PER_POINT, EmuRect,
+    EmuSize, Presentation, Rgb, Shape, ShapeKind, Sheet, SheetCell, SheetState, Slide, Workbook,
+    WorkbookSheet,
 };
 
 #[cfg(not(target_family = "wasm"))]
-fn map_color(c: &ColorRef) -> Option<Rgb> {
-    match c {
-        ColorRef::Rgb(argb) => Some(Rgb(argb & 0x00FF_FFFF)),
-        _ => None,
+static NEXT_NATIVE_WORKBOOK_ID: AtomicU64 = AtomicU64::new(1);
+
+/// Authoritative native runtime session attached to `SlideEditor` for eligible XLSX/XLSM files.
+#[cfg(not(target_family = "wasm"))]
+pub struct NativeWorkbookSession {
+    pub workbook_id: u64,
+    pub wb: Arc<GearWorkbook>,
+    pub calc: Arc<GearCalcEngine>,
+    /// Tracks which `(sheet_idx -> load_generation)` have actually been projected into the UI.
+    /// Sheets NOT in this map are placeholders and MUST NEVER participate in deletion sync!
+    projected_sheets: Mutex<HashMap<usize, u64>>,
+}
+
+#[cfg(not(target_family = "wasm"))]
+impl NativeWorkbookSession {
+    pub fn new(wb: Arc<GearWorkbook>) -> Self {
+        Self {
+            workbook_id: NEXT_NATIVE_WORKBOOK_ID.fetch_add(1, Ordering::Relaxed),
+            wb,
+            calc: Arc::new(GearCalcEngine::new()),
+            projected_sheets: Mutex::new(HashMap::new()),
+        }
+    }
+
+    pub fn mark_sheet_projected(&self, sheet_idx: usize, load_generation: u64) {
+        self.projected_sheets
+            .lock()
+            .unwrap()
+            .insert(sheet_idx, load_generation);
+    }
+
+    pub fn is_sheet_projected(&self, sheet_idx: usize, current_generation: u64) -> bool {
+        self.projected_sheets
+            .lock()
+            .unwrap()
+            .get(&sheet_idx)
+            .is_some_and(|&gen_id| gen_id == current_generation)
+    }
+}
+
+/// Zero-`ibis-calc` production bridge exposing `GearWorkbook` to `gear_calc::GearCalcEngine`.
+#[cfg(not(target_family = "wasm"))]
+pub struct GearWorkbookCalcBridge<'a>(pub &'a GearWorkbook);
+
+#[cfg(not(target_family = "wasm"))]
+fn gear_cell_to_calc_value(v: &GearCellValue) -> GearCalcVal {
+    match v {
+        GearCellValue::Blank => GearCalcVal::Blank,
+        GearCellValue::EmptyString => GearCalcVal::EmptyString,
+        GearCellValue::Text(s) | GearCellValue::RichText(s) => GearCalcVal::Text(Arc::clone(s)),
+        GearCellValue::SharedString { resolved, .. } => GearCalcVal::Text(Arc::clone(resolved)),
+        GearCellValue::Number { value, .. } => GearCalcVal::Number(*value),
+        GearCellValue::DateSerial { serial, .. } => GearCalcVal::Number(*serial),
+        GearCellValue::Boolean(b) => GearCalcVal::Boolean(*b),
+        GearCellValue::Error(e) => {
+            GearCalcVal::Error(GearCalcError::from_code(e.as_str()).unwrap_or(GearCalcError::Value))
+        }
+        GearCellValue::Formula { cached, .. } => gear_cell_to_calc_value(cached),
     }
 }
 
 #[cfg(not(target_family = "wasm"))]
-fn project_styles(reg: &StyleRegistry) -> Vec<CellStyle> {
+impl<'a> EvalDataSource for GearWorkbookCalcBridge<'a> {
+    fn sheet_index_by_name(&self, name: &str) -> Option<usize> {
+        self.0
+            .sheet_names()
+            .iter()
+            .position(|s| s.eq_ignore_ascii_case(name))
+    }
+
+    fn is_sheet_ready(&self, sheet: usize) -> bool {
+        self.0
+            .sheet_state(sheet)
+            .is_some_and(|s| s.resident && matches!(s.loading, LoadingState::Ready))
+    }
+
+    fn get_cell_value(&self, sheet: usize, row: u32, col: u32) -> GearCalcVal {
+        if !self.is_sheet_ready(sheet) {
+            return GearCalcVal::PendingDependency(sheet);
+        }
+        self.0
+            .get_cell(sheet, row, col)
+            .map(|c| gear_cell_to_calc_value(&c.typed))
+            .unwrap_or(GearCalcVal::Blank)
+    }
+
+    fn get_populated_range(
+        &self,
+        sheet: usize,
+        r0: u32,
+        c0: u32,
+        r1: u32,
+        c1: u32,
+    ) -> Result<Vec<(u32, u32, GearCalcVal)>, usize> {
+        if !self.is_sheet_ready(sheet) {
+            return Err(sheet);
+        }
+        let rows = self.0.query_viewport(sheet, r0, r1, c0, c1);
+        Ok(rows
+            .into_iter()
+            .map(|c| (c.row, c.col, gear_cell_to_calc_value(&c.typed)))
+            .collect())
+    }
+}
+
+/// Evaluates supported formulas on `sheet_idx` via independent `GearCalcEngine`, updating
+/// cached values in `GearWorkbook` while preserving unsupported / `PendingDependency` formulas!
+#[cfg(not(target_family = "wasm"))]
+pub fn recalculate_sheet_with_gear_calc(
+    wb: &GearWorkbook,
+    calc: &GearCalcEngine,
+    sheet_idx: usize,
+) -> usize {
+    let Some(max_r) = wb.max_occupied_row(sheet_idx) else {
+        return 0;
+    };
+    let bridge = GearWorkbookCalcBridge(wb);
+    let cells = wb.query_viewport_rows(sheet_idx, 0, max_r);
+    let mut updated = 0usize;
+
+    for cell in cells {
+        let Some(ref expr) = cell.formula else {
+            continue;
+        };
+        let val = calc.evaluate_formula(&bridge, sheet_idx, cell.row, cell.col, expr);
+        // Never overwrite valid cached value with PendingDependency or unsupported `#NAME?`!
+        if matches!(
+            val,
+            GearCalcVal::PendingDependency(_) | GearCalcVal::Error(GearCalcError::Name)
+        ) {
+            continue;
+        }
+        let (cached_str, cached_is_str) = match val {
+            GearCalcVal::Number(n) => (Some(n.to_string()), false),
+            GearCalcVal::Boolean(b) => (Some(if b { "1" } else { "0" }.to_string()), false),
+            GearCalcVal::Text(s) => (Some(s.to_string()), true),
+            GearCalcVal::EmptyString => (Some(String::new()), true),
+            GearCalcVal::Blank => (Some("0".to_string()), false),
+            GearCalcVal::Error(e) => (Some(e.as_str().to_string()), false),
+            GearCalcVal::PendingDependency(_) => continue,
+        };
+        if cached_str.as_deref() == Some(cell.raw_value.as_str()) {
+            continue;
+        }
+        let _ = wb.apply_cell_patch(
+            sheet_idx,
+            CellPatch {
+                row: cell.row,
+                col: cell.col,
+                value: CellPatchValue::Formula {
+                    formula: expr.clone(),
+                    cached_value: cached_str,
+                    cached_is_string: cached_is_str,
+                },
+                style_override: Some(cell.style_idx),
+            },
+        );
+        updated += 1;
+    }
+    updated
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn map_color(c: &ColorRef, theme: &ThemePalette) -> Option<Rgb> {
+    theme.resolve_color(c).map(Rgb)
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn project_styles(reg: &StyleRegistry, theme: &ThemePalette) -> Vec<CellStyle> {
     if reg.cell_xfs.is_empty() {
         return vec![CellStyle::default()];
     }
@@ -68,7 +235,7 @@ fn project_styles(reg: &StyleRegistry) -> Vec<CellStyle> {
                 };
                 st.strike = f.strike;
                 if let Some(ref col) = f.color {
-                    if let Some(rgb) = map_color(col) {
+                    if let Some(rgb) = map_color(col, theme) {
                         st.color = rgb;
                     }
                 }
@@ -76,7 +243,7 @@ fn project_styles(reg: &StyleRegistry) -> Vec<CellStyle> {
             if let Some(fl) = reg.fill_for_xf(idx as u32) {
                 if fl.pattern_type.as_deref() == Some("solid") {
                     if let Some(ref fg) = fl.fg_color {
-                        if let Some(rgb) = map_color(fg) {
+                        if let Some(rgb) = map_color(fg, theme) {
                             st.fill = Some(rgb);
                         }
                     }
@@ -89,7 +256,7 @@ fn project_styles(reg: &StyleRegistry) -> Vec<CellStyle> {
                     let color = s
                         .color
                         .as_ref()
-                        .and_then(map_color)
+                        .and_then(|c| map_color(c, theme))
                         .unwrap_or(Rgb(0x000000));
                     Some(Border { line, color })
                 };
@@ -128,7 +295,11 @@ fn project_styles(reg: &StyleRegistry) -> Vec<CellStyle> {
 }
 
 #[cfg(not(target_family = "wasm"))]
-fn map_gear_value(wb: &GearWorkbook, cell: &StreamedCell, typed: &GearCellValue) -> (ModelCellValue, CellKind, String) {
+fn map_gear_value(
+    wb: &GearWorkbook,
+    cell: &StreamedCell,
+    typed: &GearCellValue,
+) -> (ModelCellValue, CellKind, String) {
     match typed {
         GearCellValue::Blank => (ModelCellValue::Empty, CellKind::Empty, String::new()),
         GearCellValue::EmptyString => (
@@ -207,13 +378,13 @@ pub fn build_sheet_from_native(
     cells: &[StreamedCell],
     layout: &WorksheetLayoutMeta,
 ) -> Sheet {
-    let styles = project_styles(&wb.styles());
+    let theme = wb.theme();
+    let styles = project_styles(&wb.styles(), &theme);
     let style_count = styles.len();
 
     let default_col_emu = ((layout.default_col_width_chars * 7.5).max(16.0) as i64) * EMU_PER_POINT;
     let default_row_emu = (layout.default_row_height_pt.max(8.0).round() as i64) * EMU_PER_POINT;
 
-    // P0 Sparse Fix (§16): derive grid dimensions from max_occupied_row/col, NEVER `row_count`!
     let max_row = layout
         .max_occupied_row
         .map(|r| r as usize + 1)
@@ -249,6 +420,22 @@ pub fn build_sheet_from_native(
         }
     }
 
+    let merges: Vec<CellRange> = layout
+        .merges
+        .iter()
+        .map(|m| CellRange {
+            first_row: m.r0,
+            first_column: m.c0,
+            last_row: m.r1,
+            last_column: m.c1,
+        })
+        .collect();
+
+    let frozen = layout
+        .freeze_pane
+        .filter(|fp| fp.frozen_rows > 0 || fp.frozen_cols > 0)
+        .map(|fp| (fp.frozen_rows, fp.frozen_cols));
+
     let model_cells: Vec<SheetCell> = cells
         .iter()
         .map(|c| streamed_to_sheet_cell(wb, c, style_count))
@@ -259,6 +446,8 @@ pub fn build_sheet_from_native(
         rows,
         cells: model_cells.into(),
         styles,
+        merges,
+        frozen,
         grid_lines: layout.show_gridlines,
         headings: true,
         show_ruler: true,
@@ -309,8 +498,6 @@ pub fn try_open_native_xlsx(path: &Path) -> Option<Result<crate::read_file::Load
         }
     };
 
-    // P0 Safety Gate (§5): if active sheet has unsupported CF/DV rules that require full legacy
-    // rendering semantics, fall back safely rather than silently misrendering!
     if act_metrics.trailing_meta.has_conditional_formatting
         || act_metrics.trailing_meta.has_data_validation
     {
@@ -321,20 +508,24 @@ pub fn try_open_native_xlsx(path: &Path) -> Option<Result<crate::read_file::Load
         return None;
     }
 
+    let wb_arc = Arc::new(wb);
+    let session = Arc::new(NativeWorkbookSession::new(Arc::clone(&wb_arc)));
+
     let col_w = 64 * EMU_PER_POINT;
     let row_h = 15 * EMU_PER_POINT;
     let mut presentation = Presentation::empty(EmuSize::new(1, 1));
     let mut wb_sheets = Vec::with_capacity(cap.sheet_count);
 
     for idx in 0..cap.sheet_count {
-        let snap = wb.sheet_state(idx).unwrap();
+        let snap = wb_arc.sheet_state(idx).unwrap();
         let sheet = if idx == active_idx {
-            let max_r = wb.max_occupied_row(idx).unwrap_or(0);
-            let cells = wb.query_viewport_rows(idx, 0, max_r);
-            let layout = wb.sheet_layout_meta(idx).unwrap_or_default();
-            build_sheet_from_native(&wb, &cells, &layout)
+            let max_r = wb_arc.max_occupied_row(idx).unwrap_or(0);
+            let cells = wb_arc.query_viewport_rows(idx, 0, max_r);
+            let layout = wb_arc.sheet_layout_meta(idx).unwrap_or_default();
+            session.mark_sheet_projected(idx, snap.load_generation);
+            build_sheet_from_native(&wb_arc, &cells, &layout)
         } else {
-            // Unloaded sheet: 0 bytes decoded from ZIP! Materialized asynchronously on tab switch.
+            // Unloaded placeholder sheet — NOT in `projected_sheets`, so Save can NEVER delete it!
             Sheet {
                 columns: vec![col_w; 26],
                 rows: vec![row_h; 100],
@@ -348,12 +539,7 @@ pub fn try_open_native_xlsx(path: &Path) -> Option<Result<crate::read_file::Load
         let mut slide = Slide::new(presentation.new_slide_id());
         slide.name = Some(snap.name.clone());
         slide.size = Some(EmuSize::new(1, 1));
-        let frame = EmuRect::new(
-            0,
-            0,
-            sheet.columns.iter().sum(),
-            sheet.rows.iter().sum(),
-        );
+        let frame = EmuRect::new(0, 0, sheet.columns.iter().sum(), sheet.rows.iter().sum());
         let slide_id = slide.id;
         let shape = Shape {
             id: presentation.new_shape_id(),
@@ -397,7 +583,7 @@ pub fn try_open_native_xlsx(path: &Path) -> Option<Result<crate::read_file::Load
 
     let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
     eprintln!(
-        "GearOffice timing: native GearSpreadsheet 1.1 open (ZERO eager fs::read): {elapsed_ms:.1} ms ({} sheets, active='{}' {} rows)",
+        "GearOffice timing: native GearSpreadsheet 1.2 + GearCalc 1.1 open (ZERO eager fs::read): {elapsed_ms:.1} ms ({} sheets, active='{}' {} rows)",
         cap.sheet_count, act_metrics.sheet_name, act_metrics.row_count
     );
 
@@ -408,13 +594,12 @@ pub fn try_open_native_xlsx(path: &Path) -> Option<Result<crate::read_file::Load
         jtd_original: None,
         jtd_gallery: false,
         csv_stream: None,
-        lazy_workbook: Some(Arc::new(wb)),
+        lazy_workbook: Some(wb_arc),
+        native_session: Some(session),
         native_backend_active: true,
     }))
 }
 
-/// Applies a pre-materialized native `Sheet` snapshot onto a `Slide` (called on UI thread after
-/// background `wb.activate_sheet(sheet_idx)` finishes — ZERO blocking parsing on UI thread!).
 #[cfg(not(target_family = "wasm"))]
 pub fn apply_materialized_sheet_to_slide(new_sheet: Sheet, slide: &mut Slide) {
     if let Some(shape) = slide
@@ -430,37 +615,48 @@ pub fn apply_materialized_sheet_to_slide(new_sheet: Sheet, slide: &mut Slide) {
     }
 }
 
-/// Background worker helper: activates `sheet_idx` off the UI thread and builds the styled `Sheet`
-/// view using `max_occupied_row` (sparse-safe!).
+/// Background worker: activates `sheet_idx` off the UI thread and returns `(Sheet, load_generation)`.
 #[cfg(not(target_family = "wasm"))]
 pub fn materialize_native_sheet_background(
     wb: &GearWorkbook,
     sheet_idx: usize,
-) -> Result<Option<Sheet>, String> {
+) -> Result<Option<(Sheet, u64)>, String> {
     let Some(snap) = wb.sheet_state(sheet_idx) else {
         return Ok(None);
     };
     if !matches!(snap.loading, LoadingState::Ready) {
         wb.activate_sheet(sheet_idx).map_err(|e| e.to_string())?;
     }
+    let gen_id = wb
+        .sheet_state(sheet_idx)
+        .map(|s| s.load_generation)
+        .unwrap_or(0);
     let max_r = wb.max_occupied_row(sheet_idx).unwrap_or(0);
     let cells = wb.query_viewport_rows(sheet_idx, 0, max_r);
     let layout = wb.sheet_layout_meta(sheet_idx).unwrap_or_default();
-    Ok(Some(build_sheet_from_native(wb, &cells, &layout)))
+    Ok(Some((build_sheet_from_native(wb, &cells, &layout), gen_id)))
 }
 
-/// Syncs BOTH cell edits/insertions AND cell deletions (`CellPatchValue::Clear`) from the GPUI
-/// view back into the authoritative `GearWorkbook` before executing a streaming lossless save.
+/// **P0 Safe Save Sync (§6 & §16):**
+/// - ONLY syncs sheets explicitly recorded in `session.projected_sheets` matching the current
+///   `load_generation` (an unprojected placeholder sheet can NEVER wipe Sheet 2 on Save!).
+/// - Preserves raw numeric values vs formatted display text (NEVER saves `"15%"` over `0.15`).
+/// - Recalculates edited sheets via independent `GearCalcEngine` before streaming save!
 #[cfg(not(target_family = "wasm"))]
-pub fn sync_presentation_edits_to_native_workbook(
-    wb: &GearWorkbook,
+pub fn sync_and_recalc_native_session(
+    session: &NativeWorkbookSession,
     presentation: &Presentation,
 ) -> Result<(), String> {
+    let wb = &session.wb;
     for (sheet_idx, slide) in presentation.slides.iter().enumerate() {
         let Some(snap) = wb.sheet_state(sheet_idx) else {
             continue;
         };
         if !matches!(snap.loading, LoadingState::Ready) {
+            continue;
+        }
+        // P0 Safety Guard (§6): NEVER diff an unprojected placeholder sheet!
+        if !session.is_sheet_projected(sheet_idx, snap.load_generation) {
             continue;
         }
         let Some(sheet) = slide.shapes.iter().find_map(|sh| {
@@ -474,17 +670,23 @@ pub fn sync_presentation_edits_to_native_workbook(
         };
 
         let mut seen_coords: HashSet<(u32, u32)> = HashSet::with_capacity(sheet.cells.len());
+        let mut sheet_mutated = false;
 
-        // 1. Detect edited / inserted cells.
         for cell in sheet.cells.iter() {
             seen_coords.insert((cell.row, cell.column));
             let existing = wb.get_cell(sheet_idx, cell.row, cell.column);
             let same = match &existing {
                 Some(prev) => {
-                    prev.formula == cell.formula
-                        && (prev.raw_value == cell.text
-                            || wb.format_cell_display(prev) == cell.text)
-                        && prev.style_idx == cell.style
+                    let val_same = match (&prev.typed, &cell.value) {
+                        (GearCellValue::Number { value: a, .. }, ModelCellValue::Number(b)) => {
+                            (a - b).abs() < 1e-12
+                        }
+                        _ => {
+                            prev.raw_value == cell.text
+                                || wb.format_cell_display(prev) == cell.text
+                        }
+                    };
+                    prev.formula == cell.formula && val_same && prev.style_idx == cell.style
                 }
                 None => {
                     cell.formula.is_none()
@@ -496,13 +698,16 @@ pub fn sync_presentation_edits_to_native_workbook(
                 continue;
             }
             let patch_val = if let Some(ref f) = cell.formula {
+                let raw_cached = match &cell.value {
+                    ModelCellValue::Number(n) => Some(n.to_string()),
+                    ModelCellValue::Bool(b) => Some(if *b { "1" } else { "0" }.to_string()),
+                    ModelCellValue::Text(s) => Some(s.clone()),
+                    ModelCellValue::Error(_) => Some(cell.text.clone()),
+                    ModelCellValue::Empty => None,
+                };
                 CellPatchValue::Formula {
                     formula: f.clone(),
-                    cached_value: if cell.text.is_empty() {
-                        None
-                    } else {
-                        Some(cell.text.clone())
-                    },
+                    cached_value: raw_cached,
                     cached_is_string: matches!(cell.kind, CellKind::Text),
                 }
             } else {
@@ -524,9 +729,10 @@ pub fn sync_presentation_edits_to_native_workbook(
                 },
             )
             .map_err(|e| e.to_string())?;
+            sheet_mutated = true;
         }
 
-        // 2. P0 Deletion Fix (§20): detect cells that existed in `wb` but were deleted in UI!
+        // Only detect deletions on explicitly projected sheets!
         let max_r = wb.max_occupied_row(sheet_idx).unwrap_or(0);
         for prev in wb.query_viewport_rows(sheet_idx, 0, max_r) {
             if !seen_coords.contains(&(prev.row, prev.col)) {
@@ -540,6 +746,19 @@ pub fn sync_presentation_edits_to_native_workbook(
                     },
                 )
                 .map_err(|e| e.to_string())?;
+                sheet_mutated = true;
+            }
+        }
+
+        // Production GearCalc 1.1 evaluation for mutated sheets!
+        if sheet_mutated {
+            let recalc_count = recalculate_sheet_with_gear_calc(wb, &session.calc, sheet_idx);
+            if recalc_count > 0 {
+                log::debug!(
+                    "GearCalc 1.1 recalculated {} formula cells on sheet {}",
+                    recalc_count,
+                    sheet_idx
+                );
             }
         }
     }

@@ -1000,13 +1000,82 @@ impl GearCalcEngine {
                     Ok(t) => t,
                     Err(e) => return e,
                 };
-                let cells = match source.get_populated_range(ls, lr0, lc0, lr1, lc1) {
+                let match_mode = if args.len() >= 5 {
+                    let mv = self.eval_expr(source, sh, row, col, &args[4], visiting);
+                    if mv.is_blank() || matches!(mv, CalcValue::EmptyString) {
+                        0
+                    } else {
+                        match coerce_scalar_number(&mv) {
+                            Ok(n) => n.trunc() as i32,
+                            Err(e) => return e,
+                        }
+                    }
+                } else {
+                    0
+                };
+                let search_mode = if args.len() >= 6 {
+                    let sv = self.eval_expr(source, sh, row, col, &args[5], visiting);
+                    if sv.is_blank() || matches!(sv, CalcValue::EmptyString) {
+                        1
+                    } else {
+                        match coerce_scalar_number(&sv) {
+                            Ok(n) => n.trunc() as i32,
+                            Err(e) => return e,
+                        }
+                    }
+                } else {
+                    1
+                };
+                let mut cells = match source.get_populated_range(ls, lr0, lc0, lr1, lc1) {
                     Ok(c) => c,
                     Err(p) => return CalcValue::PendingDependency(p),
                 };
+                if search_mode == -1 || search_mode == -2 {
+                    cells.reverse();
+                }
                 let is_vert = lc0 == lc1;
+                let mut best_approx: Option<(u32, u32, CalcValue)> = None;
+
                 for (r_cur, c_cur, v) in cells {
-                    if matches!(compare_excel(&v, &needle), Ok(std::cmp::Ordering::Equal)) {
+                    let matched = if match_mode == 2 {
+                        // Wildcard match mode
+                        match (needle.as_str_slice(), v.as_str_slice()) {
+                            (Some(pat), Some(txt)) => crate::coercion::wildcard_match(pat, txt),
+                            _ => matches!(compare_excel(&v, &needle), Ok(std::cmp::Ordering::Equal)),
+                        }
+                    } else {
+                        match compare_excel(&v, &needle) {
+                            Ok(std::cmp::Ordering::Equal) => true,
+                            Ok(std::cmp::Ordering::Less) if match_mode == -1 => {
+                                let better = match &best_approx {
+                                    None => true,
+                                    Some((_, _, prev)) => matches!(
+                                        compare_excel(&v, prev),
+                                        Ok(std::cmp::Ordering::Greater)
+                                    ),
+                                };
+                                if better {
+                                    best_approx = Some((r_cur, c_cur, v));
+                                }
+                                false
+                            }
+                            Ok(std::cmp::Ordering::Greater) if match_mode == 1 => {
+                                let better = match &best_approx {
+                                    None => true,
+                                    Some((_, _, prev)) => matches!(
+                                        compare_excel(&v, prev),
+                                        Ok(std::cmp::Ordering::Less)
+                                    ),
+                                };
+                                if better {
+                                    best_approx = Some((r_cur, c_cur, v));
+                                }
+                                false
+                            }
+                            _ => false,
+                        }
+                    };
+                    if matched {
                         let (tr, tc) = if is_vert {
                             (rr0 + (r_cur - lr0), rc0)
                         } else {
@@ -1014,6 +1083,14 @@ impl GearCalcEngine {
                         };
                         return source.get_cell_value(rs, tr, tc);
                     }
+                }
+                if let Some((r_cur, c_cur, _)) = best_approx {
+                    let (tr, tc) = if is_vert {
+                        (rr0 + (r_cur - lr0), rc0)
+                    } else {
+                        (rr0, rc0 + (c_cur - lc0))
+                    };
+                    return source.get_cell_value(rs, tr, tc);
                 }
                 if args.len() >= 4 {
                     self.eval_expr(source, sh, row, col, &args[3], visiting)

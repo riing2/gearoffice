@@ -47,6 +47,7 @@ use crate::numfmt::format_number;
 use crate::patch::{parse_a1_ref, patch_worksheet_xml_streaming};
 use crate::storage::{IndexedCellStore, RowChunk};
 use crate::styles::StyleRegistry;
+use crate::theme::ThemePalette;
 
 /// Visibility of a worksheet tab (ECMA-376 §18.18.68 `ST_SheetState`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -843,6 +844,8 @@ pub struct GearWorkbook {
     shared_strings: Mutex<Option<Arc<Vec<Arc<str>>>>>,
     styles_part: Option<String>,
     styles: Mutex<Option<Arc<StyleRegistry>>>,
+    theme_part: Option<String>,
+    theme: Mutex<Option<Arc<ThemePalette>>>,
     date_1904: bool,
     slots: RwLock<Vec<WorksheetSlot>>,
     active_sheet: Mutex<usize>,
@@ -871,6 +874,7 @@ impl GearWorkbook {
         let mut rel_targets: HashMap<String, String> = HashMap::new();
         let mut shared_strings_part: Option<String> = None;
         let mut styles_part: Option<String> = None;
+        let mut theme_part: Option<String> = None;
         if let Ok(rels) = read_relationships(&package, &wb_part) {
             for r in rels {
                 if let Some(target) = r.resolve_target(&wb_part) {
@@ -878,6 +882,8 @@ impl GearWorkbook {
                         shared_strings_part = Some(target.clone());
                     } else if r.rel_type.ends_with("/styles") {
                         styles_part = Some(target.clone());
+                    } else if r.rel_type.ends_with("/theme") {
+                        theme_part = Some(target.clone());
                     }
                     rel_targets.insert(r.id, target);
                 }
@@ -888,6 +894,9 @@ impl GearWorkbook {
         }
         if styles_part.is_none() && package.contains("xl/styles.xml") {
             styles_part = Some("xl/styles.xml".to_string());
+        }
+        if theme_part.is_none() && package.contains("xl/theme/theme1.xml") {
+            theme_part = Some("xl/theme/theme1.xml".to_string());
         }
 
         // Parse workbook.xml using GearOOXML 1.1 zero-alloc streaming reader (zero roxmltree dep!).
@@ -997,6 +1006,8 @@ impl GearWorkbook {
             shared_strings: Mutex::new(None),
             styles_part,
             styles: Mutex::new(None),
+            theme_part,
+            theme: Mutex::new(None),
             date_1904,
             slots: RwLock::new(slots),
             active_sheet: Mutex::new(active_tab),
@@ -1074,6 +1085,26 @@ impl GearWorkbook {
 
     pub fn is_date_1904(&self) -> bool {
         self.date_1904
+    }
+
+    /// Lazily parses `xl/theme/theme*.xml` (resolved via workbook relationships) into [`ThemePalette`].
+    pub fn theme(&self) -> Arc<ThemePalette> {
+        let mut guard = self.theme.lock().unwrap();
+        if let Some(ref existing) = *guard {
+            return Arc::clone(existing);
+        }
+        let pal = if let Some(ref tp) = self.theme_part {
+            let pkg = self.package.read().unwrap().clone();
+            pkg.open_entry_stream(tp)
+                .ok()
+                .and_then(|s| ThemePalette::parse_from_reader(s).ok())
+                .unwrap_or_default()
+        } else {
+            ThemePalette::default()
+        };
+        let arc = Arc::new(pal);
+        *guard = Some(Arc::clone(&arc));
+        arc
     }
 
     /// Lazily parses `styles.xml` (resolved via workbook relationships) into [`StyleRegistry`].

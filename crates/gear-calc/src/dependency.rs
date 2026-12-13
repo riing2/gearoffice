@@ -181,6 +181,117 @@ impl DependencyGraph {
         let circular: HashSet<CellAddr> = dirty.difference(&order_set).copied().collect();
         (order, circular)
     }
+
+    /// Exact Tarjan Strongly Connected Components (SCC) classification (§27):
+    /// distinguishes `(cycle_nodes, downstream_blocked)` so cells merely downstream of a cycle
+    /// are NOT misclassified as part of the cycle itself!
+    pub fn classify_cycles(
+        &self,
+        changed_cells: &[CellAddr],
+    ) -> (Vec<CellAddr>, HashSet<CellAddr>, HashSet<CellAddr>) {
+        let (order, blocked) = self.incremental_recalc_order(changed_cells);
+        if blocked.is_empty() {
+            return (order, HashSet::new(), HashSet::new());
+        }
+
+        // Build restricted adjacency over `blocked` nodes.
+        let mut adj: HashMap<CellAddr, Vec<CellAddr>> = HashMap::new();
+        for &n in &blocked {
+            let deps: Vec<CellAddr> = self
+                .immediate_dependents(n)
+                .into_iter()
+                .filter(|d| blocked.contains(d))
+                .collect();
+            adj.insert(n, deps);
+        }
+
+        // Tarjan SCC
+        let mut index_counter = 0usize;
+        let mut indices: HashMap<CellAddr, usize> = HashMap::new();
+        let mut lowlink: HashMap<CellAddr, usize> = HashMap::new();
+        let mut on_stack: HashSet<CellAddr> = HashSet::new();
+        let mut stack: Vec<CellAddr> = Vec::new();
+        let mut cycle_nodes: HashSet<CellAddr> = HashSet::new();
+
+        fn strongconnect(
+            v: CellAddr,
+            adj: &HashMap<CellAddr, Vec<CellAddr>>,
+            index_counter: &mut usize,
+            indices: &mut HashMap<CellAddr, usize>,
+            lowlink: &mut HashMap<CellAddr, usize>,
+            on_stack: &mut HashSet<CellAddr>,
+            stack: &mut Vec<CellAddr>,
+            cycle_nodes: &mut HashSet<CellAddr>,
+        ) {
+            let idx = *index_counter;
+            *index_counter += 1;
+            indices.insert(v, idx);
+            lowlink.insert(v, idx);
+            stack.push(v);
+            on_stack.insert(v);
+
+            if let Some(neighbors) = adj.get(&v) {
+                for &w in neighbors {
+                    if !indices.contains_key(&w) {
+                        strongconnect(
+                            w,
+                            adj,
+                            index_counter,
+                            indices,
+                            lowlink,
+                            on_stack,
+                            stack,
+                            cycle_nodes,
+                        );
+                        let lw = lowlink[&w];
+                        if let Some(lv) = lowlink.get_mut(&v) {
+                            *lv = (*lv).min(lw);
+                        }
+                    } else if on_stack.contains(&w) {
+                        let iw = indices[&w];
+                        if let Some(lv) = lowlink.get_mut(&v) {
+                            *lv = (*lv).min(iw);
+                        }
+                    }
+                }
+            }
+
+            if lowlink[&v] == indices[&v] {
+                let mut scc = Vec::new();
+                while let Some(w) = stack.pop() {
+                    on_stack.remove(&w);
+                    scc.push(w);
+                    if w == v {
+                        break;
+                    }
+                }
+                let is_self_loop = scc.len() == 1
+                    && adj.get(&scc[0]).is_some_and(|n| n.contains(&scc[0]));
+                if scc.len() > 1 || is_self_loop {
+                    cycle_nodes.extend(scc);
+                }
+            }
+        }
+
+        for &node in &blocked {
+            if !indices.contains_key(&node) {
+                strongconnect(
+                    node,
+                    &adj,
+                    &mut index_counter,
+                    &mut indices,
+                    &mut lowlink,
+                    &mut on_stack,
+                    &mut stack,
+                    &mut cycle_nodes,
+                );
+            }
+        }
+
+        let downstream_blocked: HashSet<CellAddr> =
+            blocked.difference(&cycle_nodes).copied().collect();
+        (order, cycle_nodes, downstream_blocked)
+    }
 }
 
 fn collect_deps(

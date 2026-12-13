@@ -15,6 +15,7 @@ pub mod numfmt;
 pub mod patch;
 pub mod storage;
 pub mod styles;
+pub mod theme;
 pub mod workbook;
 
 pub use calc_boundary::{CalcDataSource, CalcOutcome, CalcProvider, DependencyReadiness};
@@ -34,6 +35,7 @@ pub use styles::{
     AlignmentSpec, BorderSideSpec, BorderSpec, CellXf, ColorRef, FillSpec, FontSpec,
     ProtectionSpec, StyleRegistry,
 };
+pub use theme::{ThemePalette, apply_tint};
 pub use workbook::{
     ActivationMetrics, CalcState, DirtyState, EditabilityState, GearWorkbook, LoadingState,
     MetadataState, ResidencyState, SaveMode, SaveState, TargetedSaveStats, WorkbookCapability,
