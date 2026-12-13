@@ -312,8 +312,7 @@ impl FormatEditor for PdfDocument {
         search_history_key: "menu-search.history.pdf",
         px_per_inch_at_100: 96.0,
         #[cfg(not(target_family = "wasm"))]
-        // A file that is looked at is not saved as another kind (a copy of it is the file as it is: `bytes_for_path`).
-        save_formats: &[],
+        save_formats: &[("PDF (*.pdf)", "pdf")],
     };
 
     const PAGE_NOUN: &'static str = "docx.mod.page";
@@ -420,12 +419,12 @@ impl FormatEditor for PdfDocument {
     }
 
     /// Saves the PDF including all native content-stream edits (text edits/additions/deletions,
-    /// image moves/deletions/insertions, vector shapes).
+    /// image moves/deletions/insertions, stamp annotation deletions, vector shapes).
     /// Respects digital signatures and encryption permissions:
     /// - `copy == false` (Save over original) uses [`PdfSavePolicy::Strict`] and refuses to
     ///   silently strip signatures or bypass `/Encrypt /P` locks.
-    /// - `copy == true` (Save Copy / Save As) allows explicitly saving an unsigned copy while
-    ///   keeping the original signed file untouched.
+    /// - `copy == true` (Save Copy / Save As to a different path) allows explicitly saving an
+    ///   unsigned copy while keeping the original signed file untouched.
     #[cfg(not(target_family = "wasm"))]
     fn bytes_for_path(
         editor: &SlideEditor,
@@ -447,6 +446,43 @@ impl FormatEditor for PdfDocument {
                 note,
             }
         }))
+    }
+
+    fn own_edit_open(editor: &SlideEditor) -> bool {
+        editor
+            .format_state::<State>()
+            .is_some_and(|s| s.text_edit_open)
+    }
+
+    /// Reports both open inline text edits and queued PDF session mutations so `SlideEditor::is_dirty()`
+    /// stays accurate and prevents an empty secondary session from hijacking Save / Save As (§3–§4).
+    fn has_pending_edit(editor: &SlideEditor) -> bool {
+        editor.format_state::<State>().is_some_and(|s| {
+            s.text_edit_open || s.session.lock().expect("pdf session lock").has_modifications()
+        })
+    }
+
+    /// Commits any active inline PDF text edit right before Save / Save As / Export / Print (§4).
+    fn enter_pending_edit(editor: &mut SlideEditor, cx: &mut Context<SlideEditor>) {
+        commit_open_text_edit_for_save(editor, cx);
+    }
+
+    /// Rebinds authoritative PDF base bytes, viewer cache, and editing session after atomic Save (§4–§5)
+    /// so repeated `Ctrl+S` and subsequent edits never re-apply already-saved mutations.
+    #[cfg(not(target_family = "wasm"))]
+    fn after_save_bytes(editor: &mut SlideEditor, _path: &std::path::Path, bytes: &[u8]) {
+        editor.rebind_pdf_bytes(bytes.to_vec());
+        if let Some(state) = editor.format_state::<State>() {
+            let mut viewer = state.viewer.lock().expect("pdf viewer lock");
+            let _ = viewer.reload_pdf_bytes_dirty_pages(bytes.to_vec(), None);
+            let new_protection = viewer.protection_status();
+            drop(viewer);
+            state
+                .session
+                .lock()
+                .expect("pdf session lock")
+                .rebind_after_save(new_protection);
+        }
     }
 
     /// What a PDF that is looked at cannot do is grey: the document's own commands (which have no handler here), and the shared ones that write the
@@ -502,6 +538,63 @@ impl FormatEditor for PdfDocument {
                 let at = entries.iter().position(|e| matches!(e, MenuEntry::Item(i) if i.id == "edit.find-replace")).map_or(entries.len(), |i| i + 1);
                 entries.insert(at, MenuItem::tr("edit.go-to").icon("arrow_forward").on(|this, window, cx| open_go_to(this, window, cx)).into());
             }
+        }
+        // Explicit PDF object deletion menu actions (§7): distinguish stamps, images, and both.
+        let (sel_stamps, sel_images, _sel_sigs) = _editor
+            .format_state::<State>()
+            .map(|s| s.session.lock().expect("pdf session lock").selected_object_counts())
+            .unwrap_or((0, 0, 0));
+        {
+            use ibis_office_shell::chrome::{MenuEntry, MenuId, MenuItem};
+            let entries = menus.items_mut(MenuId::Edit);
+            if !entries.iter().any(|e| matches!(e, MenuEntry::Item(i) if i.id == "pdf.delete-selected-stamps")) {
+                entries.push(MenuEntry::Separator);
+                entries.push(
+                    MenuItem::new("pdf.delete-selected-stamps", "Xóa dấu được chọn")
+                        .icon("approval")
+                        .on(|this, _, cx| {
+                            delete_selected_objects_with_filter(
+                                this,
+                                crate::engine::PdfObjectDeletionFilter::StampsOnly,
+                                cx,
+                            );
+                        })
+                        .into(),
+                );
+                entries.push(
+                    MenuItem::new("pdf.delete-selected-images", "Xóa hình ảnh được chọn")
+                        .icon("hide_image")
+                        .on(|this, _, cx| {
+                            delete_selected_objects_with_filter(
+                                this,
+                                crate::engine::PdfObjectDeletionFilter::ImagesOnly,
+                                cx,
+                            );
+                        })
+                        .into(),
+                );
+                entries.push(
+                    MenuItem::new("pdf.delete-selected-both", "Xóa cả hai đối tượng đã chọn")
+                        .icon("delete_sweep")
+                        .on(|this, _, cx| {
+                            delete_selected_objects_with_filter(
+                                this,
+                                crate::engine::PdfObjectDeletionFilter::StampsAndImages,
+                                cx,
+                            );
+                        })
+                        .into(),
+                );
+            }
+        }
+        if let Some(item) = menus.find_mut("pdf.delete-selected-stamps") {
+            item.disabled = sel_stamps == 0;
+        }
+        if let Some(item) = menus.find_mut("pdf.delete-selected-images") {
+            item.disabled = sel_images == 0;
+        }
+        if let Some(item) = menus.find_mut("pdf.delete-selected-both") {
+            item.disabled = sel_stamps == 0 && sel_images == 0;
         }
         // Add VGCA & VNPT-CA digital signature items to the Tools menu.
         {
@@ -806,9 +899,15 @@ impl FormatEditor for PdfDocument {
             )
         });
         let has_text_sel = !text_edit_open && viewer.lock().expect("pdf viewer lock").selection.is_some();
-        let has_stamp_sel = !text_edit_open && session.lock().expect("pdf session lock").selected_stamp.is_some();
-        let selection_bar = (has_text_sel || has_stamp_sel).then(|| pdf_selection_bar(has_text_sel, has_stamp_sel, cx));
-        let tool_bar = (!text_edit_open && !has_text_sel && !has_stamp_sel)
+        let (sel_stamps, sel_images, sel_sigs) = if text_edit_open {
+            (0, 0, 0)
+        } else {
+            session.lock().expect("pdf session lock").selected_object_counts()
+        };
+        let has_obj_sel = sel_stamps > 0 || sel_images > 0 || sel_sigs > 0;
+        let selection_bar = (has_text_sel || has_obj_sel)
+            .then(|| pdf_selection_bar(has_text_sel, sel_stamps, sel_images, sel_sigs, cx));
+        let tool_bar = (!text_edit_open && !has_text_sel && !has_obj_sel)
             .then(|| pdf_edit_tool_bar(active_tool, can_undo, can_redo, cx));
         let signed_banner = protection_warning.map(|msg| pdf_protection_banner(msg, cx));
         let open_error_banner = state.open_error.clone().map(|err| {
@@ -1019,9 +1118,11 @@ fn paint_selection_and_handles(
         );
     }
 
-    // 2. Paint Liquid Glass selection box & 4 corner handles around any selected FloatingStamp.
+    // 2. Paint Liquid Glass selection boxes around ALL selected objects (single or Shift+Click multi-select),
+    //    visually distinguishing Stamp Annotations, Raster Images, and protected Digital Signature Fields.
+    let selected_set = session.active_selected_objects();
     for stamp in &analyzed.stamps {
-        if stamp.deleted || session.selected_stamp != Some((page, stamp.id)) {
+        if stamp.deleted || !selected_set.contains(&(page, stamp.id)) {
             continue;
         }
         let r = stamp.current_bounds();
@@ -1029,26 +1130,35 @@ fn paint_selection_and_handles(
         let y0 = top + r.y0.min(r.y1) * scale;
         let w = r.width() * scale;
         let h = r.height() * scale;
+        let (fill_col, border_col, show_handles) = if stamp.kind.is_signature_field() {
+            (hsla(0.38, 0.72, 0.42, 0.10), hsla(0.38, 0.75, 0.36, 0.90), false)
+        } else if stamp.kind.is_stamp_annotation() {
+            (hsla(0.08, 0.85, 0.52, 0.10), hsla(0.06, 0.86, 0.48, 0.92), true)
+        } else {
+            (hsla(0.60, 0.80, 0.55, 0.08), hsla(0.60, 0.82, 0.50, 0.88), true)
+        };
         let box_bounds = Bounds::new(point(px(x0 - 3.0), px(y0 - 3.0)), size(px(w + 6.0), px(h + 6.0)));
         window.paint_quad(
-            fill(box_bounds, hsla(0.0, 0.80, 0.55, 0.08))
+            fill(box_bounds, fill_col)
                 .border_widths(px(1.5))
-                .border_color(hsla(0.0, 0.82, 0.50, 0.85))
+                .border_color(border_col)
                 .corner_radii(px(6.0)),
         );
-        let handle = 7.0;
-        for (hx, hy) in [
-            (x0 - 3.0 - handle * 0.5, y0 - 3.0 - handle * 0.5),
-            (x0 + w + 3.0 - handle * 0.5, y0 - 3.0 - handle * 0.5),
-            (x0 - 3.0 - handle * 0.5, y0 + h + 3.0 - handle * 0.5),
-            (x0 + w + 3.0 - handle * 0.5, y0 + h + 3.0 - handle * 0.5),
-        ] {
-            window.paint_quad(
-                fill(Bounds::new(point(px(hx), px(hy)), size(px(handle), px(handle))), gpui_kit::white())
-                    .border_widths(px(1.5))
-                    .border_color(hsla(0.0, 0.82, 0.50, 1.0))
-                    .corner_radii(px(3.5)),
-            );
+        if show_handles {
+            let handle = 7.0;
+            for (hx, hy) in [
+                (x0 - 3.0 - handle * 0.5, y0 - 3.0 - handle * 0.5),
+                (x0 + w + 3.0 - handle * 0.5, y0 - 3.0 - handle * 0.5),
+                (x0 - 3.0 - handle * 0.5, y0 + h + 3.0 - handle * 0.5),
+                (x0 + w + 3.0 - handle * 0.5, y0 + h + 3.0 - handle * 0.5),
+            ] {
+                window.paint_quad(
+                    fill(Bounds::new(point(px(hx), px(hy)), size(px(handle), px(handle))), gpui_kit::white())
+                        .border_widths(px(1.5))
+                        .border_color(border_col)
+                        .corner_radii(px(3.5)),
+                );
+            }
         }
     }
 }
@@ -1698,12 +1808,82 @@ fn apply_text_edit(editor: &mut SlideEditor, window: &mut Window, cx: &mut Conte
     }
 }
 
-/// Compact Liquid Glass action pill when the user drags to select text or clicks a FloatingStamp.
-fn pdf_selection_bar(has_text: bool, has_stamp: bool, cx: &mut Context<SlideEditor>) -> AnyElement {
+/// Commits an open inline PDF text edit directly into `state.session` without requiring a Window
+/// reference (called by `FormatEditor::enter_pending_edit` immediately before Ctrl+S / Save As).
+fn commit_open_text_edit_for_save(editor: &mut SlideEditor, cx: &mut Context<SlideEditor>) {
+    let mut changed = false;
+    {
+        let Some(state) = editor.format_state_mut::<State>() else { return };
+        if !state.text_edit_open {
+            return;
+        }
+        let new_text = state.text_edit_input.read(cx).value().to_string();
+        {
+            let mut sess = state.session.lock().expect("pdf session lock");
+            if let Some((page, block_id)) = sess.selected_text_block.take() {
+                sess.push_undo_snapshot();
+                if let Some(p) = sess.pages.get_mut(&page)
+                    && let Some(b) = p.text_blocks.iter_mut().find(|b| b.id == block_id)
+                {
+                    if new_text.is_empty() {
+                        b.deleted = true;
+                        b.edited_text.clear();
+                    } else {
+                        b.deleted = false;
+                        b.edited_text = new_text;
+                    }
+                    changed = true;
+                }
+            }
+        }
+        state.text_edit_open = false;
+    }
+    if changed {
+        sync_live_pdf_from_session(editor, cx);
+    }
+}
+
+/// Executes explicit object deletion (StampsOnly / ImagesOnly / StampsAndImages) with
+/// authenticity and flattened-scan protection (§7–§10).
+fn delete_selected_objects_with_filter(
+    editor: &mut SlideEditor,
+    filter: crate::engine::PdfObjectDeletionFilter,
+    cx: &mut Context<SlideEditor>,
+) -> bool {
+    let report = {
+        let Some(state) = editor.format_state::<State>() else { return false };
+        let mut sess = state.session.lock().expect("pdf session lock");
+        sess.delete_selected_objects(filter)
+    };
+    if report.total_deleted() > 0 {
+        sync_live_pdf_from_session(editor, cx);
+        if let Some(msg) = report.notice {
+            editor.set_status(msg.into(), cx);
+        }
+        true
+    } else {
+        if let Some(msg) = report.notice {
+            editor.set_status(msg.into(), cx);
+        }
+        cx.notify();
+        false
+    }
+}
+
+/// Compact Liquid Glass action pill when the user selects text or PDF objects (stamps, images, signatures).
+fn pdf_selection_bar(
+    has_text: bool,
+    sel_stamps: usize,
+    sel_images: usize,
+    sel_sigs: usize,
+    cx: &mut Context<SlideEditor>,
+) -> AnyElement {
+    use crate::engine::PdfObjectDeletionFilter;
     use ibis_office_shell::design_system::GearTheme;
 
     let tokens = GearTheme::current();
     let glass = GearTheme::liquid_glass(tokens.scheme);
+    let has_both = sel_stamps > 0 && sel_images > 0;
     let bar = bar_style()
         .id("pdf-selection-bar")
         .absolute()
@@ -1728,7 +1908,7 @@ fn pdf_selection_bar(has_text: bool, has_stamp: bool, cx: &mut Context<SlideEdit
                     .text_xs()
                     .text_color(tokens.text.on_accent)
                     .cursor_pointer()
-                    .child("Edit Text")
+                    .child("Sửa văn bản")
                     .on_mouse_down(MouseButton::Left, cx.listener(|editor, _, window, cx| {
                         cx.stop_propagation();
                         begin_edit_from_selection(editor, window, cx);
@@ -1745,7 +1925,7 @@ fn pdf_selection_bar(has_text: bool, has_stamp: bool, cx: &mut Context<SlideEdit
                     .text_color(rgb(0xdc2626))
                     .cursor_pointer()
                     .hover(|s| s.bg(hsla(0.0, 0.80, 0.55, 0.24)))
-                    .child("Delete")
+                    .child("Xóa chữ")
                     .on_mouse_down(MouseButton::Left, cx.listener(|editor, _, _, cx| {
                         cx.stop_propagation();
                         delete_active_selection_or_stamp(editor, cx);
@@ -1761,17 +1941,55 @@ fn pdf_selection_bar(has_text: bool, has_stamp: bool, cx: &mut Context<SlideEdit
                     .text_color(tokens.text.primary)
                     .cursor_pointer()
                     .hover(move |s| s.bg(tokens.surfaces.pill_hover))
-                    .child("Copy")
+                    .child("Sao chép")
                     .on_mouse_down(MouseButton::Left, cx.listener(|editor, _, _, cx| {
                         cx.stop_propagation();
                         copy_selection(editor, cx);
                     })),
             )
         })
-        .when(!has_text && has_stamp, |d| {
+        .when(!has_text && sel_stamps > 0, |d| {
             d.child(
                 div()
-                    .id("pdf-stamp-delete")
+                    .id("pdf-obj-delete-stamps")
+                    .px(px(12.))
+                    .py(px(4.))
+                    .rounded_full()
+                    .bg(hsla(0.06, 0.85, 0.52, 0.16))
+                    .text_xs()
+                    .text_color(rgb(0xc2410c))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(hsla(0.06, 0.85, 0.52, 0.26)))
+                    .child(SharedString::from(format!("Xóa dấu được chọn ({sel_stamps})")))
+                    .on_mouse_down(MouseButton::Left, cx.listener(|editor, _, _, cx| {
+                        cx.stop_propagation();
+                        delete_selected_objects_with_filter(editor, PdfObjectDeletionFilter::StampsOnly, cx);
+                    })),
+            )
+        })
+        .when(!has_text && sel_images > 0, |d| {
+            d.child(
+                div()
+                    .id("pdf-obj-delete-images")
+                    .px(px(12.))
+                    .py(px(4.))
+                    .rounded_full()
+                    .bg(hsla(0.60, 0.80, 0.55, 0.16))
+                    .text_xs()
+                    .text_color(rgb(0x1d4ed8))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(hsla(0.60, 0.80, 0.55, 0.26)))
+                    .child(SharedString::from(format!("Xóa hình ảnh được chọn ({sel_images})")))
+                    .on_mouse_down(MouseButton::Left, cx.listener(|editor, _, _, cx| {
+                        cx.stop_propagation();
+                        delete_selected_objects_with_filter(editor, PdfObjectDeletionFilter::ImagesOnly, cx);
+                    })),
+            )
+        })
+        .when(!has_text && has_both, |d| {
+            d.child(
+                div()
+                    .id("pdf-obj-delete-both")
                     .px(px(12.))
                     .py(px(4.))
                     .rounded_full()
@@ -1780,11 +1998,24 @@ fn pdf_selection_bar(has_text: bool, has_stamp: bool, cx: &mut Context<SlideEdit
                     .text_color(rgb(0xdc2626))
                     .cursor_pointer()
                     .hover(|s| s.bg(hsla(0.0, 0.80, 0.55, 0.26)))
-                    .child("Delete Stamp")
+                    .child("Xóa cả hai")
                     .on_mouse_down(MouseButton::Left, cx.listener(|editor, _, _, cx| {
                         cx.stop_propagation();
-                        delete_active_selection_or_stamp(editor, cx);
+                        delete_selected_objects_with_filter(editor, PdfObjectDeletionFilter::StampsAndImages, cx);
                     })),
+            )
+        })
+        .when(!has_text && sel_sigs > 0, |d| {
+            d.child(
+                div()
+                    .id("pdf-obj-signature-guard")
+                    .px(px(10.))
+                    .py(px(4.))
+                    .rounded_full()
+                    .bg(hsla(0.38, 0.72, 0.42, 0.14))
+                    .text_xs()
+                    .text_color(rgb(0x15803d))
+                    .child("Chữ ký số (được bảo vệ)"),
             )
         });
     if cx.reduce_motion() {
@@ -1873,18 +2104,17 @@ fn begin_edit_from_selection(editor: &mut SlideEditor, window: &mut Window, cx: 
 fn delete_active_selection_or_stamp(editor: &mut SlideEditor, cx: &mut Context<SlideEditor>) -> bool {
     let original_bytes = editor.presentation().pdf_bytes.clone();
     let Some(state) = editor.format_state::<State>() else { return false };
-    // 1. Delete selected FloatingStamp if one is active.
-    let deleted_stamp = {
-        let mut sess = state.session.lock().expect("pdf session lock");
-        if let Some((page, stamp_id)) = sess.selected_stamp {
-            sess.delete_stamp(page, stamp_id)
-        } else {
-            false
-        }
+    // 1. Delete selected non-signature objects (stamps/images) if any are active.
+    let has_selected_objects = {
+        let sess = state.session.lock().expect("pdf session lock");
+        !sess.active_selected_objects().is_empty()
     };
-    if deleted_stamp {
-        sync_live_pdf_from_session(editor, cx);
-        return true;
+    if has_selected_objects {
+        return delete_selected_objects_with_filter(
+            editor,
+            crate::engine::PdfObjectDeletionFilter::AnnotationsAndImages,
+            cx,
+        );
     }
 
     // 2. Delete dragged text selection natively from the PDF content stream.
@@ -2043,33 +2273,69 @@ fn press(editor: &mut SlideEditor, event: &MouseDownEvent, window: &mut Window, 
         return;
     }
 
-    // 1. FloatingStamp / Image object hit-test (active in MoveImage or Select mode).
-    let hit_stamp = {
+    // 1. Selectable PDF object hit-test (Stamp annotations, Raster images, Signature fields).
+    //    Supports Shift+Click multi-selection and refuses to drag/modify digital signature widgets!
+    let additive = event.modifiers.shift;
+    let hit_obj = {
         let Some(state) = editor.format_state::<State>() else { return };
         let mut sess = state.session.lock().expect("pdf session lock");
         let found = sess.hit_test_stamp(page, x, y).and_then(|sid| {
             sess.pages
                 .get(&page)
                 .and_then(|p| p.stamps.iter().find(|s| s.id == sid))
-                .map(|s| (s.id, s.offset_x_pt, s.offset_y_pt))
+                .map(|s| (s.id, s.offset_x_pt, s.offset_y_pt, s.kind.clone(), s.label.clone()))
         });
-        if let Some((stamp_id, ox, oy)) = found {
-            sess.push_undo_snapshot();
-            sess.selected_stamp = Some((page, stamp_id));
-            Some((stamp_id, ox, oy))
+        if let Some((stamp_id, ox, oy, kind, label)) = found {
+            sess.select_object(page, stamp_id, additive);
+            if !additive && kind.is_removable_image() {
+                sess.push_undo_snapshot();
+            }
+            Some((stamp_id, ox, oy, kind, label))
         } else {
-            sess.selected_stamp = None;
+            if !additive {
+                sess.clear_object_selection();
+            }
             None
         }
     };
-    if let Some((stamp_id, ox, oy)) = hit_stamp {
-        if let Some(state) = editor.format_state::<State>() {
-            let mut ui = state.ui.lock().expect("pdf ui lock");
-            ui.stamp_drag = Some((page, stamp_id, x, y, ox, oy));
-            ui.dragging = false;
+    if let Some((stamp_id, ox, oy, kind, label)) = hit_obj {
+        if kind.is_signature_field() {
+            editor.set_status(
+                format!("{label}: chữ ký số có giá trị xác thực — không thể xóa như dấu thông thường.").into(),
+                cx,
+            );
+            cx.notify();
+            return;
         }
+        if !additive && kind.is_removable_image() {
+            if let Some(state) = editor.format_state::<State>() {
+                let mut ui = state.ui.lock().expect("pdf ui lock");
+                ui.stamp_drag = Some((page, stamp_id, x, y, ox, oy));
+                ui.dragging = false;
+            }
+        }
+        editor.set_status(format!("Đã chọn: {label} ({})", kind.label_vi()).into(), cx);
         cx.notify();
         return;
+    }
+    // Flattened scanned document notice (§9): never pretend there is an independent editable layer.
+    if active_tool == PdfEditTool::MoveImage {
+        let is_flattened = editor.format_state::<State>().is_some_and(|s| {
+            s.session
+                .lock()
+                .expect("pdf session lock")
+                .pages
+                .get(&page)
+                .is_some_and(|p| p.kind == crate::engine::PageContentKind::ScannedImageOnly)
+        });
+        if is_flattened {
+            editor.set_status(
+                "Trang này là ảnh scan đã gộp lớp (flattened), không có lớp đối tượng độc lập để chọn hoặc xóa. Tài liệu gốc được giữ nguyên.".into(),
+                cx,
+            );
+            cx.notify();
+            return;
+        }
     }
 
     // 2. EraseText mode or EditText single-click / Select double-click on EditableTextBlock.

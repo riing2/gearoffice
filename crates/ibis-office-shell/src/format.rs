@@ -1016,6 +1016,12 @@ pub trait FormatEditor {
     /// a workbook's cell being edited). Nothing by default: a shape's text being edited is the shell's own to put in.
     fn enter_pending_edit(_editor: &mut SlideEditor, _cx: &mut Context<SlideEditor>) {}
 
+    /// Called immediately after `save_to` atomically writes `bytes` to `path` so a format
+    /// with its own editing session (e.g. PDF) can rebind its authoritative base bytes,
+    /// clear applied edits without duplicating mutations, and refresh its viewer cache.
+    #[cfg(not(target_family = "wasm"))]
+    fn after_save_bytes(_editor: &mut SlideEditor, _path: &std::path::Path, _bytes: &[u8]) {}
+
     /// The document's layout is made again if the model it was laid out from has changed (a document's pages).
     fn relayout_if_changed(_editor: &mut SlideEditor) {}
 
@@ -1541,6 +1547,8 @@ pub trait FormatDriver: Sync {
     fn own_edit_open(&self, _editor: &SlideEditor) -> bool;
     fn has_pending_edit(&self, _editor: &SlideEditor) -> bool;
     fn enter_pending_edit(&self, _editor: &mut SlideEditor, _cx: &mut Context<SlideEditor>);
+    #[cfg(not(target_family = "wasm"))]
+    fn after_save_bytes(&self, _editor: &mut SlideEditor, _path: &std::path::Path, _bytes: &[u8]);
     fn relayout_if_changed(&self, _editor: &mut SlideEditor);
     fn formula_edit_key(&self, _editor: &mut SlideEditor, _event: &KeyDownEvent, _window: &mut Window, _cx: &mut Context<SlideEditor>) -> bool;
     fn set_font_size(&self, _editor: &mut SlideEditor, _pt: f32, _window: &mut Window, _cx: &mut Context<SlideEditor>);
@@ -2079,6 +2087,10 @@ impl<F: FormatEditor> FormatDriver for Driver<F> {
     }
     fn enter_pending_edit(&self, _editor: &mut SlideEditor, _cx: &mut Context<SlideEditor>) {
         F::enter_pending_edit(_editor, _cx)
+    }
+    #[cfg(not(target_family = "wasm"))]
+    fn after_save_bytes(&self, _editor: &mut SlideEditor, _path: &std::path::Path, _bytes: &[u8]) {
+        F::after_save_bytes(_editor, _path, _bytes)
     }
     fn relayout_if_changed(&self, _editor: &mut SlideEditor) {
         F::relayout_if_changed(_editor)

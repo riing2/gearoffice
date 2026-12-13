@@ -233,11 +233,115 @@ pub struct StreamImageDo {
     pub page_bounds: PdfRect,
 }
 
-/// Summary of content-stream analysis for one page.
+/// Explicit structural classification of a selectable PDF page object (§6).
+/// Never infers legal meaning or stamp identity solely from image color, size, or position.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PdfObjectKind {
+    /// Independent raster image XObject in a content stream (`/Subtype /Image`).
+    RasterImage,
+    /// Explicit PDF stamp annotation in page `/Annots` (`/Subtype /Stamp`).
+    StampAnnotation,
+    /// Non-signature annotation in page `/Annots` (e.g., `/FreeText`, `/Highlight`, `/Ink`).
+    OtherAnnotation { subtype: String },
+    /// Digital signature widget (`/Subtype /Widget` with `/FT /Sig` or `/V` signature dictionary).
+    /// Distinguished from editable stamps; modifying/removing invalidates cryptographic verification.
+    DigitalSignatureField,
+    /// Form XObject invocation in a content stream (`/Subtype /Form`).
+    FormXObject,
+    /// Full-page background raster image (`>= 65%` page area on native/hybrid page).
+    PageBackgroundImage,
+    /// Flattened scanned page image with no independent editable object layers.
+    EmbeddedScanImage,
+}
+
+impl Default for PdfObjectKind {
+    fn default() -> Self {
+        Self::RasterImage
+    }
+}
+
+impl PdfObjectKind {
+    pub fn is_stamp_annotation(&self) -> bool {
+        matches!(self, Self::StampAnnotation)
+    }
+
+    pub fn is_removable_annotation(&self) -> bool {
+        matches!(self, Self::StampAnnotation | Self::OtherAnnotation { .. })
+    }
+
+    pub fn is_removable_image(&self) -> bool {
+        matches!(self, Self::RasterImage | Self::FormXObject)
+    }
+
+    pub fn is_signature_field(&self) -> bool {
+        matches!(self, Self::DigitalSignatureField)
+    }
+
+    pub fn is_flattened_or_background(&self) -> bool {
+        matches!(self, Self::PageBackgroundImage | Self::EmbeddedScanImage)
+    }
+
+    pub fn label_vi(&self) -> &'static str {
+        match self {
+            Self::RasterImage => "Hình ảnh",
+            Self::StampAnnotation => "Dấu (Stamp Annotation)",
+            Self::OtherAnnotation { .. } => "Chú thích (Annotation)",
+            Self::DigitalSignatureField => "Chữ ký số",
+            Self::FormXObject => "Đối tượng đồ họa (Form XObject)",
+            Self::PageBackgroundImage => "Ảnh nền trang",
+            Self::EmbeddedScanImage => "Ảnh scan đã gộp lớp",
+        }
+    }
+}
+
+/// Filter controlling which selected PDF object classes are deleted (§7).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PdfObjectDeletionFilter {
+    /// Delete ONLY selected stamp annotations (`/Subtype /Stamp`); preserve images & text.
+    StampsOnly,
+    /// Delete ONLY selected raster images / Form XObjects; preserve stamp annotations & text.
+    ImagesOnly,
+    /// Delete BOTH selected stamp annotations and selected raster images / Form XObjects.
+    StampsAndImages,
+    /// Delete selected editable annotations (stamp + other) and selected images.
+    AnnotationsAndImages,
+}
+
+/// Outcome report of a user-initiated PDF object deletion (§7–§10).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PdfObjectDeletionReport {
+    pub deleted_stamps: usize,
+    pub deleted_images: usize,
+    pub deleted_other_annotations: usize,
+    pub skipped_signatures: usize,
+    pub skipped_flattened_or_background: usize,
+    pub notice: Option<String>,
+}
+
+impl PdfObjectDeletionReport {
+    pub fn total_deleted(&self) -> usize {
+        self.deleted_stamps + self.deleted_images + self.deleted_other_annotations
+    }
+}
+
+/// Low-level PDF page `/Annots` entry extracted directly from the PDF object tree.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StreamAnnotationInfo {
+    pub annot_index: usize,
+    pub object_id: Option<ObjectId>,
+    pub subtype: String,
+    pub is_signature_field: bool,
+    pub page_bounds: PdfRect,
+    pub stamp_name: Option<String>,
+    pub contents: Option<String>,
+}
+
+/// Summary of content-stream and `/Annots` analysis for one page.
 #[derive(Clone, Debug, Default)]
 pub struct PageStreamInfo {
     pub text_spans: Vec<StreamTextSpan>,
     pub image_dos: Vec<StreamImageDo>,
+    pub annotations: Vec<StreamAnnotationInfo>,
     pub has_invisible_ocr_text: bool,
     pub visible_text_span_count: usize,
 }
@@ -314,10 +418,12 @@ impl EditableTextBlock {
     }
 }
 
-/// A detected independent image/stamp/signature layer on a PDF page.
+/// A detected selectable PDF object (raster image, stamp annotation, other annotation,
+/// Form XObject, or digital signature widget) on a PDF page.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FloatingStamp {
     pub id: usize,
+    pub kind: PdfObjectKind,
     pub display_cmd_indices: Vec<usize>,
     pub bounds_pt: PdfRect,
     pub offset_x_pt: f32,
@@ -330,6 +436,8 @@ pub struct FloatingStamp {
     pub xobject_name: Option<Vec<u8>>,
     pub stream_op_index: Option<usize>,
     pub source_xobject_id: Option<ObjectId>,
+    pub annot_index: Option<usize>,
+    pub annot_object_id: Option<ObjectId>,
 }
 
 impl FloatingStamp {
@@ -415,6 +523,8 @@ pub struct PdfEditSession {
     pub pages: HashMap<usize, PageEditLayer>,
     pub active_tool: PdfEditTool,
     pub selected_stamp: Option<(usize, usize)>,
+    /// Multi-object selection list `(page_index, object_id)` synchronized with `selected_stamp`.
+    pub selected_objects: Vec<(usize, usize)>,
     pub selected_text_block: Option<(usize, usize)>,
     pub protection: PdfProtectionStatus,
     pub last_diagnostics: PdfEditDiagnostics,
@@ -428,12 +538,187 @@ impl PdfEditSession {
             pages: HashMap::new(),
             active_tool: PdfEditTool::Select,
             selected_stamp: None,
+            selected_objects: Vec::new(),
             selected_text_block: None,
             protection: PdfProtectionStatus::default(),
             last_diagnostics: PdfEditDiagnostics::default(),
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
         }
+    }
+
+    /// Rebinds session state immediately after a successful atomic Save / Save As so
+    /// subsequent edits and repeated `Ctrl+S` saves do not re-apply already-saved mutations.
+    pub fn rebind_after_save(&mut self, new_protection: PdfProtectionStatus) {
+        self.pages.clear();
+        self.selected_stamp = None;
+        self.selected_objects.clear();
+        self.selected_text_block = None;
+        self.protection = new_protection;
+        self.last_diagnostics = PdfEditDiagnostics::default();
+        self.undo_stack.clear();
+        self.redo_stack.clear();
+    }
+
+    /// Selects a single PDF object or toggles it in the multi-selection set when `additive` is true.
+    pub fn select_object(&mut self, page_index: usize, object_id: usize, additive: bool) {
+        let key = (page_index, object_id);
+        if additive {
+            if let Some(pos) = self.selected_objects.iter().position(|&k| k == key) {
+                self.selected_objects.remove(pos);
+            } else {
+                self.selected_objects.push(key);
+            }
+            self.selected_stamp = self.selected_objects.last().copied();
+        } else {
+            self.selected_objects.clear();
+            self.selected_objects.push(key);
+            self.selected_stamp = Some(key);
+        }
+    }
+
+    pub fn clear_object_selection(&mut self) {
+        self.selected_objects.clear();
+        self.selected_stamp = None;
+    }
+
+    /// Returns all currently selected `(page_index, object_id)` pairs (including legacy `selected_stamp`).
+    pub fn active_selected_objects(&self) -> Vec<(usize, usize)> {
+        if !self.selected_objects.is_empty() {
+            self.selected_objects.clone()
+        } else if let Some(single) = self.selected_stamp {
+            vec![single]
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// Counts `(stamps, images, signatures)` among the currently selected objects.
+    pub fn selected_object_counts(&self) -> (usize, usize, usize) {
+        let mut stamps = 0usize;
+        let mut images = 0usize;
+        let mut signatures = 0usize;
+        for (page, id) in self.active_selected_objects() {
+            if let Some(obj) = self
+                .pages
+                .get(&page)
+                .and_then(|l| l.stamps.iter().find(|s| s.id == id && !s.deleted))
+            {
+                if obj.kind.is_stamp_annotation() {
+                    stamps += 1;
+                } else if obj.kind.is_removable_image() {
+                    images += 1;
+                } else if obj.kind.is_signature_field() {
+                    signatures += 1;
+                }
+            }
+        }
+        (stamps, images, signatures)
+    }
+
+    /// Explicitly deletes ONLY the selected objects matching `filter` in one atomic Undo step (§7–§10).
+    /// - Never deletes unselected images, text, vector graphics, or objects on other pages.
+    /// - Never deletes `DigitalSignatureField` objects (reports explicit authenticity warning).
+    /// - Never deletes `PageBackgroundImage` or `EmbeddedScanImage` (reports flattened-scan notice).
+    pub fn delete_selected_objects(
+        &mut self,
+        filter: PdfObjectDeletionFilter,
+    ) -> PdfObjectDeletionReport {
+        let targets = self.active_selected_objects();
+        let mut report = PdfObjectDeletionReport::default();
+        if targets.is_empty() {
+            return report;
+        }
+
+        // Pre-classify targets before mutating so we never push a no-op Undo snapshot.
+        let mut to_delete: Vec<(usize, usize, PdfObjectKind)> = Vec::new();
+        for (page, id) in &targets {
+            let Some(layer) = self.pages.get(page) else {
+                continue;
+            };
+            let Some(obj) = layer.stamps.iter().find(|s| s.id == *id && !s.deleted) else {
+                continue;
+            };
+            if obj.kind.is_signature_field() {
+                report.skipped_signatures += 1;
+                continue;
+            }
+            if obj.kind.is_flattened_or_background() {
+                report.skipped_flattened_or_background += 1;
+                continue;
+            }
+            let matches = match filter {
+                PdfObjectDeletionFilter::StampsOnly => obj.kind.is_stamp_annotation(),
+                PdfObjectDeletionFilter::ImagesOnly => obj.kind.is_removable_image(),
+                PdfObjectDeletionFilter::StampsAndImages => {
+                    obj.kind.is_stamp_annotation() || obj.kind.is_removable_image()
+                }
+                PdfObjectDeletionFilter::AnnotationsAndImages => {
+                    obj.kind.is_removable_annotation() || obj.kind.is_removable_image()
+                }
+            };
+            if matches {
+                to_delete.push((*page, *id, obj.kind.clone()));
+            }
+        }
+
+        if !to_delete.is_empty() {
+            self.push_undo_snapshot();
+            for (page, id, kind) in to_delete {
+                if let Some(layer) = self.pages.get_mut(&page)
+                    && let Some(obj) = layer.stamps.iter_mut().find(|s| s.id == id)
+                {
+                    obj.deleted = true;
+                    match kind {
+                        PdfObjectKind::StampAnnotation => report.deleted_stamps += 1,
+                        PdfObjectKind::RasterImage | PdfObjectKind::FormXObject => {
+                            report.deleted_images += 1
+                        }
+                        PdfObjectKind::OtherAnnotation { .. } => {
+                            report.deleted_other_annotations += 1
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            // Remove deleted items from selection, preserving any unselected/skipped ones.
+            self.selected_objects.retain(|&(p, id)| {
+                self.pages
+                    .get(&p)
+                    .and_then(|l| l.stamps.iter().find(|s| s.id == id))
+                    .is_some_and(|s| !s.deleted)
+            });
+            self.selected_stamp = self.selected_objects.last().copied();
+        }
+
+        let mut notes = Vec::new();
+        if report.skipped_signatures > 0 {
+            notes.push(format!(
+                "Đã bỏ qua {} chữ ký số để bảo toàn tính xác thực tài liệu (không tự động xóa chữ ký số).",
+                report.skipped_signatures
+            ));
+        }
+        if report.skipped_flattened_or_background > 0 {
+            notes.push(
+                "Tài liệu/ảnh nền đã gộp lớp (flattened scan), không có lớp đối tượng độc lập để xóa — giữ nguyên ảnh gốc."
+                    .to_string(),
+            );
+        }
+        if report.total_deleted() == 0 && notes.is_empty() {
+            notes.push(match filter {
+                PdfObjectDeletionFilter::StampsOnly => {
+                    "Không có dấu (Stamp Annotation) nào trong vùng đang chọn.".to_string()
+                }
+                PdfObjectDeletionFilter::ImagesOnly => {
+                    "Không có hình ảnh độc lập nào trong vùng đang chọn.".to_string()
+                }
+                _ => "Không có đối tượng hợp lệ nào để xóa trong vùng đang chọn.".to_string(),
+            });
+        }
+        if !notes.is_empty() {
+            report.notice = Some(notes.join(" "));
+        }
+        report
     }
 
     /// Record the current editable layer state on the Undo stack (call before mutating).
@@ -786,13 +1071,22 @@ impl PdfEditSession {
     }
 
     pub fn delete_stamp(&mut self, page_index: usize, stamp_id: usize) -> bool {
+        let can_delete = self
+            .pages
+            .get(&page_index)
+            .and_then(|l| l.stamps.iter().find(|s| s.id == stamp_id && !s.deleted))
+            .is_some_and(|s| !s.kind.is_signature_field() && !s.kind.is_flattened_or_background());
+        if !can_delete {
+            return false;
+        }
         self.push_undo_snapshot();
         if let Some(layer) = self.pages.get_mut(&page_index)
             && let Some(stamp) = layer.stamps.iter_mut().find(|s| s.id == stamp_id)
         {
             stamp.deleted = true;
+            self.selected_objects.retain(|&k| k != (page_index, stamp_id));
             if self.selected_stamp == Some((page_index, stamp_id)) {
-                self.selected_stamp = None;
+                self.selected_stamp = self.selected_objects.last().copied();
             }
             return true;
         }
@@ -1412,22 +1706,28 @@ fn build_block_from_spans_and_parent(
     }
 }
 
-/// Detect independent image/stamp layers on a page and link them to their PDF `Do` operators.
+/// Detect selectable PDF objects with explicit structural classification (§6):
+/// - Independent raster images from content-stream `DrawImage` / `Do` operators -> `RasterImage`
+/// - Explicit `/Annots` entries with `/Subtype /Stamp` -> `StampAnnotation`
+/// - Digital signature widgets (`/FT /Sig`) -> `DigitalSignatureField` (protected)
+/// - Other editable annotations (`/FreeText`, `/Ink`, `/Highlight`, etc.) -> `OtherAnnotation`
+/// Never classifies an arbitrary raster image as a legal stamp based on size or color!
 fn detect_floating_stamps(
     scene: &PageScene,
     stream_info: &PageStreamInfo,
 ) -> Vec<FloatingStamp> {
     let (page_w, page_h) = scene.info.render_dimensions();
     let page_area = (page_w * page_h).max(1.0);
-    let mut stamps = Vec::new();
+    let mut objects = Vec::new();
     let mut next_id = 0usize;
+    let mut image_num = 0usize;
 
+    // 1. Content-stream independent raster images (excluding full-page background/scans & 1px spacers).
     for (idx, cmd) in scene.display_list.iter().enumerate() {
         if let DisplayCmd::DrawImage { bounds, .. } = cmd {
             let w = bounds.width();
             let h = bounds.height();
             let area = w * h;
-            // Exclude full-page background scans (> 65% of page area) and 1px spacers.
             if area / page_area >= 0.65 || w < 8.0 || h < 8.0 {
                 continue;
             }
@@ -1435,8 +1735,10 @@ fn detect_floating_stamps(
                 .image_dos
                 .iter()
                 .find(|d| rects_overlap_significantly(d.page_bounds, *bounds));
-            stamps.push(FloatingStamp {
+            image_num += 1;
+            objects.push(FloatingStamp {
                 id: next_id,
+                kind: PdfObjectKind::RasterImage,
                 display_cmd_indices: vec![idx],
                 bounds_pt: *bounds,
                 offset_x_pt: 0.0,
@@ -1444,16 +1746,78 @@ fn detect_floating_stamps(
                 scale_x: 1.0,
                 scale_y: 1.0,
                 rotation_deg: 0.0,
-                label: format!("Hình ảnh #{}", next_id + 1),
+                label: format!("Hình ảnh #{image_num}"),
                 deleted: false,
                 xobject_name: matched_do.map(|d| d.resource_name.clone()),
                 stream_op_index: matched_do.map(|d| d.op_index),
                 source_xobject_id: matched_do.and_then(|d| d.source_xobject_id),
+                annot_index: None,
+                annot_object_id: None,
             });
             next_id += 1;
         }
     }
-    stamps
+
+    // 2. Explicit PDF `/Annots` entries (Stamp annotations, Digital Signature widgets, Other annotations).
+    let mut stamp_num = 0usize;
+    let mut sig_num = 0usize;
+    let mut annot_num = 0usize;
+    for annot in &stream_info.annotations {
+        if annot.page_bounds.width() < 2.0 || annot.page_bounds.height() < 2.0 {
+            continue;
+        }
+        let (kind, label) = if annot.is_signature_field {
+            sig_num += 1;
+            (
+                PdfObjectKind::DigitalSignatureField,
+                format!("Chữ ký số #{sig_num}"),
+            )
+        } else if annot.subtype.eq_ignore_ascii_case("Stamp") {
+            stamp_num += 1;
+            let suffix = annot
+                .stamp_name
+                .as_deref()
+                .map(|n| format!(" ({n})"))
+                .unwrap_or_default();
+            (
+                PdfObjectKind::StampAnnotation,
+                format!("Dấu #{stamp_num}{suffix}"),
+            )
+        } else if annot.subtype.eq_ignore_ascii_case("Link")
+            || annot.subtype.eq_ignore_ascii_case("Popup")
+        {
+            continue;
+        } else {
+            annot_num += 1;
+            (
+                PdfObjectKind::OtherAnnotation {
+                    subtype: annot.subtype.clone(),
+                },
+                format!("Chú thích {} #{annot_num}", annot.subtype),
+            )
+        };
+        objects.push(FloatingStamp {
+            id: next_id,
+            kind,
+            display_cmd_indices: Vec::new(),
+            bounds_pt: annot.page_bounds,
+            offset_x_pt: 0.0,
+            offset_y_pt: 0.0,
+            scale_x: 1.0,
+            scale_y: 1.0,
+            rotation_deg: 0.0,
+            label,
+            deleted: false,
+            xobject_name: None,
+            stream_op_index: None,
+            source_xobject_id: None,
+            annot_index: Some(annot.annot_index),
+            annot_object_id: annot.object_id,
+        });
+        next_id += 1;
+    }
+
+    objects
 }
 
 fn containing_cell_index(rect: PdfRect, cells: &[PdfRect]) -> Option<usize> {

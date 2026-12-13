@@ -24,7 +24,8 @@ use miniz_oxide::deflate::compress_to_vec_zlib;
 use crate::engine::{
     AddedImageObject, AddedShapeObject, EditableTextBlock, FloatingStamp, PageEditLayer,
     PageStreamInfo, PdfEditDiagnostics, PdfEditSession, PdfEditWarning, PdfProtectionStatus,
-    PdfShapeKind, PdfTextAlign, StreamImageDo, StreamTextSpan, rects_overlap_significantly,
+    PdfShapeKind, PdfTextAlign, StreamAnnotationInfo, StreamImageDo, StreamTextSpan,
+    rects_overlap_significantly,
 };
 use crate::font_fidelity::{
     DecodedGlyph, EncodedPdfString, FontEmbedCache, PdfFontInfo, parse_base_font_name,
@@ -111,7 +112,84 @@ pub fn extract_page_stream_info(
         &mut visited_xobjs,
         &mut info,
     )?;
+    extract_page_annotations(container, page_info, &page_dict, &mut info.annotations);
     Ok(info)
+}
+
+/// Extract page `/Annots` entries with exact structural classification (`/Subtype /Stamp`,
+/// digital signature widgets `/FT /Sig`, and other annotations) in page render coordinates (§6).
+fn extract_page_annotations(
+    container: &mut PdfContainer,
+    page_info: &PageInfo,
+    page_dict: &CosDict,
+    out: &mut Vec<StreamAnnotationInfo>,
+) {
+    let Some(annots_obj) = page_dict.get(b"Annots").cloned() else {
+        return;
+    };
+    let Ok(CosObj::Array(annots)) = container.deref(&annots_obj) else {
+        return;
+    };
+    for (idx, item) in annots.iter().enumerate() {
+        let obj_id = item.as_ref();
+        let Ok(CosObj::Dict(dict)) = container.deref(item) else {
+            continue;
+        };
+        let subtype = dict
+            .get_name(b"Subtype")
+            .map(|n| String::from_utf8_lossy(n).into_owned())
+            .unwrap_or_default();
+        if subtype.is_empty() {
+            continue;
+        }
+        let is_signature_field = dict.get_name(b"FT") == Some(b"Sig")
+            || (subtype.eq_ignore_ascii_case("Widget")
+                && dict.get(b"V").is_some_and(|v| {
+                    container
+                        .deref(v)
+                        .ok()
+                        .and_then(|o| o.as_dict().and_then(|d| d.get_name(b"Type")).map(|t| t == b"Sig"))
+                        .unwrap_or(false)
+                }));
+        let Some(rect_arr) = dict.get_array(b"Rect") else {
+            continue;
+        };
+        if rect_arr.len() < 4 {
+            continue;
+        }
+        let rx0 = rect_arr[0].as_f64().unwrap_or(0.0) as f32;
+        let ry0 = rect_arr[1].as_f64().unwrap_or(0.0) as f32;
+        let rx1 = rect_arr[2].as_f64().unwrap_or(0.0) as f32;
+        let ry1 = rect_arr[3].as_f64().unwrap_or(0.0) as f32;
+        let corners = [(rx0, ry0), (rx1, ry0), (rx0, ry1), (rx1, ry1)];
+        let mut x0 = f32::INFINITY;
+        let mut y0 = f32::INFINITY;
+        let mut x1 = f32::NEG_INFINITY;
+        let mut y1 = f32::NEG_INFINITY;
+        for (ux, uy) in corners {
+            let (px, py) = page_info.user_to_page_point(ux, uy);
+            x0 = x0.min(px);
+            y0 = y0.min(py);
+            x1 = x1.max(px);
+            y1 = y1.max(py);
+        }
+        let stamp_name = dict
+            .get_name(b"Name")
+            .map(|n| String::from_utf8_lossy(n).into_owned());
+        let contents = dict.get(b"Contents").and_then(|c| match c {
+            CosObj::Str(s) => Some(String::from_utf8_lossy(s.as_bytes()).into_owned()),
+            _ => None,
+        });
+        out.push(StreamAnnotationInfo {
+            annot_index: idx,
+            object_id: obj_id,
+            subtype,
+            is_signature_field,
+            page_bounds: PdfRect { x0, y0, x1, y1 },
+            stamp_name,
+            contents,
+        });
+    }
 }
 
 /// Apply all edits in `session` to `original_bytes` using [`PdfSavePolicy::Strict`].
@@ -1250,7 +1328,23 @@ fn apply_page_layer_edits(
     let modified_stamps: Vec<&FloatingStamp> = layer
         .stamps
         .iter()
-        .filter(|s| s.is_modified())
+        .filter(|s| {
+            s.is_modified()
+                && s.annot_index.is_none()
+                && s.annot_object_id.is_none()
+                && !s.kind.is_signature_field()
+                && !s.kind.is_flattened_or_background()
+        })
+        .collect();
+
+    let deleted_annotations: Vec<&FloatingStamp> = layer
+        .stamps
+        .iter()
+        .filter(|s| {
+            s.deleted
+                && (s.annot_index.is_some() || s.annot_object_id.is_some())
+                && !s.kind.is_signature_field()
+        })
         .collect();
 
     let added_images: Vec<&AddedImageObject> = layer
@@ -1413,7 +1507,15 @@ fn apply_page_layer_edits(
         page_stream_changed = true;
     }
 
-    if !page_stream_changed && !xobj_changed && page_new_xobjects.is_empty() {
+    // 7. Surgically remove ONLY user-selected editable `/Annots` entries (e.g. Stamp annotations),
+    //    preserving all unselected annotations, signature fields, images, text, and other pages (§7–§8).
+    let annots_changed = if !deleted_annotations.is_empty() {
+        remove_selected_page_annotations(container, &mut page_dict, &deleted_annotations)?
+    } else {
+        false
+    };
+
+    if !page_stream_changed && !xobj_changed && !annots_changed && page_new_xobjects.is_empty() {
         return Ok(false);
     }
 
@@ -2404,8 +2506,11 @@ fn match_stamp_do<'a>(
     ctm: [f64; 6],
     stamps: &[&'a FloatingStamp],
 ) -> Option<&'a FloatingStamp> {
-    // Exact op_index match first.
+    // Exact op_index match first (never match `/Annots` objects against content-stream `Do` ops!).
     for &s in stamps {
+        if s.annot_index.is_some() || s.annot_object_id.is_some() {
+            continue;
+        }
         if s.source_xobject_id == source_xobject_id && s.stream_op_index == Some(op_idx) {
             return Some(s);
         }
@@ -2426,9 +2531,55 @@ fn match_stamp_do<'a>(
     }
     let bounds = PdfRect { x0, y0, x1, y1 };
     stamps.iter().copied().find(|s| {
-        s.xobject_name.as_deref().is_none_or(|n| n == xname)
+        s.annot_index.is_none()
+            && s.annot_object_id.is_none()
+            && s.xobject_name.as_deref().is_none_or(|n| n == xname)
             && rects_overlap_significantly(s.bounds_pt, bounds)
     })
+}
+
+/// Surgically removes ONLY the selected non-signature annotations from a page's `/Annots` array (§7–§8).
+/// Leaves all unrelated annotations, signature widgets, images, text, and other pages intact.
+fn remove_selected_page_annotations(
+    container: &mut PdfContainer,
+    page_dict: &mut CosDict,
+    deleted: &[&FloatingStamp],
+) -> Result<bool> {
+    let Some(annots_obj) = page_dict.get(b"Annots").cloned() else {
+        return Ok(false);
+    };
+    let annots_ref_id = annots_obj.as_ref();
+    let Ok(CosObj::Array(annots)) = container.deref(&annots_obj) else {
+        return Ok(false);
+    };
+    let target_ids: HashSet<ObjectId> = deleted.iter().filter_map(|s| s.annot_object_id).collect();
+    let target_indices: HashSet<usize> = deleted.iter().filter_map(|s| s.annot_index).collect();
+    let mut kept = Vec::with_capacity(annots.len());
+    let mut removed_any = false;
+    for (idx, item) in annots.into_iter().enumerate() {
+        let is_sig = container
+            .deref(&item)
+            .ok()
+            .and_then(|o| o.as_dict().map(|d| d.get_name(b"FT") == Some(b"Sig")))
+            .unwrap_or(false);
+        let matched = !is_sig
+            && (item.as_ref().is_some_and(|id| target_ids.contains(&id))
+                || target_indices.contains(&idx));
+        if matched {
+            removed_any = true;
+        } else {
+            kept.push(item);
+        }
+    }
+    if !removed_any {
+        return Ok(false);
+    }
+    if let Some(aid) = annots_ref_id {
+        container.set_object(aid, CosObj::Array(kept));
+    } else {
+        page_dict.set(b"Annots".to_vec(), CosObj::Array(kept));
+    }
+    Ok(true)
 }
 
 /// Compute local `delta_cm` applied right before `Do` so `concat_row(delta_cm, ctm)` moves,

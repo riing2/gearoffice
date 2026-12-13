@@ -337,21 +337,22 @@ impl SlideEditor {
         if self.is_modify_locked() && self.path.as_deref().is_some_and(|own| same_file(own, &path)) {
             return Err(crate::i18n::text("file.modify-locked-no-overwrite").to_string());
         }
-        // GearPDF Native 1.0 Transactional Save / Save As path (§5):
-        // Validates source identity, page tree, references, xref, and parseability before atomic replace.
-        // Preserves original file & unsaved edits on failure; rebinds session for repeated saves on success.
+        // GearPDF Native 2.1 Single Authoritative Session Guard (§3 & §4):
+        // NEVER let an unedited `native_pdf_session` hijack Save or Save As when the active UI
+        // editing session (`ibis-office-pdf` State::session) holds pending edits!
+        // Only serialize through `native_pdf_session` when `native_pdf_session` itself is the
+        // authoritative dirty session AND the UI format session has no pending edits.
         if let Some(pdf_rt_arc) = self.native_pdf_session.clone() {
             let is_pdf = path
                 .extension()
                 .and_then(|e| e.to_str())
                 .is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
-            if is_pdf {
+            let ui_has_pdf_edits = crate::format::with_format!(self, has_pending_edit(self));
+            if is_pdf && !ui_has_pdf_edits {
                 let mut rt = pdf_rt_arc
                     .lock()
                     .map_err(|_| "NativePdfRuntime lock poisoned".to_string())?;
-                if rt.session.is_dirty()
-                    || self.path.as_deref().is_some_and(|p| p != path.as_path())
-                {
+                if rt.session.is_dirty() {
                     rt.session.save_transactional(Some(&path)).map_err(|e| {
                         crate::i18n::format(
                             "file.cannot-write",
@@ -361,6 +362,12 @@ impl SlideEditor {
                     rt.viewer.cache.clear();
                     drop(rt);
 
+                    if let Ok(saved_bytes) = std::fs::read(&path) {
+                        crate::format::with_format!(self, after_save_bytes(self, &path, &saved_bytes));
+                        self.watch.known = crate::file_watch::DiskStamp::after_write(&path, &saved_bytes);
+                    } else {
+                        self.watch.known = crate::file_watch::DiskStamp::stat(&path);
+                    }
                     let name: SharedString = path
                         .file_name()
                         .map(|n| n.to_string_lossy().into_owned())
@@ -371,7 +378,6 @@ impl SlideEditor {
                     self.recent_files = crate::recent_files::add(&path);
                     self.set_file_path(Some(path.clone()));
                     self.opened_from_legacy = false;
-                    self.watch.known = crate::file_watch::DiskStamp::stat(&path);
                     self.watch.asked = None;
                     self.document.mark_clean();
                     self.last_autorecover_ms = crate::clock::unix_millis();
@@ -516,8 +522,11 @@ impl SlideEditor {
             }
         }
         // The format's own package, or what the format writes under this extension (a workbook saved as .csv is the sheet shown, as
-        // Excel's 「CSV UTF-8」).
-        let (bytes, may_protect) = match crate::format::with_format!(self, bytes_for_path(self, &path, &source, false)) {
+        // Excel's 「CSV UTF-8」). For PDF Save As to a different path, pass `copy = true` so signed PDFs can save an unsigned copy
+        // without altering the original signed file on disk.
+        let is_pdf_save_as = self.kind() == ibis_formats::Kind::Pdf
+            && self.path.as_deref().is_none_or(|own| !same_file(own, &path));
+        let (bytes, may_protect) = match crate::format::with_format!(self, bytes_for_path(self, &path, &source, is_pdf_save_as)) {
             Some(other) => {
                 let other = other?;
                 if let Some(note) = other.note {
@@ -530,17 +539,27 @@ impl SlideEditor {
         // A signed file that was edited (or is written as another kind of file): written without the signatures, as Office does.
         let other_kind = self.path.as_deref().and_then(|own| own.extension()).map(|e| e.to_ascii_lowercase()) != path.extension().map(|e| e.to_ascii_lowercase());
         let (bytes, signatures_removed) = self.without_signatures(bytes, other_kind);
-        // Pre-write OOXML structural validation gate: never overwrite the original file if validation fails.
+        // Pre-write structural validation gate: never overwrite the original file if validation fails.
         if is_ooxml_save_extension(&path) {
             ibis_formats::validate_ooxml_bytes(&bytes).map_err(|e| e.to_string())?;
+        } else if path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("pdf")) {
+            validate_pdf_bytes_before_write(&bytes)?;
         }
         // 常にバックアップ コピーを作成する: what the file is now is kept, where the format has the option.
         crate::format::with_format!(self, backup_before_write(self, &path));
         let was_docm = self.is_open_docm();
         let saved_as_docx = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("docx"));
+        let saved_as_pdf = path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
         // Protected with the password the file has (パスワードを使用して暗号化).
         let written_bytes = if let (Some(password), true) = (&self.protection_password, may_protect) { protect(&bytes, password)? } else { bytes.clone() };
         write_replacing(&path, &written_bytes).map_err(|e| crate::i18n::format("file.cannot-write", &[("path", &path.display()), ("error", &e)]))?;
+        // Rebind format-owned authoritative editing sessions (e.g. PDF) immediately after atomic replace
+        // so repeated Ctrl+S and subsequent edits operate cleanly on the newly saved bytes.
+        crate::format::with_format!(self, after_save_bytes(self, &path, &written_bytes));
+        if saved_as_pdf {
+            self.native_pdf_session = crate::native_pdf::open_native_pdf_session_if_supported(&path)
+                .map(|rt| std::sync::Arc::new(std::sync::Mutex::new(rt)));
+        }
         // When a `.docm` was converted and saved as `.docx`, refresh `self.source` to the clean `.docx` package
         // so subsequent Save presses write straight to the new `.docx` without re-triggering conversion.
         if was_docm && saved_as_docx {
@@ -600,6 +619,20 @@ pub(crate) fn protect(package: &[u8], password: &str) -> Result<Vec<u8>, String>
         return Err(crate::i18n::text("_shell.passwords-cannot-be-set-in-this-environment").to_string());
     }
     Ok(encrypted)
+}
+
+/// Pre-write PDF structural validation gate (§5): refuses to overwrite original file if output
+/// lacks a valid `%PDF-` header, `%%EOF` marker, or fails basic container integrity checks.
+#[cfg(not(target_family = "wasm"))]
+fn validate_pdf_bytes_before_write(bytes: &[u8]) -> Result<(), String> {
+    if bytes.len() < 16 || !bytes.windows(5).take(1024).any(|w| w == b"%PDF-") {
+        return Err("PDF validation failed: missing %PDF- header".to_string());
+    }
+    let tail_start = bytes.len().saturating_sub(2048);
+    if !bytes[tail_start..].windows(5).any(|w| w == b"%%EOF") {
+        return Err("PDF validation failed: missing %%EOF trailer marker".to_string());
+    }
+    Ok(())
 }
 
 /// Whether `path` has a standard OOXML package extension subject to pre-write OPC validation.

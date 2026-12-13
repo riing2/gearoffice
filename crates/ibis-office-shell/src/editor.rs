@@ -2152,6 +2152,12 @@ impl SlideEditor {
         self.document.presentation()
     }
 
+    /// Rebinds the authoritative PDF source bytes after a successful atomic Save / Save As
+    /// so subsequent edits and repeated `Ctrl+S` saves operate on the newly written file.
+    pub fn rebind_pdf_bytes(&mut self, bytes: Vec<u8>) {
+        self.document.presentation_mut().pdf_bytes = Some(std::sync::Arc::from(bytes));
+    }
+
     pub fn slide(&self) -> &Slide {
         self.presentation()
             .slide(self.current_slide)
