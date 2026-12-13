@@ -10,6 +10,7 @@ publish.workspace = true
 base64 = "0.22"
 flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
 gear-core.workspace = true
+gear-ooxml.workspace = true
 ibis-calc.workspace = true
 ibis-doc-model.workspace = true
 j2k-rs.workspace = true

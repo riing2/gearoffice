@@ -2983,6 +2983,15 @@ name = "gear-core"
 version = "0.8.0"
 
 [[package]]
+name = "gear-ooxml"
+version = "0.8.0"
+dependencies = [
+ "crc32fast",
+ "flate2",
+ "gear-core",
+]
+
+[[package]]
 name = "generator"
 version = "0.8.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4345,6 +4354,7 @@ dependencies = [
  "encoding_rs",
  "flate2",
  "gear-core",
+ "gear-ooxml",
  "ibis-calc",
  "ibis-doc-model",
  "ibis-odf",

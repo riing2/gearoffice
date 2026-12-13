@@ -1,0 +1,11 @@
+[package]
+name = "gear-ooxml"
+description = "Independent native Office Open XML (OPC / ZIP / Streaming XML / Lossless Save) engine for GearOffice."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+crc32fast = "1.5"
+flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
+gear-core.workspace = true

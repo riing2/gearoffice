@@ -1,55 +1,42 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (c) GearOffice contributors.
-//! GearSheet 2.2 — True Streaming Lossless OOXML Worksheet Patch Engine.
+//! GearOOXML 1.0 / GearSheet 2.2 — True Streaming Namespace-Aware Lossless Worksheet Patch Engine.
 //!
-//! Provenance: VERIFIED INDEPENDENT (authored from ECMA-376 Part 1 §18.3.1
-//! SpreadsheetML specification using [`crate::xml_stream::XmlStreamReader`]).
-//!
-//! Replaces full worksheet XML regeneration with an event-level streaming XML
-//! patcher: every untouched XML element (`<sheetPr>`, `<sheetViews>`, freeze panes,
-//! `<cols>`, `<row>` height/hidden attributes, `<mergeCells>`, `<conditionalFormatting>`,
-//! `<dataValidations>`, `<autoFilter>`, `<hyperlinks>`, `<pageMargins>`, `<pageSetup>`,
-//! `<drawing>`, `<tableParts>`, `<sheetProtection>`, `<extLst>`, unknown namespaces,
-//! comments, and untouched cells) is copied **byte-for-byte verbatim** through bounded buffers.
+//! Powered by `gear_ooxml::xml::XmlStreamReader` (full namespace URI resolution: prevents
+//! `<gv:row>` extension collisions with SpreadsheetML `<row>` / `<c>`!).
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, Write};
 
-use crate::Error;
-use crate::xml_stream::{
-    XmlEvent, XmlStreamReader, escape_xml_attr, escape_xml_text, local_name_str, tag_prefix_str,
+use gear_ooxml::{
+    XmlEvent, XmlStreamReader, escape_xml_attr, escape_xml_text, is_spreadsheetml_ns,
+    local_name_str, tag_prefix_str,
 };
+
+use crate::Error;
 
 /// Exact OOXML cell value types preserved without silent coercion (GearSheet 2.2 §18).
 #[derive(Clone, Debug, PartialEq)]
 pub enum CellPatchValue {
-    /// Numeric value (`<v>123.45</v>`, no `t` attribute).
     Numeric(String),
-    /// Inline string (`t="inlineStr"`, preserves leading zeros like CCCD `"001095012345"` and Vietnamese UTF-8).
     InlineString(String),
-    /// Existing shared string index (`t="s"`).
     SharedStringIndex(u32),
-    /// Boolean (`t="b"`, `<v>0</v>` or `<v>1</v>`).
     Boolean(bool),
-    /// Excel error (`t="e"`, e.g. `#DIV/0!`, `#N/A`, `#REF!`).
     Error(String),
-    /// Formula with optional cached value (`<f>...</f>` + optional `<v>...</v>`).
     Formula {
         formula: String,
         cached_value: Option<String>,
         cached_is_string: bool,
     },
-    /// Clear cell contents while keeping cell style if present.
     Clear,
 }
 
-/// Typed mutation operation for a worksheet cell (Level 1 & Level 2 safe mutations, §17).
+/// Typed mutation operation for a worksheet cell (Level 1 & Level 2 safe mutations).
 #[derive(Clone, Debug, PartialEq)]
 pub struct CellPatch {
     pub row: u32,
     pub col: u32,
     pub value: CellPatchValue,
-    /// `Some(idx)` overrides `s="..."`; `None` preserves the existing cell's `s="..."` attribute!
     pub style_override: Option<u32>,
 }
 
@@ -118,7 +105,7 @@ fn prefixed(prefix: Option<&str>, local: &str) -> String {
     }
 }
 
-fn write_patched_cell<W: Write>(
+fn write_patched_cell<W: Write + ?Sized>(
     out: &mut W,
     prefix: Option<&str>,
     patch: &CellPatch,
@@ -204,7 +191,7 @@ fn write_patched_cell<W: Write>(
         .map_err(|e| Error::new(format!("XML patch write error: {e}")))
 }
 
-fn write_new_row<W: Write>(
+fn write_new_row<W: Write + ?Sized>(
     out: &mut W,
     prefix: Option<&str>,
     row: u32,
@@ -222,11 +209,13 @@ fn write_new_row<W: Write>(
         .map_err(|e| Error::new(format!("XML patch write error: {e}")))
 }
 
-/// Streams `input` worksheet XML through [`XmlStreamReader`], applying ONLY `change_set`
-/// cell mutations while writing every untouched XML structure **byte-for-byte verbatim**!
-pub fn patch_worksheet_xml_streaming<R: BufRead, W: Write>(
+/// Streams `input` worksheet XML through `gear_ooxml::XmlStreamReader` directly to `output`
+/// (which may be a `DeflateEncoder` inside `StreamingPackageWriter` — ZERO full XML buffer!),
+/// verifying SpreadsheetML namespace URI so vendor extensions with local name `row`/`c` are
+/// never touched!
+pub fn patch_worksheet_xml_streaming<R: BufRead, W: Write + ?Sized>(
     input: R,
-    mut output: W,
+    output: &mut W,
     change_set: &WorksheetChangeSet,
 ) -> Result<WorksheetPatchStats, Error> {
     let mut reader = XmlStreamReader::new(input);
@@ -246,7 +235,9 @@ pub fn patch_worksheet_xml_streaming<R: BufRead, W: Write>(
     let mut skip_cell_depth: usize = 0;
 
     loop {
-        let event = reader.next_event()?;
+        let event = reader
+            .next_event()
+            .map_err(|e| Error::new(e.to_string()))?;
         match event {
             XmlEvent::Eof => break,
             ev if skip_cell_depth > 0 => {
@@ -259,9 +250,12 @@ pub fn patch_worksheet_xml_streaming<R: BufRead, W: Write>(
             }
             XmlEvent::Empty {
                 ref qname,
+                ref namespace_uri,
                 ref raw,
                 ..
-            } if local_name_str(qname) == "sheetData" => {
+            } if is_spreadsheetml_ns(namespace_uri.as_deref())
+                && local_name_str(qname) == "sheetData" =>
+            {
                 if pending_by_row.is_empty() {
                     output.write_all(raw).map_err(|e| Error::new(e.to_string()))?;
                     stats.passthrough_events += 1;
@@ -275,7 +269,7 @@ pub fn patch_worksheet_xml_streaming<R: BufRead, W: Write>(
                         let list: Vec<&CellPatch> = cols.into_values().collect();
                         stats.cells_inserted += list.len();
                         stats.rows_inserted += 1;
-                        write_new_row(&mut output, pfx.as_deref(), r, &list)?;
+                        write_new_row(output, pfx.as_deref(), r, &list)?;
                     }
                     let close_tag = format!("</{qname}>");
                     output
@@ -285,9 +279,12 @@ pub fn patch_worksheet_xml_streaming<R: BufRead, W: Write>(
             }
             XmlEvent::Start {
                 ref qname,
+                ref namespace_uri,
                 ref raw,
                 ..
-            } if local_name_str(qname) == "sheetData" => {
+            } if is_spreadsheetml_ns(namespace_uri.as_deref())
+                && local_name_str(qname) == "sheetData" =>
+            {
                 in_sheet_data = true;
                 sheet_prefix = tag_prefix_str(qname).map(str::to_string);
                 output.write_all(raw).map_err(|e| Error::new(e.to_string()))?;
@@ -295,13 +292,17 @@ pub fn patch_worksheet_xml_streaming<R: BufRead, W: Write>(
             }
             XmlEvent::End {
                 ref qname,
+                ref namespace_uri,
                 ref raw,
-            } if in_sheet_data && local_name_str(qname) == "sheetData" => {
+            } if in_sheet_data
+                && is_spreadsheetml_ns(namespace_uri.as_deref())
+                && local_name_str(qname) == "sheetData" =>
+            {
                 for (r, cols) in std::mem::take(&mut pending_by_row) {
                     let list: Vec<&CellPatch> = cols.into_values().collect();
                     stats.cells_inserted += list.len();
                     stats.rows_inserted += 1;
-                    write_new_row(&mut output, sheet_prefix.as_deref(), r, &list)?;
+                    write_new_row(output, sheet_prefix.as_deref(), r, &list)?;
                 }
                 in_sheet_data = false;
                 output.write_all(raw).map_err(|e| Error::new(e.to_string()))?;
@@ -309,9 +310,13 @@ pub fn patch_worksheet_xml_streaming<R: BufRead, W: Write>(
             }
             XmlEvent::Start {
                 ref qname,
+                ref namespace_uri,
                 ref attrs,
                 ref raw,
-            } if in_sheet_data && local_name_str(qname) == "row" => {
+            } if in_sheet_data
+                && is_spreadsheetml_ns(namespace_uri.as_deref())
+                && local_name_str(qname) == "row" =>
+            {
                 let row_idx = attrs
                     .iter()
                     .find(|a| a.name == "r")
@@ -325,7 +330,7 @@ pub fn patch_worksheet_xml_streaming<R: BufRead, W: Write>(
                             let list: Vec<&CellPatch> = cols.into_values().collect();
                             stats.cells_inserted += list.len();
                             stats.rows_inserted += 1;
-                            write_new_row(&mut output, sheet_prefix.as_deref(), er, &list)?;
+                            write_new_row(output, sheet_prefix.as_deref(), er, &list)?;
                         }
                     }
                 }
@@ -335,12 +340,16 @@ pub fn patch_worksheet_xml_streaming<R: BufRead, W: Write>(
             }
             XmlEvent::End {
                 ref qname,
+                ref namespace_uri,
                 ref raw,
-            } if in_sheet_data && local_name_str(qname) == "row" => {
+            } if in_sheet_data
+                && is_spreadsheetml_ns(namespace_uri.as_deref())
+                && local_name_str(qname) == "row" =>
+            {
                 if let Some(r) = current_row.take() {
                     if let Some(cols) = pending_by_row.remove(&r) {
                         for patch in cols.into_values() {
-                            write_patched_cell(&mut output, sheet_prefix.as_deref(), patch, None)?;
+                            write_patched_cell(output, sheet_prefix.as_deref(), patch, None)?;
                             stats.cells_inserted += 1;
                         }
                     }
@@ -350,14 +359,20 @@ pub fn patch_worksheet_xml_streaming<R: BufRead, W: Write>(
             }
             XmlEvent::Start {
                 ref qname,
+                ref namespace_uri,
                 ref attrs,
                 ref raw,
             }
             | XmlEvent::Empty {
                 ref qname,
+                ref namespace_uri,
                 ref attrs,
                 ref raw,
-            } if in_sheet_data && current_row.is_some() && local_name_str(qname) == "c" => {
+            } if in_sheet_data
+                && current_row.is_some()
+                && is_spreadsheetml_ns(namespace_uri.as_deref())
+                && local_name_str(qname) == "c" =>
+            {
                 let is_empty_elem = matches!(event, XmlEvent::Empty { .. });
                 let r_num = current_row.unwrap();
                 let cell_col = attrs
@@ -375,13 +390,13 @@ pub fn patch_worksheet_xml_streaming<R: BufRead, W: Write>(
                             row_map.range(..col).map(|(&c, _)| c).collect();
                         for ec in earlier_cols {
                             if let Some(p) = row_map.remove(&ec) {
-                                write_patched_cell(&mut output, sheet_prefix.as_deref(), p, None)?;
+                                write_patched_cell(output, sheet_prefix.as_deref(), p, None)?;
                                 stats.cells_inserted += 1;
                             }
                         }
                         if let Some(patch) = row_map.remove(&col) {
                             write_patched_cell(
-                                &mut output,
+                                output,
                                 sheet_prefix.as_deref(),
                                 patch,
                                 orig_style,
