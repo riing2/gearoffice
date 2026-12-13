@@ -58,6 +58,7 @@ fn test_word_justify_never_stretches_last_line_and_respects_nbsp() {
             x_offset_emu: Emu::ZERO,
             y_offset_emu: Emu::ZERO,
             pen_x_emu: Emu(pen),
+            is_missing: false,
         });
         pen += 100_000;
     }
@@ -70,6 +71,7 @@ fn test_word_justify_never_stretches_last_line_and_respects_nbsp() {
         total_advance_emu: Emu(pen),
         line_metrics: None,
         substitutions: Vec::new(),
+        warnings: Vec::new(),
     };
     let lines = break_shaped_run_into_lines(
         &run,
@@ -105,6 +107,7 @@ fn test_bounded_cache_and_incremental_paragraph_invalidation() {
         total_advance_emu: Emu::ZERO,
         line_metrics: None,
         substitutions: Vec::new(),
+        warnings: Vec::new(),
     });
     let mk = |pid: StableNodeId, t: &str| ShapedRunKey {
         paragraph_id: Some(pid),

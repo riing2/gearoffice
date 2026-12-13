@@ -61,3 +61,15 @@
 ## Alternative Accelerated Commercial Path
 
 If immediate proprietary distribution is required before completing Stages 4–9 (which represent a multi-quarter clean-room engineering effort for full Office parity), **ibis inc.** explicitly offers a paid **Commercial License** (`COMMERCIAL-LICENSE.md`) covering all `ibis inc.` copyrights, while all 649 third-party crates and 9 `forks/gpui-*` crates are already commercially compatible (`MIT`/`Apache-2.0`/`BSD`/`OFL-1.1`/`MPL-2.0`).
+
+
+---
+
+## Independence Roadmap Update — Word Engine Track (2026-12-13)
+
+- [x] `gear-writer-model` 1.0 (flow-based Word model) — implemented (`INDEPENDENT`)
+- [x] `gear-writer-formats` 1.1 (OPC reader + run-aware transactional lossless writer) — implemented (`NOT VERIFIED`)
+- [x] `gear-typography` 1.1 (lazy OS fonts, OpenType metrics, HarfRust shaping, Vietnamese NFC/NFD, UAX #14 O(N) multi-run line breaking) — implemented (`NOT VERIFIED`)
+- [x] `gear-layout` 1.0 (UI-agnostic geometry, paragraph/line/section/table layout, flow pagination, hit-testing, incremental relayout, bounded page cache) — implemented (`NOT VERIFIED`)
+- [ ] `GearRender` 1.0 (GPU/GPUI renderer consuming `LayoutSnapshot` directly with zero dual-metrics)
+- [ ] Native `GearWriter` interactive editor cutover (retiring `ibis-office-docx` once MS Word Compatibility Lab passes)

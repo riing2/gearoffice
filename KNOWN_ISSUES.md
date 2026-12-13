@@ -38,3 +38,12 @@ Tài liệu liệt kê trung thực các giới hạn kỹ thuật hiện tại 
 - Trên Windows, stack mặc định của thread test Rust debug là 1 MB; các thao tác `FlowCommand` phức tạp trên Word cần thread stack 8 MB (khớp cấu hình `/STACK:8388608` của `crates/ibis-office-app/build.rs` cho `GearOffice.exe`). Các bài test Word trong `ai_agent_suite.rs`, `upgrade_suite.rs` và `ai_regression_suite.rs` đã cấu hình tường minh thread stack 8 MB để chạy ổn định.
 - Thay đổi phía proxy (`server/src/services/ai.service.js`, `server/src/routes/chat.routes.js`) đã được nâng cấp và kiểm thử 15/15 PASS cục bộ, hỗ trợ truyền mảng `messages` đa lượt và `runtimeContext` thẳng vào `systemInstruction` của DeepSeek; cần triển khai bản `server/` mới lên máy chủ `https://api.2gear.me` để tận dụng trọn vẹn `messages` đa lượt phía server (trong lúc chưa deploy lại server, client `GearOffice.exe` vẫn tương thích ngược đầy đủ vì đã nhúng đồng bộ `action_protocol` + OS clock + lịch sử rút gọn vào `prompt` và tự động lọc/chặn bất thường ở phía client).
 - Nếu máy chủ `api.2gear.me` phía production vẫn còn tier nào trỏ sang nhà cung cấp Google/Gemini có bật grounding, client đã đặt mặc định `grounding: false` và chặn lọc URL nội bộ `immersive_entry_chip` / `grounding-api-redirect` nhưng quản trị viên vẫn nên xác minh file `.env` trên máy chủ production đang cấu hình đúng `MODEL_*=deepseek:...`.
+
+
+---
+
+## Known Issues Update (2026-12-13 — GearLayout 1.0 / GearTypography 1.1 / GearWriter Formats 1.1)
+
+- **Build & Test Pending (`NOT VERIFIED`):** All changes in `gear-writer-formats` 1.1, `gear-typography` 1.1, `gear-layout` 1.0, and `ibis-office-shell/src/native_writer.rs` were authored under source-only restrictions and have not yet been compiled or tested.
+- **Word Layout Scope Limitations:** Floating DrawingML wrap integration into flow pagination, Track Changes visual rendering, and complex table structural mutations (cell split/merge write-back) are guarded by `LayoutCapabilityGate` and route to the verified legacy Word path until implemented.
+- **Microsoft Word Reference Harness:** Optional comparison types (`WordReferenceComparison`) are defined in `gear-layout::diagnostics`, pending execution on a Windows host with Microsoft Word installed.

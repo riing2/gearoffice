@@ -126,3 +126,16 @@ All 9 submodules in `.gitmodules` point to `https://github.com/ibisjp/*.git`, wh
 | `crates/ibis-office-shell/src/native_writer.rs` | `DERIVATIVE` (shell integration) | Hosted inside AGPL `ibis-office-shell` | — | Low-risk production consumer bridging `read_file.rs` to `gear-writer-formats` and `gear-typography`. |
 
 > **Legal Notice:** `LICENSE`, `NOTICE`, and existing AGPL-3.0-only headers remain untouched. `GearOffice.exe` still links legacy `ibis-*` crates and has NOT been relicensed.
+
+
+---
+
+## GearLayout 1.0 Provenance Update (2026-12-13)
+
+| Crate / Module | Classification | Direct `ibis-*` Dependencies | Third-Party Dependencies | Notes |
+|---|---|---|---|---|
+| `crates/gear-layout` | `INDEPENDENT` | **0** (`gear-core`, `gear-model-primitives`, `gear-typography`, `gear-writer-model`) | None direct (inherits audited MIT/Apache-2.0 crates via `gear-typography`) | Clean-room UI-agnostic WordprocessingML layout, flow pagination, table pagination, hit-testing, and incremental relayout engine. |
+| `crates/gear-writer-formats` (1.1) | `INDEPENDENT` | **0** | None | Updated with run-aware mutations, protected inline boundaries, prefix-aware WML emitter, and staging-before-replace transactional save. |
+| `crates/gear-typography` (1.1) | `INDEPENDENT` | **0** | `fontdb`, `ttf-parser`, `harfrust`, `unicode-segmentation`, `unicode-linebreak`, `unicode-bidi` (all MIT/Apache-2.0) | Updated with zero silent glyph loss, grapheme-cluster fallback, O(1) prefix-sum line breaking, and paragraph-level multi-run inline stream. |
+
+> **Legal Notice:** `LICENSE`, `NOTICE`, and AGPL-3.0-only headers remain unchanged. No relicensing has been claimed.

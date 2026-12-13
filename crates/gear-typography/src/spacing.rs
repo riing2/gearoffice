@@ -36,6 +36,8 @@ pub struct WordSpacingProps {
     pub horizontal_scale_pct: u16,
     /// Small caps (`<w:smallCaps>`).
     pub small_caps: bool,
+    /// OpenType standard ligatures (`liga`; configurable, not hardcoded always-on).
+    pub ligatures: bool,
     /// Default tab stop width in Twips (Word default = `720` twips = 0.5 inch).
     pub default_tab_stop: Twip,
     /// Word compatibility flag: `doNotExpandShiftReturn` (prevents stretching lines ending in `<w:br/>`).
@@ -51,6 +53,7 @@ impl Default for WordSpacingProps {
             vertical_script: VerticalAlignScript::Baseline,
             horizontal_scale_pct: 100,
             small_caps: false,
+            ligatures: true,
             default_tab_stop: Twip(720),
             do_not_expand_shift_return: true,
         }

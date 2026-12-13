@@ -55,3 +55,13 @@
 
 - **Eligible for Proprietary Relicensing Today?** **NO (`LEGAL REVIEW REQUIRED` + 22 `AGPL-3.0-only` crates still linked into `GearOffice.exe`).**
 - `LICENSE`, `NOTICE`, upstream copyright headers, and About dialog `"Powered by ibisOffice"` remain **100% preserved and compliant**.
+
+
+---
+
+## GearLayout 1.0 + GearTypography 1.1 + GearWriter Formats 1.1 (2026-12-13 — `NOT VERIFIED`)
+
+- **New independent crate:** `crates/gear-layout` (16 modules, zero `ibis-*` or GPUI dependencies).
+- **Upgraded independent crates:** `crates/gear-writer-formats` 1.1 (run-aware mutations, protected inline boundaries, staging-before-replace transactional save, prefix/namespace safety) and `crates/gear-typography` 1.1 (zero silent glyph loss, grapheme-cluster fallback, O(1) prefix-sum line breaking, paragraph-level multi-run inline stream).
+- **Production consumer updated:** `crates/ibis-office-shell/src/read_file.rs` (removed unconditional double-parsing P1) & `crates/ibis-office-shell/src/native_writer.rs` (on-demand cached capability-gated `GearLayout` preview + mandatory `SourceIdentity` on targeted save).
+- **Remaining legacy Word consumers:** Interactive Word editing & GPU painting remain on `ibis-office-docx` / `ibis-office-render` / `ibis-doc-model` until `GearRender` + native Word Editor milestones.

@@ -168,7 +168,7 @@ fn test_vietnamese_docx_read_and_targeted_roundtrip_preserves_vba_and_unknown_xm
     let report =
         save_word_changeset_lossless(&src, &dst, &cs, Some(&doc.index.source_identity)).unwrap();
     assert!(report.preserved_vba);
-    assert!(report.applied_mutations >= 3);
+    assert_eq!(report.applied_mutation_indices.len(), 3);
 
     // Verify VBA payload preserved byte-for-byte & unknown XML element preserved!
     let out_pkg = PackageReader::open(&dst).unwrap();
@@ -213,4 +213,64 @@ fn test_signed_document_blocks_silent_mutation() {
 
     let _ = std::fs::remove_file(&src);
     let _ = std::fs::remove_file(&dst);
+}
+
+
+#[test]
+fn test_run_aware_edit_preserves_sibling_runs_and_blocks_flattening() {
+    let xml = br#"<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:p>
+      <w:r><w:t>Normal </w:t></w:r>
+      <w:r><w:rPr><w:b/></w:rPr><w:t>Bold</w:t></w:r>
+      <w:r><w:rPr><w:i/></w:rPr><w:t> Italic</w:t></w:r>
+      <w:hyperlink r:id="rId9"><w:r><w:t>Link</w:t></w:r></w:hyperlink>
+    </w:p>
+  </w:body>
+</w:document>"#;
+
+    // Whole-paragraph replacement MUST be refused on multi-run / hyperlink paragraphs!
+    let err = crate::patch_main_document_xml(
+        xml,
+        &[WordMutation::ReplaceParagraphText {
+            body_paragraph_index: 0,
+            new_text: "Flattened".to_string(),
+        }],
+        gear_ooxml::SecurityLimits::default(),
+    )
+    .unwrap_err();
+    assert!(matches!(err, WriterFormatError::ProtectedInlineBoundary(_)));
+
+    // Run-aware edit on Run 1 (Bold) preserves Run 0, Run 2, and hyperlink verbatim!
+    let (patched, applied) = crate::patch_main_document_xml(
+        xml,
+        &[WordMutation::ReplaceRunText {
+            body_paragraph_index: 0,
+            run_index: 1,
+            new_text: "Bold Updated".to_string(),
+        }],
+        gear_ooxml::SecurityLimits::default(),
+    )
+    .unwrap();
+    assert_eq!(applied, vec![0]);
+    let s = String::from_utf8(patched).unwrap();
+    assert!(s.contains("<w:t>Normal </w:t>"));
+    assert!(s.contains("Bold Updated"));
+    assert!(s.contains("<w:t> Italic</w:t>"));
+    assert!(s.contains("<w:hyperlink r:id=\"rId9\"><w:r><w:t>Link</w:t></w:r></w:hyperlink>"));
+
+    // Invalid byte offset MUST return MutationOutOfRange (never silently clamped!)
+    let err_off = crate::patch_main_document_xml(
+        xml,
+        &[WordMutation::InsertTextInRun {
+            body_paragraph_index: 0,
+            run_index: 1,
+            byte_offset: 999,
+            text: "X".to_string(),
+        }],
+        gear_ooxml::SecurityLimits::default(),
+    )
+    .unwrap_err();
+    assert!(matches!(err_off, WriterFormatError::MutationOutOfRange(_)));
 }

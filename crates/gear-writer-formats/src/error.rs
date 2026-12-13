@@ -1,6 +1,6 @@
 // Copyright (c) 2026 GearOffice Contributors (2Gear).
 // Internal independent crate — license to be finalized by the project owner.
-//! Error types for `gear-writer-formats`.
+//! Error types for `gear-writer-formats` 1.1.
 
 use std::fmt;
 
@@ -15,6 +15,7 @@ pub enum WriterFormatError {
     SourceConflict(String),
     ValidationFailed(String),
     MutationOutOfRange(String),
+    ProtectedInlineBoundary(String),
     SignedDocumentModificationBlocked,
 }
 
@@ -28,6 +29,9 @@ impl fmt::Display for WriterFormatError {
             Self::SourceConflict(m) => write!(f, "source document changed on disk: {m}"),
             Self::ValidationFailed(m) => write!(f, "output package validation failed: {m}"),
             Self::MutationOutOfRange(m) => write!(f, "mutation target out of range: {m}"),
+            Self::ProtectedInlineBoundary(m) => {
+                write!(f, "mutation crosses protected or multi-run inline boundary: {m}")
+            }
             Self::SignedDocumentModificationBlocked => write!(
                 f,
                 "document contains digital signatures; modifying signed content will invalidate signatures"

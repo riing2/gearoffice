@@ -37,10 +37,10 @@ pub use grapheme::{
     utf16_offset_to_utf8_byte,
 };
 pub use line_break::{
-    BreakKind, BreakOpportunity, BrokenLine, LineAlign, LineBreakConfig,
-    break_shaped_run_into_lines, find_break_opportunities,
+    BreakKind, BreakOpportunity, BrokenLine, ByteAdvancePrefix, InlineStreamItem, LineAlign,
+    LineBreakConfig, ParagraphInlineStream, break_shaped_run_into_lines, find_break_opportunities,
 };
-pub use shaping::{ShapedGlyph, ShapedRun, ShapingEngine};
+pub use shaping::{ShapedGlyph, ShapedRun, ShapingEngine, ShapingWarning};
 pub use spacing::{
     NONBREAKING_HYPHEN, NONBREAKING_SPACE, SOFT_HYPHEN, VerticalAlignScript, WordSpacingProps,
 };

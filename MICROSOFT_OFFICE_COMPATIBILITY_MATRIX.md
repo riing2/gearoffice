@@ -47,3 +47,16 @@
 | Numbering, Settings, Headers/Footers, Notes, Comments, Bookmarks, SDTs | `gear-writer-formats` | Implemented | Legacy fallback | Preserved untouched | Byte-for-byte preserved | Preserved | Pending MS Word check | `NOT VERIFIED` |
 | DOCM VBA Payload (`vbaProject.bin`) & Digital Signature Guard | `gear-writer-formats` | Implemented | N/A | Blocked unless acknowledged (signed) | Preserved verbatim (VBA) | Preserved | Pending MS Word check | `NOT VERIFIED` |
 | Native Font Discovery, OpenType Metrics, HarfRust Shaping, Vietnamese NFC/NFD, UAX #14 Line Break | `gear-typography` | N/A | Foundation + measurement consumer | Grapheme-safe caret/delete | N/A | N/A | Pending MS Word metric diff | `NOT VERIFIED` |
+
+
+---
+
+## GearLayout 1.0 + GearTypography 1.1 + GearWriter Formats 1.1 (2026-12-13 — Source-Only, `NOT VERIFIED`)
+
+| Capability | Engine | READ | RENDER | EDIT | SAVE | ROUNDTRIP | WORD REF VERIFIED | Verification |
+|---|---|---|---|---|---|---|---|---|
+| Run-Aware Word Text Mutations (`ReplaceRunText`, `InsertTextInRun`, `DeleteTextRangeInRun`) | `gear-writer-formats` 1.1 | Implemented | Legacy fallback | Implemented (run-level) | Transactional staging + atomic replace | Preserves sibling runs & complex inline | Pending | `NOT VERIFIED` |
+| Protected Inline Preservation (Hyperlinks, Fields, Track Changes, Drawings, Equations, Notes) | `gear-writer-formats` 1.1 | Implemented | Legacy fallback | Guarded (`ProtectedInlineBoundary`) | Byte/node preserved | Preserved | Pending | `NOT VERIFIED` |
+| Namespace/Prefix-Safe WML Patching (Strict & Transitional) | `gear-writer-formats` 1.1 | Implemented | Legacy fallback | Prefix-preserving | Staging XML + OPC Level-2 validated | Preserved | Pending | `NOT VERIFIED` |
+| Zero Silent Glyph Loss + Grapheme-Aware Fallback + O(1) Prefix-Sum Paragraph Line Breaking | `gear-typography` 1.1 | N/A | `.notdef` fallback + shaping | Grapheme-safe | N/A | N/A | Pending | `NOT VERIFIED` |
+| Independent Word Layout, Flow Pagination, Table Pagination & Repeated Headers, Hit-Test, Incremental Relayout | `gear-layout` 1.0 | N/A | Neutral snapshot (UI-agnostic) | Hit-test + caret + incremental | N/A | N/A | Pending | `NOT VERIFIED` |
