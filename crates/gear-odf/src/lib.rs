@@ -14,7 +14,7 @@ pub mod styles;
 pub mod writer;
 
 pub use error::OdfError;
-pub use formula::translate_openformula_to_a1;
+pub use formula::{translate_a1_to_openformula, translate_openformula_to_a1};
 pub use package::{MIMETYPE_ODS, MIMETYPE_OTS, ManifestEntry, OdfPackage};
 pub use reader::{OdfLoadMetrics, OdfSheet, OdfWorkbook, iso_date_to_excel_serial};
 pub use repeated::{
@@ -22,4 +22,7 @@ pub use repeated::{
     RepeatedRowSpan,
 };
 pub use styles::{OdfCellStyle, OdfStyleSheet, parse_odf_length_pt};
-pub use writer::{OdfCellEdit, OdfSaveStats, patch_ods_cells_lossless};
+pub use writer::{
+    OdfCellEdit, OdfSaveStats, SourceFileStamp, patch_ods_cells_lossless,
+    patch_ods_cells_transactional,
+};

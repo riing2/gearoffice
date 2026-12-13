@@ -367,3 +367,117 @@ fn gear_odf_repeated_populated_rows_cols_whitespace_interval_split_and_openformu
     let _ = std::fs::remove_file(&src);
     let _ = std::fs::remove_file(&dst);
 }
+
+#[test]
+fn gear_odf_1_1_transactional_streaming_save_conflict_guard_out_of_range_and_bidirectional_openformula() {
+    use gear_odf::{
+        SourceFileStamp, patch_ods_cells_transactional, translate_a1_to_openformula,
+    };
+    use gear_spreadsheet::NativeWorkbookRuntime;
+
+    // 1. Bidirectional OpenFormula round-trip (§9)
+    let a1_1 = r#"IF(A1>0,"Đạt; tốt","Không; đạt")"#;
+    let of_1 = translate_a1_to_openformula(a1_1);
+    assert_eq!(of_1, r#"of:=IF([.A1]>0;"Đạt; tốt";"Không; đạt")"#);
+    assert_eq!(translate_openformula_to_a1(&of_1).0, a1_1);
+
+    let a1_2 = r#"SUM('Dữ liệu gốc'!$A$1:$A$100)+Sheet2!B2"#;
+    let of_2 = translate_a1_to_openformula(a1_2);
+    assert_eq!(of_2, r#"of:=SUM(['Dữ liệu gốc'.$A$1:.$A$100])+[Sheet2.B2]"#);
+    assert_eq!(translate_openformula_to_a1(&of_2).0, "SUM('Dữ liệu gốc'!$A$1:$A$100)+Sheet2!B2");
+
+    // 2. Build 2-sheet ODS where Sheet 0 is HIDDEN and Sheet 1 is VISIBLE (2 rows only)
+    let src = tmp_path("tx_guard_src.ods");
+    let dst = tmp_path("tx_guard_dst.ods");
+    let _ = std::fs::remove_file(&src);
+    let _ = std::fs::remove_file(&dst);
+
+    let content_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">
+  <office:body><office:spreadsheet>
+    <table:table table:name="HiddenSheet" table:display="false">
+      <table:table-row><table:table-cell office:value-type="string"><text:p>Secret</text:p></table:table-cell></table:table-row>
+    </table:table>
+    <table:table table:name="VisibleSheet">
+      <table:table-row><table:table-cell office:value-type="float" office:value="10"><text:p>10</text:p></table:table-cell></table:table-row>
+    </table:table>
+  </office:spreadsheet></office:body>
+</office:document-content>"#;
+
+    let zip_bytes = build_ods_zip(&[
+        ("mimetype", MIMETYPE_ODS.as_bytes(), false),
+        ("META-INF/manifest.xml", manifest_xml().as_bytes(), true),
+        ("content.xml", content_xml.as_bytes(), true),
+    ]);
+    std::fs::write(&src, &zip_bytes).unwrap();
+
+    // Verify `NativeWorkbookRuntime::first_visible_sheet_index()` skips hidden Sheet 0!
+    let wb = OdfWorkbook::open(&src).unwrap();
+    assert_eq!(wb.first_visible_sheet_index(), 1);
+
+    // 3. Failed mutation verification (non-existent sheet_index = 99) MUST fail BEFORE replace
+    //    and leave `src` 100% byte-for-byte untouched!
+    let bad_res = patch_ods_cells_transactional(
+        &src,
+        &src,
+        &[OdfCellEdit {
+            sheet_index: 99,
+            row: 0,
+            col: 0,
+            value: OdfCellValue::Text(Arc::from("SHOULD_ABORT")),
+            formula: None,
+        }],
+        None,
+    );
+    assert!(bad_res.is_err(), "Missing target sheet MUST fail mutation verification!");
+    assert_eq!(std::fs::read(&src).unwrap(), zip_bytes, "Original ODS MUST remain byte-identical!");
+
+    // 4. External source conflict check (wrong SourceFileStamp) MUST abort BEFORE replace!
+    let wrong_stamp = SourceFileStamp { len: 1, modified: None };
+    let conflict_res = patch_ods_cells_transactional(
+        &src,
+        &src,
+        &[OdfCellEdit {
+            sheet_index: 1,
+            row: 0,
+            col: 0,
+            value: OdfCellValue::Text(Arc::from("CONFLICT")),
+            formula: None,
+        }],
+        Some(wrong_stamp),
+    );
+    assert!(conflict_res.is_err(), "External modification conflict MUST abort!");
+    assert_eq!(std::fs::read(&src).unwrap(), zip_bytes);
+
+    // 5. Out-of-range row append (row 10,000 col 5 + formula) -> pre_replace_validated == true!
+    let ok_stamp = SourceFileStamp::capture(&src).unwrap();
+    let stats = patch_ods_cells_transactional(
+        &src,
+        &dst,
+        &[OdfCellEdit {
+            sheet_index: 1,
+            row: 10_000,
+            col: 5,
+            value: OdfCellValue::Number { raw: Arc::from("20"), value: 20.0 },
+            formula: Some("=A1*2".to_string()),
+        }],
+        Some(ok_stamp),
+    )
+    .unwrap();
+    assert!(stats.pre_replace_validated);
+    assert_eq!(stats.patched_cells, 1);
+
+    // Reopen and verify out-of-range cell & translated OpenFormula persisted accurately!
+    let wb2 = OdfWorkbook::open(&dst).unwrap();
+    let (v, f, _) = wb2.sheets[1].store.get_cell(10_000, 5).unwrap();
+    assert_eq!(v, OdfCellValue::Number { raw: Arc::from("20"), value: 20.0 });
+    assert_eq!(f.as_deref(), Some("A1*2"));
+    // Hidden Sheet 0 untouched!
+    assert_eq!(
+        wb2.sheets[0].store.get_cell(0, 0).unwrap().0,
+        OdfCellValue::Text(Arc::from("Secret"))
+    );
+
+    let _ = std::fs::remove_file(&src);
+    let _ = std::fs::remove_file(&dst);
+}

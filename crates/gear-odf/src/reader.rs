@@ -655,6 +655,83 @@ impl OdfWorkbook {
     }
 }
 
+impl gear_spreadsheet::NativeWorkbookRuntime for OdfWorkbook {
+    fn format_kind(&self) -> gear_spreadsheet::WorkbookFormatKind {
+        if self
+            .source_path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("ots"))
+        {
+            gear_spreadsheet::WorkbookFormatKind::Ots
+        } else {
+            gear_spreadsheet::WorkbookFormatKind::Ods
+        }
+    }
+
+    fn sheet_count(&self) -> usize {
+        self.sheets.len()
+    }
+
+    fn sheet_meta(&self, sheet_idx: usize) -> Option<gear_spreadsheet::RuntimeSheetMeta> {
+        let sh = self.sheets.get(sheet_idx)?;
+        Some(gear_spreadsheet::RuntimeSheetMeta {
+            index: sheet_idx,
+            name: sh.name.clone(),
+            visibility: sh.visibility,
+            max_populated_row: sh.store.max_populated_row,
+            max_populated_col: sh.store.max_populated_col,
+            logical_rows: sh.store.logical_rows,
+            logical_cols: sh.store.logical_cols,
+        })
+    }
+
+    fn get_cell_runtime(&self, sheet_idx: usize, row: u32, col: u32) -> Option<StreamedCell> {
+        let sh = self.sheets.get(sheet_idx)?;
+        let (val, formula, style) = sh.store.get_cell(row, col)?;
+        let style_idx = style
+            .as_deref()
+            .and_then(|n| self.style_name_to_xf.get(n).copied())
+            .unwrap_or(0);
+        let is_string = matches!(val, OdfCellValue::Text(_) | OdfCellValue::Time { .. });
+        Some(StreamedCell {
+            row,
+            col,
+            raw_value: val.raw_display_string(),
+            is_string,
+            typed: val.to_gear_cell_value(formula.as_deref()),
+            style_idx,
+            formula: formula.map(|f| f.to_string()),
+        })
+    }
+
+    fn query_viewport(
+        &self,
+        sheet_idx: usize,
+        r0: u32,
+        r1: u32,
+        c0: u32,
+        c1: u32,
+    ) -> gear_spreadsheet::ViewportSlice {
+        gear_spreadsheet::ViewportSlice {
+            sheet_index: sheet_idx,
+            r0,
+            r1,
+            c0,
+            c1,
+            cells: self.query_sheet_viewport(sheet_idx, r0, r1, c0, c1),
+        }
+    }
+
+    fn layout_meta(&self, sheet_idx: usize) -> Option<WorksheetLayoutMeta> {
+        self.sheets.get(sheet_idx).map(|s| s.layout.clone())
+    }
+
+    fn styles_registry(&self) -> StyleRegistry {
+        self.gear_styles.clone()
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn build_odf_value(
     value_type: &str,

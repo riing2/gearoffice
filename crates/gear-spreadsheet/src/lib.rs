@@ -13,6 +13,7 @@ pub mod error;
 pub mod metadata;
 pub mod numfmt;
 pub mod patch;
+pub mod runtime;
 pub mod storage;
 pub mod styles;
 pub mod theme;
@@ -31,6 +32,7 @@ pub use numfmt::{
     excel_serial_to_ymd_hms, format_number, resolve_num_fmt_code, ymd_to_excel_serial_1900,
 };
 pub use patch::{PatchStats, format_a1_ref, parse_a1_ref, patch_worksheet_xml_streaming};
+pub use runtime::{NativeWorkbookRuntime, RuntimeSheetMeta, ViewportSlice, WorkbookFormatKind};
 pub use storage::{IndexedCellStore, OverlayCell, RowChunk};
 pub use styles::{
     AlignmentSpec, BorderSideSpec, BorderSpec, CellXf, ColorRef, FillSpec, FontSpec,

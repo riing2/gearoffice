@@ -107,3 +107,156 @@ fn split_outside_single_quotes(s: &str, delim: char) -> Option<(&str, &str)> {
     }
     None
 }
+
+/// Bidirectional OpenFormula serializer: converts an Excel A1 formula expression into valid
+/// OASIS OpenFormula (`of:=...`) preserving quoted strings, escaped quotes, `;` argument
+/// separators, Vietnamese quoted sheet names (`'Dữ liệu gốc'!A1:A100` -> `['Dữ liệu gốc'.A1:.A100]`),
+/// and absolute/relative `$` anchors (`$A$1:B2` -> `[.$A$1:.B2]`).
+pub fn translate_a1_to_openformula(a1_formula: &str) -> String {
+    let raw = a1_formula
+        .strip_prefix("of:=")
+        .or_else(|| a1_formula.strip_prefix("oooc:="))
+        .or_else(|| a1_formula.strip_prefix('='))
+        .unwrap_or(a1_formula);
+
+    let mut out = String::with_capacity(raw.len() + 16);
+    out.push_str("of:=");
+
+    let bytes = raw.as_bytes();
+    let mut i = 0usize;
+    let mut in_string = false;
+
+    while i < bytes.len() {
+        let ch = raw[i..].chars().next().unwrap();
+        if ch == '"' {
+            out.push('"');
+            i += 1;
+            if in_string && i < bytes.len() && bytes[i] == b'"' {
+                out.push('"');
+                i += 1;
+            } else {
+                in_string = !in_string;
+            }
+            continue;
+        }
+        if in_string {
+            out.push(ch);
+            i += ch.len_utf8();
+            continue;
+        }
+        if ch == ',' {
+            out.push(';');
+            i += 1;
+            continue;
+        }
+        // Try parsing a cell or range reference (optional quoted/unquoted sheet name + `!` + A1 ref + optional `:A1`)
+        if let Some((of_ref, consumed)) = try_parse_a1_ref_or_range(&raw[i..]) {
+            out.push_str(&of_ref);
+            i += consumed;
+            continue;
+        }
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+fn try_parse_a1_ref_or_range(s: &str) -> Option<(String, usize)> {
+    let mut idx = 0usize;
+    let mut sheet_prefix: Option<&str> = None;
+
+    // 1. Optional quoted sheet name `'Sheet Name'!`
+    if s.starts_with('\'') {
+        let mut j = 1usize;
+        while j < s.len() {
+            if s.as_bytes()[j] == b'\'' {
+                if j + 1 < s.len() && s.as_bytes()[j + 1] == b'\'' {
+                    j += 2;
+                    continue;
+                }
+                if j + 1 < s.len() && s.as_bytes()[j + 1] == b'!' {
+                    sheet_prefix = Some(&s[..=j]);
+                    idx = j + 2;
+                }
+                break;
+            }
+            j += 1;
+        }
+        if sheet_prefix.is_none() {
+            return None;
+        }
+    } else {
+        // Check for unquoted sheet name followed by `!` (e.g. `Sheet2!A1`)
+        let mut j = 0usize;
+        while j < s.len() {
+            let b = s.as_bytes()[j];
+            if b.is_ascii_alphanumeric() || b == b'_' || b == b'$' {
+                j += 1;
+            } else {
+                break;
+            }
+        }
+        if j > 0 && j < s.len() && s.as_bytes()[j] == b'!' {
+            sheet_prefix = Some(&s[..j]);
+            idx = j + 1;
+        }
+    }
+
+    let (first_cell, len1) = parse_single_a1_cell(&s[idx..])?;
+    idx += len1;
+
+    // If immediately followed by `(` without a sheet prefix, it's a function name like `LOG10(`!
+    if sheet_prefix.is_none() && s[idx..].starts_with('(') {
+        return None;
+    }
+
+    // Optional `:SecondCell`
+    if s[idx..].starts_with(':') {
+        if let Some((second_cell, len2)) = parse_single_a1_cell(&s[idx + 1..]) {
+            idx += 1 + len2;
+            let formatted = match sheet_prefix {
+                Some(sh) => format!("[{sh}.{first_cell}:.{second_cell}]"),
+                None => format!("[.{first_cell}:.{second_cell}]"),
+            };
+            return Some((formatted, idx));
+        }
+    }
+
+    let formatted = match sheet_prefix {
+        Some(sh) => format!("[{sh}.{first_cell}]"),
+        None => format!("[.{first_cell}]"),
+    };
+    Some((formatted, idx))
+}
+
+fn parse_single_a1_cell(s: &str) -> Option<(&str, usize)> {
+    let bytes = s.as_bytes();
+    let mut i = 0usize;
+    if i < bytes.len() && bytes[i] == b'$' {
+        i += 1;
+    }
+    let col_start = i;
+    while i < bytes.len() && bytes[i].is_ascii_alphabetic() {
+        i += 1;
+    }
+    let col_len = i - col_start;
+    if col_len == 0 || col_len > 3 {
+        return None;
+    }
+    if i < bytes.len() && bytes[i] == b'$' {
+        i += 1;
+    }
+    let row_start = i;
+    while i < bytes.len() && bytes[i].is_ascii_digit() {
+        i += 1;
+    }
+    let row_len = i - row_start;
+    if row_len == 0 || row_len > 7 {
+        return None;
+    }
+    // Must not be followed immediately by an identifier char
+    if i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+        return None;
+    }
+    Some((&s[..i], i))
+}
