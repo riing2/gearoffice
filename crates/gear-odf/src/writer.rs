@@ -328,7 +328,8 @@ fn atomic_replace_from_staged(tmp_ods: &Path, dst_ods: &Path) -> Result<(), OdfE
     }
     #[cfg(windows)]
     {
-        // On Windows, `std::fs::rename` fails if destination exists; use atomic sibling replace or remove+rename
+        // Move existing destination to a unique sibling backup, rename staged file into place,
+        // and strictly check rollback error if the rename fails (NEVER silently ignore rollback!).
         let backup = unique_sibling_tmp(dst_ods);
         std::fs::rename(dst_ods, &backup)?;
         match std::fs::rename(tmp_ods, dst_ods) {
@@ -336,11 +337,14 @@ fn atomic_replace_from_staged(tmp_ods: &Path, dst_ods: &Path) -> Result<(), OdfE
                 let _ = std::fs::remove_file(&backup);
                 Ok(())
             }
-            Err(e) => {
-                // Rollback original file immediately!
-                let _ = std::fs::rename(&backup, dst_ods);
-                Err(OdfError::Io(e))
-            }
+            Err(replace_err) => match std::fs::rename(&backup, dst_ods) {
+                Ok(()) => Err(OdfError::Io(replace_err)),
+                Err(rollback_err) => Err(OdfError::Package(format!(
+                    "Atomic replace failed ({replace_err}) AND rollback from backup '{}' failed ({rollback_err}); original file preserved at '{}'",
+                    backup.display(),
+                    backup.display()
+                ))),
+            },
         }
     }
     #[cfg(not(windows))]
@@ -618,15 +622,40 @@ fn stream_patch_content_xml<R: std::io::BufRead>(
     let mut table_depth = 0usize;
     let mut row_idx = 0u32;
     let mut patched_count = 0usize;
-    let mut root_xmlns = String::new();
-    let mut captured_root_xmlns = false;
+    // Full lexical XML namespace scope stack (outer -> inner) so `patch_row_cells_xml` preserves
+    // EVERY in-scope `xmlns` / `xmlns:*` declared on root, body, spreadsheet, table, row-group, or row!
+    let mut ns_stack: Vec<Vec<(String, String)>> = Vec::with_capacity(16);
 
     let mut capturing_row = false;
     let mut cap_row_start = 0u32;
     let mut cap_row_repeat = 1u32;
     let mut cap_row_open_attrs: Vec<(String, String)> = Vec::new();
+    let mut cap_row_scoped_xmlns = String::new();
     let mut cap_row_inner: Vec<u8> = Vec::new();
     let mut cap_depth = 0usize;
+
+    let flatten_ns_scope = |stack: &[Vec<(String, String)>], extra_attrs: &[(String, String)]| -> String {
+        let mut active: BTreeMap<&str, &str> = BTreeMap::new();
+        for frame in stack {
+            for (k, v) in frame {
+                active.insert(k.as_str(), v.as_str());
+            }
+        }
+        for (k, v) in extra_attrs {
+            if k == "xmlns" || k.starts_with("xmlns:") {
+                active.insert(k.as_str(), v.as_str());
+            }
+        }
+        let mut s = String::new();
+        for (k, v) in active {
+            s.push(' ');
+            s.push_str(k);
+            s.push_str("=\"");
+            s.push_str(v);
+            s.push('"');
+        }
+        s
+    };
 
     loop {
         let ev = xml
@@ -645,29 +674,21 @@ fn stream_patch_content_xml<R: std::io::BufRead>(
                 let is_empty = matches!(ev, BorrowedEvent::Empty { .. });
                 let loc = scratch.local_name();
 
-                // Capture ALL xmlns:* declarations from the root element (`<office:document-content>`)
-                // so `patch_row_cells_xml` preserves `calcext`, `loext`, `xlink`, `style`, `draw`, etc.!
-                if !captured_root_xmlns {
-                    captured_root_xmlns = true;
-                    for i in 0..scratch.attr_count() {
-                        let an = scratch.attr_name(i);
-                        if an == "xmlns" || an.starts_with("xmlns:") {
-                            let av = scratch.attr_raw_value(i);
-                            root_xmlns.push(' ');
-                            root_xmlns.push_str(an);
-                            root_xmlns.push_str("=\"");
-                            root_xmlns.push_str(av);
-                            root_xmlns.push('"');
-                        }
-                    }
-                }
-
                 if capturing_row {
                     write_start_tag_to(&mut cap_row_inner, &scratch, is_empty)?;
                     if !is_empty {
                         cap_depth += 1;
                     }
                     continue;
+                }
+
+                // Collect lexical `xmlns` / `xmlns:*` declarations on this start element
+                let mut elem_ns: Vec<(String, String)> = Vec::new();
+                for i in 0..scratch.attr_count() {
+                    let an = scratch.attr_name(i);
+                    if an == "xmlns" || an.starts_with("xmlns:") {
+                        elem_ns.push((an.to_string(), scratch.attr_raw_value(i).to_string()));
+                    }
                 }
 
                 if loc == "table" {
@@ -687,11 +708,13 @@ fn stream_patch_content_xml<R: std::io::BufRead>(
                             sheet_idx += 1;
                         } else {
                             table_depth = 1;
+                            ns_stack.push(elem_ns);
                             write_start_tag_to(out, &scratch, false)?;
                         }
                     } else {
                         if !is_empty {
                             table_depth += 1;
+                            ns_stack.push(elem_ns);
                         }
                         write_start_tag_to(out, &scratch, is_empty)?;
                     }
@@ -721,6 +744,7 @@ fn stream_patch_content_xml<R: std::io::BufRead>(
                                 scratch.attr_raw_value(i).to_string(),
                             ));
                         }
+                        cap_row_scoped_xmlns = flatten_ns_scope(&ns_stack, &cap_row_open_attrs);
                         cap_row_inner.clear();
                         if is_empty {
                             let rows_map = &edits_by_sheet[&sheet_idx];
@@ -731,7 +755,7 @@ fn stream_patch_content_xml<R: std::io::BufRead>(
                                 &cap_row_open_attrs,
                                 &cap_row_inner,
                                 rows_map,
-                                &root_xmlns,
+                                &cap_row_scoped_xmlns,
                                 limits,
                             )?;
                             row_idx = row_end;
@@ -742,6 +766,9 @@ fn stream_patch_content_xml<R: std::io::BufRead>(
                         continue;
                     }
 
+                    if !is_empty {
+                        ns_stack.push(elem_ns);
+                    }
                     write_start_tag_to(out, &scratch, is_empty)?;
                     if is_empty {
                         row_idx = row_end;
@@ -751,6 +778,9 @@ fn stream_patch_content_xml<R: std::io::BufRead>(
                     continue;
                 }
 
+                if !is_empty {
+                    ns_stack.push(elem_ns);
+                }
                 write_start_tag_to(out, &scratch, is_empty)?;
             }
             BorrowedEvent::End { .. } => {
@@ -766,7 +796,7 @@ fn stream_patch_content_xml<R: std::io::BufRead>(
                             &cap_row_open_attrs,
                             &cap_row_inner,
                             rows_map,
-                            &root_xmlns,
+                            &cap_row_scoped_xmlns,
                             limits,
                         )?;
                         row_idx = cap_row_start.saturating_add(cap_row_repeat);
@@ -778,6 +808,8 @@ fn stream_patch_content_xml<R: std::io::BufRead>(
                     }
                     continue;
                 }
+
+                ns_stack.pop();
 
                 // Append any out-of-range edits (`row >= row_idx`) before closing top-level `</table:table>`!
                 if loc == "table" && table_depth > 0 {

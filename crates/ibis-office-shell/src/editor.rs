@@ -2928,29 +2928,57 @@ impl SlideEditor {
         let scroll_y_px = (-f32::from(cur_scroll.y)).max(0.0);
         let scroll_x_px = (-f32::from(cur_scroll.x)).max(0.0);
 
-        // Compute exact row/col pitch from the active Sheet's defaults and zoom scale (96/72 px per pt)
-        let zoom_scale = self.zoom.unwrap_or(1.0).max(0.1);
-        let (default_row_emu, default_col_emu) = self
+        // Use the actual workspace render scale (`slide_layout().scale`) and actual Sheet row/column
+        // cumulative offsets (`row_offsets()` / `column_offsets()`) instead of uniform default pitch!
+        // Extrapolates linearly with `default_row`/`default_column` only beyond explicit offsets so
+        // rows > 65,536 and cols > 256 resolve accurately without losing visibility!
+        let scale = self
+            .slide_layout()
+            .map(|l| l.scale)
+            .filter(|s| s.is_finite() && *s > 1e-9)
+            .unwrap_or_else(|| {
+                (96.0 / 72.0) / (ibis_doc_model::EMU_PER_POINT as f32)
+                    * self.zoom.unwrap_or(1.0).max(0.1)
+            });
+        let scroll_y_emu = (scroll_y_px / scale) as i64;
+        let scroll_x_emu = (scroll_x_px / scale) as i64;
+
+        let (vis_top_row, vis_left_col) = self
             .document
             .presentation()
             .slide(self.current_slide)
             .and_then(|s| {
                 s.shapes.iter().find_map(|sh| {
                     if let ibis_doc_model::ShapeKind::Sheet(sheet) = &sh.kind {
-                        Some((sheet.default_row, sheet.default_column))
+                        let ys = sheet.row_offsets();
+                        let xs = sheet.column_offsets();
+                        let def_r = sheet.default_row.max(1);
+                        let def_c = sheet.default_column.max(1);
+                        let row_idx = match ys.last().copied() {
+                            Some(last_y) if scroll_y_emu > last_y => {
+                                let base = ys.len().saturating_sub(1) as u32;
+                                base.saturating_add(((scroll_y_emu - last_y) / def_r) as u32)
+                            }
+                            _ => ys.partition_point(|&y| y <= scroll_y_emu).saturating_sub(1) as u32,
+                        };
+                        let col_idx = match xs.last().copied() {
+                            Some(last_x) if scroll_x_emu > last_x => {
+                                let base = xs.len().saturating_sub(1) as u32;
+                                base.saturating_add(((scroll_x_emu - last_x) / def_c) as u32)
+                            }
+                            _ => xs.partition_point(|&x| x <= scroll_x_emu).saturating_sub(1) as u32,
+                        };
+                        Some((row_idx, col_idx))
                     } else {
                         None
                     }
                 })
             })
-            .unwrap_or((15 * ibis_doc_model::EMU_PER_POINT, 64 * ibis_doc_model::EMU_PER_POINT));
-
-        let px_per_emu = (96.0 / 72.0) / (ibis_doc_model::EMU_PER_POINT as f32) * zoom_scale;
-        let row_px = (default_row_emu as f32 * px_per_emu).max(4.0);
-        let col_px = (default_col_emu as f32 * px_per_emu).max(16.0);
-
-        let vis_top_row = (scroll_y_px / row_px).floor() as u32;
-        let vis_left_col = (scroll_x_px / col_px).floor() as u32;
+            .unwrap_or_else(|| {
+                let def_r = (15 * ibis_doc_model::EMU_PER_POINT).max(1);
+                let def_c = (64 * ibis_doc_model::EMU_PER_POINT).max(1);
+                ((scroll_y_emu / def_r).max(0) as u32, (scroll_x_emu / def_c).max(0) as u32)
+            });
 
         // Fast-path: still comfortably inside current projected window on both axes -> ZERO work!
         let near_top = needs_v && win_r0 > 0 && vis_top_row < win_r0.saturating_add(96);
@@ -3733,7 +3761,7 @@ impl SlideEditor {
                             })
                             .await;
                         match res {
-                            Ok(Some((new_sheet, load_gen))) => {
+                            Ok(Some((new_sheet, load_gen, applied_win))) => {
                                 let _ = this.update(cx, |this, cx| {
                                     // P0 Stale Workbook Guard (§17): verify workbook_id still matches!
                                     let same_wb = this
@@ -3745,7 +3773,15 @@ impl SlideEditor {
                                     }
                                     if let Some(s) = this.document.presentation_mut().slide_mut(target_slide) {
                                         crate::native_sheet::apply_materialized_sheet_to_slide(new_sheet, s);
+                                        // Commit projected state + viewport window atomically ONLY after apply!
                                         session.mark_sheet_projected(index, load_gen);
+                                        session.record_projected_window(
+                                            index,
+                                            applied_win.0,
+                                            applied_win.1,
+                                            applied_win.2,
+                                            applied_win.3,
+                                        );
                                         if this.current_slide == target_slide {
                                             cx.notify();
                                         }

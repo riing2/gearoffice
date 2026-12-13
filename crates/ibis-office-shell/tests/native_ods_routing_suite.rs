@@ -72,10 +72,11 @@ fn p0_ods_cross_viewport_edits_never_lost_on_scroll_and_save() {
     assert!(session.is_ods());
 
     // Materialize Sheet 3 bounded initial window [0..511] (NOT all 2,500 rows!)
-    let (mut s3_top, gen_id) = materialize_native_sheet_session_background(&session, 2)
+    let (mut s3_top, gen_id, win_top) = materialize_native_sheet_session_background(&session, 2)
         .unwrap()
         .unwrap();
     session.mark_sheet_projected(2, gen_id);
+    session.record_projected_window(2, win_top.0, win_top.1, win_top.2, win_top.3);
     assert!(s3_top.cells.len() <= (NATIVE_VIEWPORT_WINDOW_ROWS as usize) * 2);
 
     // Edit A10 (row 9, col 0) inside window [0..511]

@@ -1199,11 +1199,15 @@ pub fn apply_materialized_sheet_to_slide(new_sheet: Sheet, slide: &mut Slide) {
 /// Background worker: activates `sheet_idx` off the UI thread for BOTH XLSX (`GearWorkbook`)
 /// and direct native ODS (`gear_odf::OdfWorkbook`) using ONLY a bounded viewport window
 /// (`NATIVE_VIEWPORT_WINDOW_ROWS x NATIVE_VIEWPORT_WINDOW_COLS`), NEVER projecting 464,700+ cells!
+///
+/// Returns `(Sheet, load_generation, applied_window)` WITHOUT mutating `projected_windows` on
+/// the background thread — the UI thread MUST call `mark_sheet_projected` and
+/// `record_projected_window` together ONLY AFTER `apply_materialized_sheet_to_slide` succeeds!
 #[cfg(not(target_family = "wasm"))]
 pub fn materialize_native_sheet_session_background(
     session: &NativeWorkbookSession,
     sheet_idx: usize,
-) -> Result<Option<(Sheet, u64)>, String> {
+) -> Result<Option<(Sheet, u64, (u32, u32, u32, u32))>, String> {
     match &session.backend {
         NativeBackend::Xlsx(wb) => {
             let Some(snap) = wb.sheet_state(sheet_idx) else {
@@ -1222,8 +1226,11 @@ pub fn materialize_native_sheet_session_background(
             let win_r1 = max_r.min(NATIVE_VIEWPORT_WINDOW_ROWS - 1);
             let win_c1 = max_c.min(NATIVE_VIEWPORT_WINDOW_COLS - 1);
             let cells = wb.query_viewport(sheet_idx, 0, win_r1, 0, win_c1);
-            session.record_projected_window(sheet_idx, 0, win_r1, 0, win_c1);
-            Ok(Some((build_sheet_from_native(wb, &cells, &layout), gen_id)))
+            Ok(Some((
+                build_sheet_from_native(wb, &cells, &layout),
+                gen_id,
+                (0, win_r1, 0, win_c1),
+            )))
         }
         NativeBackend::Ods(odf_mu) => {
             let odf = odf_mu.lock().map_err(|_| "ODS lock poisoned".to_string())?;
@@ -1243,8 +1250,7 @@ pub fn materialize_native_sheet_session_background(
                 &sh.layout,
                 |c| c.raw_value.clone(),
             );
-            session.record_projected_window(sheet_idx, 0, win_r1, 0, win_c1);
-            Ok(Some((sheet, 1)))
+            Ok(Some((sheet, 1, (0, win_r1, 0, win_c1))))
         }
     }
 }
@@ -1380,20 +1386,31 @@ pub fn flush_viewport_edits_into_native_session(
 
             let count = new_edits.len();
             if count > 0 {
-                // Apply to in-memory compressed ODF store with strict error propagation (ZERO ignored errors, §3!)
+                // Atomic batch transaction with full rollback on error: if ANY `set_cell` fails,
+                // undo every previously applied mutation in this batch before returning `Err`!
+                let mut applied_sheets: Vec<usize> = Vec::with_capacity(count);
                 for e in &new_edits {
-                    let sh = odf
-                        .sheets
-                        .get_mut(e.sheet_index)
-                        .ok_or_else(|| format!("ODS sheet index {} out of range", e.sheet_index))?;
-                    sh.store
-                        .set_cell(
-                            e.row,
-                            e.col,
-                            e.value.clone(),
-                            e.formula.as_deref().map(Arc::from),
-                        )
-                        .map_err(|err| err.to_string())?;
+                    let apply_res = match odf.sheets.get_mut(e.sheet_index) {
+                        Some(sh) => sh
+                            .store
+                            .set_cell(
+                                e.row,
+                                e.col,
+                                e.value.clone(),
+                                e.formula.as_deref().map(Arc::from),
+                            )
+                            .map_err(|err| err.to_string()),
+                        None => Err(format!("ODS sheet index {} out of range", e.sheet_index)),
+                    };
+                    if let Err(err) = apply_res {
+                        for &prev_sheet_idx in applied_sheets.iter().rev() {
+                            if let Some(prev_sh) = odf.sheets.get_mut(prev_sheet_idx) {
+                                let _ = prev_sh.store.undo();
+                            }
+                        }
+                        return Err(err);
+                    }
+                    applied_sheets.push(e.sheet_index);
                 }
                 let mut pending = session.pending_ods_edits.lock().unwrap();
                 for e in new_edits {
