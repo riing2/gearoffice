@@ -662,6 +662,9 @@ pub struct SlideEditor {
     pub show_toolbar: bool,
     /// Whether the editor is currently streaming CSV rows in the background.
     pub(crate) is_csv_streaming: bool,
+    /// GearSpreadsheet 1.0 authoritative native workbook backend (when opened via native XLSX vertical slice).
+    #[cfg(not(target_family = "wasm"))]
+    pub native_workbook: Option<std::sync::Arc<gear_spreadsheet::GearWorkbook>>,
     /// Last title sent to Win32/OS window title bar so `render_window` avoids redundant syscalls every frame.
     last_window_title: String,
 }
@@ -1024,6 +1027,8 @@ impl SlideEditor {
             #[cfg(not(target_arch = "wasm32"))]
             show_toolbar: true,
             is_csv_streaming: false,
+            #[cfg(not(target_family = "wasm"))]
+            native_workbook: None,
             last_window_title: String::new(),
         }
     }
@@ -1646,6 +1651,12 @@ impl SlideEditor {
                         this.document.set_file(None);
                     } else {
                         this.load(loaded.presentation, name, window, cx);
+                        // Attach authoritative native GearSpreadsheet backend when active.
+                        this.native_workbook = if loaded.native_backend_active {
+                            loaded.lazy_workbook.clone()
+                        } else {
+                            None
+                        };
                         // A sheet read in chunks is saved as changes from the empty sheet it starts as.
                         if loaded.csv_stream.is_some() {
                             this.source = Some(loaded.source);
@@ -3532,6 +3543,14 @@ impl SlideEditor {
 
     pub fn select_slide(&mut self, slide: SlideId, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(index) = self.presentation().slide_index(slide) {
+            #[cfg(not(target_family = "wasm"))]
+            if let Some(wb) = self.native_workbook.clone() {
+                if let Some(target_slide) = self.document.presentation_mut().slides.get_mut(index) {
+                    if let Err(err) = crate::native_sheet::materialize_native_sheet_into_slide(&wb, index, target_slide) {
+                        log::warn!("GearSpreadsheet lazy sheet materialization failed: {err}");
+                    }
+                }
+            }
             // Its pictures before those still waiting.
             self.resources.preload.prioritize(&self.presentation().slides[index]);
         }
@@ -5128,6 +5147,8 @@ impl SlideEditor {
                 show_menu_bar: _,
                 show_toolbar: _,
                 is_csv_streaming: _,
+                #[cfg(not(target_family = "wasm"))]
+                native_workbook: _,
                 last_window_title: _,
                 jtd_original: _,
                 jtd_gallery: _,

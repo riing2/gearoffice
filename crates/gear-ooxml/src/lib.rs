@@ -22,11 +22,12 @@ pub use opc::{
 };
 pub use validation::{ValidationReport, validate_package_level2};
 pub use xml::{
-    NS_OPC_CONTENT_TYPES, NS_OPC_RELATIONSHIPS, NS_PRESENTATIONML_STRICT,
+    BorrowedEvent, NS_OPC_CONTENT_TYPES, NS_OPC_RELATIONSHIPS, NS_PRESENTATIONML_STRICT,
     NS_PRESENTATIONML_TRANSITIONAL, NS_SPREADSHEETML_STRICT, NS_SPREADSHEETML_TRANSITIONAL,
-    NS_WORDPROCESSINGML_STRICT, NS_WORDPROCESSINGML_TRANSITIONAL, XmlAttr, XmlEvent,
-    XmlStreamReader, escape_xml_attr, escape_xml_text, is_spreadsheetml_ns, local_name_str,
-    tag_prefix_str, unescape_xml_entities, validate_xml_well_formed,
+    NS_WORDPROCESSINGML_STRICT, NS_WORDPROCESSINGML_TRANSITIONAL, NamespaceId, XmlAttr, XmlEvent,
+    XmlScratch, XmlStreamReader, escape_xml_attr, escape_xml_text, is_spreadsheetml_ns,
+    local_name_str, tag_prefix_str, unescape_xml_entities, unescape_xml_entities_into,
+    validate_xml_well_formed,
 };
 pub use zip::{
     PackageEntry, PackageReader, SourceIdentity, StreamingPackageWriter, StreamingSaveStats,

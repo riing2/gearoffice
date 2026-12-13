@@ -15,9 +15,12 @@ pub struct Loaded {
     pub jtd_original: Option<Vec<u8>>,
     pub jtd_gallery: bool,
     pub(crate) csv_stream: Option<std::sync::mpsc::Receiver<ibis_formats::CsvProgressiveChunk>>,
-    /// GearSheet 2.2: file-backed lazy workbook store attached when opening eligible `.xlsx`/`.xlsm`
-    /// workbooks (enables streaming inspection, per-sheet lifecycle, and lossless patch save).
+    /// GearSpreadsheet 1.0: authoritative file-backed workbook engine attached when opening
+    /// eligible `.xlsx`/`.xlsm` workbooks (zero eager `std::fs::read` when `native_backend_active`).
     pub lazy_workbook: Option<std::sync::Arc<ibis_formats::LazyWorkbookStore>>,
+    /// True when this workbook was opened directly via the native `GearSpreadsheet` path
+    /// (bypassing legacy `std::fs::read` + full `Presentation` deserialization).
+    pub native_backend_active: bool,
 }
 
 /// What `read_file` says when the file is protected and needs its password.
@@ -56,6 +59,13 @@ fn read_file_unguarded(path: &std::path::Path, password: Option<&str>) -> Result
     timing::mark_read_start();
     let read_t0 = crate::clock::Instant::now();
     ibis_formats::progress::clear_stage_detail();
+    // GearSpreadsheet 1.0 Production Vertical Slice: capability-gated native open BEFORE any
+    // eager `std::fs::read(path)`! Falls through cleanly to legacy path if unsupported.
+    if password.is_none() {
+        if let Some(native_res) = crate::native_sheet::try_open_native_xlsx(path) {
+            return native_res;
+        }
+    }
     let lazy_workbook = progressive_structure_preview(path);
     let mut data = std::fs::read(path).map_err(|e| e.to_string())?;
     #[cfg(feature = "legacy-jtd")]
@@ -64,7 +74,7 @@ fn read_file_unguarded(path: &std::path::Path, password: Option<&str>) -> Result
         let blank = ibis_formats::blank_file(ibis_formats::Kind::Document).map_err(|e| e.to_string())?;
         let source = ibis_formats::open(blank).map_err(|e| e.to_string())?.source;
         crate::render::preload::Preload::start_for_next(&presentation);
-        return Ok(Loaded { presentation, source: std::sync::Arc::new(source), password: None, csv_stream: None, jtd_original: Some(data), jtd_gallery, lazy_workbook: None });
+        return Ok(Loaded { presentation, source: std::sync::Arc::new(source), password: None, csv_stream: None, jtd_original: Some(data), jtd_gallery, lazy_workbook: None, native_backend_active: false });
     }
     if crate::fixed_layout::is_fixed_layout(path.extension().and_then(|e| e.to_str()), &data) {
         let opened = crate::fixed_layout::open_fixed_layout_with_password(data.into(), password)?;
@@ -76,6 +86,7 @@ fn read_file_unguarded(path: &std::path::Path, password: Option<&str>) -> Result
             jtd_original: None,
             jtd_gallery: false,
             lazy_workbook: None,
+            native_backend_active: false,
         });
     }
     let read_fs_ms = read_t0.elapsed().as_secs_f64() * 1000.0;
@@ -129,7 +140,7 @@ fn read_file_unguarded(path: &std::path::Path, password: Option<&str>) -> Result
     let total_file_ms = read_t0.elapsed().as_secs_f64() * 1000.0;
     eprintln!("GearOffice timing: read_file total: {total_file_ms:.1} ms (fs::read: {read_fs_ms:.1} ms, open: {open_ms:.1} ms)");
     crate::render::preload::Preload::start_for_next(&opened.presentation);
-    Ok(Loaded { presentation: opened.presentation, source: std::sync::Arc::new(opened.source), password: used, csv_stream, jtd_original: None, jtd_gallery: false, lazy_workbook })
+    Ok(Loaded { presentation: opened.presentation, source: std::sync::Arc::new(opened.source), password: used, csv_stream, jtd_original: None, jtd_gallery: false, lazy_workbook, native_backend_active: false })
 }
 
 /// Files at least this large get a GearEngine 2.0 Stage 1/2 structure read before the full read.

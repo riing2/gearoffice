@@ -2992,6 +2992,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "gear-spreadsheet"
+version = "0.8.0"
+dependencies = [
+ "crc32fast",
+ "flate2",
+ "gear-core",
+ "gear-ooxml",
+]
+
+[[package]]
 name = "generator"
 version = "0.8.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4355,6 +4365,7 @@ dependencies = [
  "flate2",
  "gear-core",
  "gear-ooxml",
+ "gear-spreadsheet",
  "ibis-calc",
  "ibis-doc-model",
  "ibis-odf",
@@ -4599,6 +4610,7 @@ dependencies = [
  "gear-ai-transport",
  "gear-ai-ui",
  "gear-ai-writer",
+ "gear-spreadsheet",
  "getrandom 0.3.4",
  "gpui-android",
  "gpui-ios",

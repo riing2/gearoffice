@@ -1,0 +1,360 @@
+// Copyright (c) 2026 GearOffice Contributors (2Gear).
+// Internal independent crate — license to be finalized by the project owner.
+//! GearSpreadsheet 1.0 Comprehensive P0 Data Integrity, Concurrency, Typed Cell Model,
+//! Calc Boundary, Indexed Storage Benchmark, and Incremental Memory Budget Suite.
+
+use std::io::Write;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Instant;
+
+use flate2::Compression;
+use flate2::write::DeflateEncoder;
+use gear_spreadsheet::{
+    CalcDataSource, CellValue, DependencyReadiness, GearSpreadsheetError, GearWorkbook,
+    LoadingState, SaveMode,
+};
+
+/// Minimal valid ZIP builder (CRC32 + DEFLATE) for deterministic test fixtures.
+fn build_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut cd = Vec::new();
+    for (name, data) in entries {
+        let lfh_off = out.len() as u32;
+        let crc = crc32fast::hash(data);
+        let mut enc = DeflateEncoder::new(Vec::new(), Compression::fast());
+        enc.write_all(data).unwrap();
+        let comp = enc.finish().unwrap();
+        let nb = name.as_bytes();
+        // LFH
+        out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
+        out.extend_from_slice(&20u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&8u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&crc.to_le_bytes());
+        out.extend_from_slice(&(comp.len() as u32).to_le_bytes());
+        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        out.extend_from_slice(&(nb.len() as u16).to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(nb);
+        out.extend_from_slice(&comp);
+        // CD
+        cd.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
+        cd.extend_from_slice(&20u16.to_le_bytes());
+        cd.extend_from_slice(&20u16.to_le_bytes());
+        cd.extend_from_slice(&0u16.to_le_bytes());
+        cd.extend_from_slice(&8u16.to_le_bytes());
+        cd.extend_from_slice(&0u16.to_le_bytes());
+        cd.extend_from_slice(&0u16.to_le_bytes());
+        cd.extend_from_slice(&crc.to_le_bytes());
+        cd.extend_from_slice(&(comp.len() as u32).to_le_bytes());
+        cd.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        cd.extend_from_slice(&(nb.len() as u16).to_le_bytes());
+        cd.extend_from_slice(&0u16.to_le_bytes());
+        cd.extend_from_slice(&0u16.to_le_bytes());
+        cd.extend_from_slice(&0u16.to_le_bytes());
+        cd.extend_from_slice(&0u16.to_le_bytes());
+        cd.extend_from_slice(&0u32.to_le_bytes());
+        cd.extend_from_slice(&lfh_off.to_le_bytes());
+        cd.extend_from_slice(nb);
+    }
+    let cd_off = out.len() as u32;
+    let cd_sz = cd.len() as u32;
+    out.extend_from_slice(&cd);
+    out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+    out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+    out.extend_from_slice(&cd_sz.to_le_bytes());
+    out.extend_from_slice(&cd_off.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out
+}
+
+fn build_multi_sheet_xlsx(sheets: &[(&str, String)]) -> Vec<u8> {
+    let mut entries: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut ct = String::from(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>"#,
+    );
+    let mut wb = String::from(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>"#,
+    );
+    let mut wb_rels = String::from(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+    );
+
+    for (i, (name, xml)) in sheets.iter().enumerate() {
+        let idx = i + 1;
+        ct.push_str(&format!(
+            r#"<Override PartName="/xl/worksheets/sheet{idx}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>"#
+        ));
+        wb.push_str(&format!(
+            r#"<sheet name="{name}" sheetId="{idx}" r:id="rId{idx}"/>"#
+        ));
+        wb_rels.push_str(&format!(
+            r#"<Relationship Id="rId{idx}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet{idx}.xml"/>"#
+        ));
+        entries.push((format!("xl/worksheets/sheet{idx}.xml"), xml.as_bytes().to_vec()));
+    }
+    ct.push_str("</Types>");
+    wb.push_str("</sheets></workbook>");
+    wb_rels.push_str("</Relationships>");
+
+    let root_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>"#;
+
+    entries.push(("[Content_Types].xml".to_string(), ct.into_bytes()));
+    entries.push(("_rels/.rels".to_string(), root_rels.as_bytes().to_vec()));
+    entries.push(("xl/workbook.xml".to_string(), wb.into_bytes()));
+    entries.push(("xl/_rels/workbook.xml.rels".to_string(), wb_rels.into_bytes()));
+
+    let refs: Vec<(&str, &[u8])> = entries.iter().map(|(k, v)| (k.as_str(), v.as_slice())).collect();
+    build_zip(&refs)
+}
+
+fn make_sheet_xml(rows: usize) -> String {
+    let mut s = String::with_capacity(rows * 64 + 256);
+    s.push_str(r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>"#);
+    for r in 1..=rows {
+        s.push_str(&format!(
+            r#"<row r="{r}"><c r="A{r}" t="inlineStr"><is><t>Row_{r}</t></is></c><c r="B{r}"><v>{}</v></c></row>"#,
+            r * 10
+        ));
+    }
+    s.push_str("</sheetData></worksheet>");
+    s
+}
+
+fn tmp_path(name: &str) -> PathBuf {
+    std::env::temp_dir().join(format!("gear_ss_1_0_{}_{name}", std::process::id()))
+}
+
+#[test]
+fn p0_concurrent_save_never_loses_mid_save_edits_undo_redo_or_save_as() {
+    let path = tmp_path("concurrent_save.xlsx");
+    let copy_path = tmp_path("export_copy.xlsx");
+    let save_as_path = tmp_path("save_as_rebind.xlsx");
+    let _ = std::fs::remove_file(&path);
+    let _ = std::fs::remove_file(&copy_path);
+    let _ = std::fs::remove_file(&save_as_path);
+
+    std::fs::write(&path, build_multi_sheet_xlsx(&[("Sheet1", make_sheet_xml(10))])).unwrap();
+
+    let wb = Arc::new(GearWorkbook::open(&path, 32 * 1024 * 1024).unwrap());
+    wb.activate_sheet(0).unwrap();
+
+    // Case 1: Edit A1 -> Start Save -> Edit B1 mid-save -> Complete Save.
+    wb.edit_cell(0, 0, 0, "A1_v1").unwrap();
+    let stats1 = wb
+        .save_lossless_with_hook(&path, SaveMode::InPlace, || {
+            wb.edit_cell(0, 0, 1, "B1_during_save").unwrap();
+        })
+        .unwrap();
+    assert!(
+        stats1.still_dirty_after_save,
+        "B1 arrived during save so workbook MUST remain Dirty!"
+    );
+    assert!(wb.is_dirty());
+
+    // Case 2: Edit A1 again mid-save -> Complete Save.
+    let stats2 = wb
+        .save_lossless_with_hook(&path, SaveMode::InPlace, || {
+            wb.edit_cell(0, 0, 0, "A1_v2_during_save").unwrap();
+        })
+        .unwrap();
+    assert!(
+        stats2.still_dirty_after_save,
+        "Newer edit to A1 during save MUST NOT be cleared!"
+    );
+
+    // Flush the pending A1_v2 edit.
+    let stats3 = wb.save_lossless_with_mode(&path, SaveMode::InPlace).unwrap();
+    assert!(!stats3.still_dirty_after_save);
+
+    // Reopen and verify BOTH A1_v2_during_save and B1_during_save survived!
+    let reopened = GearWorkbook::open(&path, 16 * 1024 * 1024).unwrap();
+    reopened.activate_sheet(0).unwrap();
+    assert_eq!(reopened.get_cell(0, 0, 0).unwrap().raw_value, "A1_v2_during_save");
+    assert_eq!(reopened.get_cell(0, 0, 1).unwrap().raw_value, "B1_during_save");
+
+    // Case 3: Undo during save -> must stay dirty and persist reverted value on next save!
+    wb.edit_cell(0, 1, 0, "A2_temp").unwrap();
+    let stats_undo = wb
+        .save_lossless_with_hook(&path, SaveMode::InPlace, || {
+            assert!(wb.undo().unwrap());
+        })
+        .unwrap();
+    assert!(stats_undo.still_dirty_after_save, "Undo during save MUST keep sheet Dirty!");
+    wb.save_lossless_with_mode(&path, SaveMode::InPlace).unwrap();
+    let reopened2 = GearWorkbook::open(&path, 16 * 1024 * 1024).unwrap();
+    reopened2.activate_sheet(0).unwrap();
+    assert_eq!(reopened2.get_cell(0, 1, 0).unwrap().raw_value, "Row_2");
+
+    // Case 4: Redo during save -> must stay dirty and persist redone value!
+    wb.edit_cell(0, 2, 0, "A3_edited").unwrap();
+    assert!(wb.undo().unwrap());
+    let stats_redo = wb
+        .save_lossless_with_hook(&path, SaveMode::InPlace, || {
+            assert!(wb.redo().unwrap());
+        })
+        .unwrap();
+    assert!(stats_redo.still_dirty_after_save, "Redo during save MUST keep sheet Dirty!");
+    wb.save_lossless_with_mode(&path, SaveMode::InPlace).unwrap();
+    let reopened3 = GearWorkbook::open(&path, 16 * 1024 * 1024).unwrap();
+    reopened3.activate_sheet(0).unwrap();
+    assert_eq!(reopened3.get_cell(0, 2, 0).unwrap().raw_value, "A3_edited");
+
+    // Case 5: ExportCopy does NOT clear dirty state or rebind source path.
+    wb.edit_cell(0, 3, 0, "A4_unsaved").unwrap();
+    let stats_copy = wb.save_lossless_with_mode(&copy_path, SaveMode::ExportCopy).unwrap();
+    assert!(stats_copy.still_dirty_after_save);
+    assert_eq!(wb.source_path(), path);
+
+    // Case 6: SaveAsRebind rebinds source path, subsequent InPlace saves go to new path!
+    let stats_rebind = wb
+        .save_lossless_with_mode(&save_as_path, SaveMode::SaveAsRebind)
+        .unwrap();
+    assert!(!stats_rebind.still_dirty_after_save);
+    assert_eq!(wb.source_path(), save_as_path);
+    wb.edit_cell(0, 4, 0, "A5_in_new_file").unwrap();
+    wb.save_lossless_with_mode(&save_as_path, SaveMode::InPlace).unwrap();
+    let reopened_as = GearWorkbook::open(&save_as_path, 16 * 1024 * 1024).unwrap();
+    reopened_as.activate_sheet(0).unwrap();
+    assert_eq!(reopened_as.get_cell(0, 4, 0).unwrap().raw_value, "A5_in_new_file");
+
+    // Case 7: External file modification detection preserves dirty state!
+    wb.edit_cell(0, 5, 0, "A6_conflict").unwrap();
+    std::fs::write(&save_as_path, b"external_corruption_bytes_12345").unwrap();
+    let ext_err = wb.save_lossless_with_mode(&save_as_path, SaveMode::InPlace);
+    assert!(ext_err.is_err(), "External modification MUST abort save!");
+    assert!(wb.is_dirty(), "Failed save MUST NOT clear dirty state!");
+
+    let _ = std::fs::remove_file(&path);
+    let _ = std::fs::remove_file(&copy_path);
+    let _ = std::fs::remove_file(&save_as_path);
+}
+
+#[test]
+fn p0_partial_worksheet_editing_blocks_unloaded_range_and_survives_late_chunks() {
+    let path = tmp_path("partial_edit.xlsx");
+    let _ = std::fs::remove_file(&path);
+    // 5,000 rows => first chunk is rows 0..256, second chunk is 256..4352, third is 4352..5000.
+    std::fs::write(&path, build_multi_sheet_xlsx(&[("Big", make_sheet_xml(5_000))])).unwrap();
+
+    let wb = GearWorkbook::open(&path, 64 * 1024 * 1024).unwrap();
+
+    // Unloaded worksheet edit MUST fail!
+    assert!(matches!(
+        wb.edit_cell(0, 0, 0, "nope"),
+        Err(GearSpreadsheetError::SheetUnloaded(_))
+    ));
+
+    let mut tested_partial = false;
+    wb.activate_sheet_with_hook(0, |chunk_idx| {
+        if chunk_idx == 0 {
+            tested_partial = true;
+            // Chunk 0 (rows 0..256) is loaded: editing row 5 MUST succeed!
+            wb.edit_cell(0, 5, 0, "EDITED_IN_PARTIAL").unwrap();
+            // Row 4900 is NOT loaded yet: editing MUST be rejected with RangeNotLoaded!
+            let err = wb.edit_cell(0, 4900, 0, "SHOULD_FAIL");
+            assert!(
+                matches!(err, Err(GearSpreadsheetError::RangeNotLoaded { row: 4900, .. })),
+                "Expected RangeNotLoaded, got {err:?}"
+            );
+        }
+    })
+    .unwrap();
+
+    assert!(tested_partial);
+    // After ALL late chunks arrived, our mutation in row 5 MUST STILL WIN and have NO duplicates!
+    assert_eq!(wb.get_cell(0, 5, 0).unwrap().raw_value, "EDITED_IN_PARTIAL");
+    let row5_cells = wb.query_viewport_rows(0, 5, 5);
+    assert_eq!(
+        row5_cells.iter().filter(|c| c.col == 0).count(),
+        1,
+        "Must never duplicate edited cell!"
+    );
+
+    let _ = std::fs::remove_file(&path);
+}
+
+#[test]
+fn typed_cell_model_preserves_leading_zeros_vietnamese_unicode_and_calc_pending_dependency() {
+    let path = tmp_path("typed_cells.xlsx");
+    let _ = std::fs::remove_file(&path);
+
+    let s1 = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>001095012345</t></is></c><c r="B1" t="inlineStr"><is><t>0901234567</t></is></c><c r="C1" t="inlineStr"><is><t>Nguyễn Văn Ánh — Tờ trình</t></is></c><c r="D1" t="b"><v>1</v></c><c r="E1" t="e"><v>#DIV/0!</v></c><c r="F1"><f>Sheet2!A1*2</f><v>200</v></c></row></sheetData></worksheet>"#.to_string();
+    let s2 = make_sheet_xml(5);
+
+    std::fs::write(&path, build_multi_sheet_xlsx(&[("Sheet1", s1), ("Sheet2", s2)])).unwrap();
+    let wb = GearWorkbook::open(&path, 32 * 1024 * 1024).unwrap();
+    wb.activate_sheet(0).unwrap();
+
+    // Leading zeros & Vietnamese Unicode preserved verbatim as Text (never coerced to Number!).
+    assert!(matches!(wb.get_cell(0, 0, 0).unwrap().typed, CellValue::Text(ref s) if s.as_ref() == "001095012345"));
+    assert!(matches!(wb.get_cell(0, 0, 1).unwrap().typed, CellValue::Text(ref s) if s.as_ref() == "0901234567"));
+    assert!(matches!(wb.get_cell(0, 0, 2).unwrap().typed, CellValue::Text(ref s) if s.as_ref() == "Nguyễn Văn Ánh — Tờ trình"));
+    assert!(matches!(wb.get_cell(0, 0, 3).unwrap().typed, CellValue::Boolean(true)));
+    assert!(matches!(wb.get_cell(0, 0, 4).unwrap().typed, CellValue::Error(_)));
+    assert!(matches!(wb.get_cell(0, 0, 5).unwrap().typed, CellValue::Formula { ref expr, .. } if expr.as_ref() == "Sheet2!A1*2"));
+
+    // CalcDataSource boundary: Sheet2 is NOT loaded yet -> MUST return PendingDependency (NEVER fake 0!).
+    let lookup = wb.lookup_cell(1, 0, 0);
+    assert_eq!(lookup, Err(DependencyReadiness::PendingDependency { sheet_index: 1 }));
+
+    // Once Sheet2 is activated, lookup succeeds!
+    wb.activate_sheet(1).unwrap();
+    assert!(matches!(wb.lookup_cell(1, 0, 0), Ok(CellValue::Text(ref s)) if s.as_ref() == "Row_1"));
+
+    let _ = std::fs::remove_file(&path);
+}
+
+#[test]
+fn indexed_cell_store_benchmark_and_incremental_memory_eviction() {
+    let path = tmp_path("indexed_bench.xlsx");
+    let _ = std::fs::remove_file(&path);
+
+    let s1 = make_sheet_xml(100_000);
+    let s2 = make_sheet_xml(50_000);
+    std::fs::write(&path, build_multi_sheet_xlsx(&[("Dense100k", s1), ("Second50k", s2)])).unwrap();
+
+    // Tight 12 MiB budget to trigger incremental eviction during streaming of Second50k!
+    let wb = GearWorkbook::open(&path, 12 * 1024 * 1024).unwrap();
+    let m1 = wb.activate_sheet(0).unwrap();
+
+    // Benchmark 10,000 random cell lookups across 100,000 rows via O(log C + log K) binary search!
+    let t_rand = Instant::now();
+    let mut hits = 0usize;
+    for i in 0..10_000u32 {
+        let row = (i.wrapping_mul(7919)) % 100_000;
+        if wb.get_cell(0, row, 1).is_some() {
+            hits += 1;
+        }
+    }
+    let rand_ms = t_rand.elapsed().as_secs_f64() * 1000.0;
+    assert_eq!(hits, 10_000);
+
+    // Benchmark viewport query (50 rows at row 99,900)
+    let t_vp = Instant::now();
+    let vp = wb.query_viewport_rows(0, 99_900, 99_949);
+    let vp_ms = t_vp.elapsed().as_secs_f64() * 1000.0;
+    assert_eq!(vp.len(), 100); // 50 rows x 2 cols
+
+    // Activate Second50k -> Dense100k (clean) should be evicted DURING streaming!
+    let m2 = wb.activate_sheet(1).unwrap();
+    assert!(
+        m2.evicted_sheets.iter().any(|n| n == "Dense100k"),
+        "Incremental memory budget must evict clean inactive Dense100k during streaming! evicted={:?}",
+        m2.evicted_sheets
+    );
+    assert_eq!(wb.sheet_state(0).unwrap().loading, LoadingState::Evicted);
+
+    println!(
+        "GEARSPREADSHEET_1_0_STORAGE_BENCH | Dense100k_load={:.2}ms | 10k_random_lookups={:.3}ms | viewport_50rows_at_99900={:.4}ms | evicted={:?}",
+        m1.fully_loaded_ms, rand_ms, vp_ms, m2.evicted_sheets
+    );
+
+    let _ = std::fs::remove_file(&path);
+}

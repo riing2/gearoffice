@@ -1,0 +1,17 @@
+# Copyright (c) 2026 GearOffice Contributors (2Gear).
+# Internal independent crate — license to be finalized by the project owner.
+
+[package]
+name = "gear-spreadsheet"
+description = "Independent native Spreadsheet engine for GearOffice: indexed sparse cell storage, exact typed cell data model, streaming OOXML materialization, incremental memory budgeting, revision-safe concurrent save, and neutral calculation boundary."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+gear-core.workspace = true
+gear-ooxml.workspace = true
+
+[dev-dependencies]
+crc32fast = "1.5"
+flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }

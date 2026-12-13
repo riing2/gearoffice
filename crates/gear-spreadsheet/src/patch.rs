@@ -1,0 +1,453 @@
+// Copyright (c) 2026 GearOffice Contributors (2Gear).
+// Internal independent crate — license to be finalized by the project owner.
+//! True Streaming Lossless Worksheet XML Patch Engine (`gear-spreadsheet`).
+//!
+//! Powered by `gear_ooxml::XmlStreamReader`:
+//! - Streams directly from `R: BufRead` to `W: Write + ?Sized` (ZERO full `patched_xml: Vec<u8>`!).
+//! - Uses `is_spreadsheetml_ns` URI guards so vendor extension elements (`<gv:row>`, `<extLst>`)
+//!   are copied byte-for-byte untouched.
+//! - Preserves all 19+ complex SpreadsheetML structures (`sheetViews`, `cols`, `mergeCells`,
+//!   `conditionalFormatting`, `dataValidations`, `autoFilter`, `drawing`, `tableParts`, `extLst`,
+//!   comments/legacyDrawing, pageMargins, pageSetup, sheetProtection, etc.).
+
+use std::collections::BTreeMap;
+use std::io::{BufRead, Write};
+
+use gear_ooxml::{
+    XmlEvent, XmlStreamReader, escape_xml_attr, escape_xml_text, is_spreadsheetml_ns,
+    local_name_str, tag_prefix_str,
+};
+
+use crate::changeset::{CellPatch, CellPatchValue, WorksheetChangeSet};
+use crate::error::GearSpreadsheetError;
+
+/// Summary statistics returned by [`patch_worksheet_xml_streaming`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PatchStats {
+    pub cells_patched_in_place: usize,
+    pub cells_inserted: usize,
+    pub cells_cleared: usize,
+    pub rows_inserted: usize,
+}
+
+/// Formats 0-based `(row, col)` into Excel A1 notation (e.g. `(0, 0) -> "A1"`).
+pub fn format_a1_ref(row: u32, col: u32) -> String {
+    let mut c = col + 1;
+    let mut letters = Vec::with_capacity(4);
+    while c > 0 {
+        let rem = ((c - 1) % 26) as u8;
+        letters.push(b'A' + rem);
+        c = (c - 1) / 26;
+    }
+    letters.reverse();
+    let mut out = String::with_capacity(letters.len() + 8);
+    for ch in letters {
+        out.push(ch as char);
+    }
+    out.push_str(&(row + 1).to_string());
+    out
+}
+
+/// Parses an A1 cell reference into 0-based `(row, col)`.
+pub fn parse_a1_ref(r: &str) -> (u32, u32) {
+    let mut col = 0u32;
+    let mut row = 0u32;
+    for b in r.bytes() {
+        if b.is_ascii_alphabetic() {
+            col = col * 26 + ((b.to_ascii_uppercase() - b'A') as u32 + 1);
+        } else if b.is_ascii_digit() {
+            row = row * 10 + (b - b'0') as u32;
+        }
+    }
+    (row.saturating_sub(1), col.saturating_sub(1))
+}
+
+fn prefixed(prefix: Option<&str>, local: &str) -> String {
+    match prefix {
+        Some(p) if !p.is_empty() => format!("{p}:{local}"),
+        _ => local.to_string(),
+    }
+}
+
+fn write_patched_cell<W: Write + ?Sized>(
+    out: &mut W,
+    prefix: Option<&str>,
+    patch: &CellPatch,
+    preserved_style: Option<&str>,
+) -> std::io::Result<()> {
+    if matches!(patch.value, CellPatchValue::Clear) {
+        return Ok(());
+    }
+    let a1 = format_a1_ref(patch.row, patch.col);
+    let c_tag = prefixed(prefix, "c");
+    let v_tag = prefixed(prefix, "v");
+    let f_tag = prefixed(prefix, "f");
+    let is_tag = prefixed(prefix, "is");
+    let t_tag = prefixed(prefix, "t");
+
+    let style_attr = if let Some(s) = patch.style_override {
+        format!(" s=\"{s}\"")
+    } else if let Some(s) = preserved_style {
+        format!(" s=\"{}\"", escape_xml_attr(s))
+    } else {
+        String::new()
+    };
+
+    match &patch.value {
+        CellPatchValue::Clear => Ok(()),
+        CellPatchValue::Numeric(val) => {
+            write!(
+                out,
+                "<{c_tag} r=\"{a1}\"{style_attr}><{v_tag}>{}</{v_tag}></{c_tag}>",
+                escape_xml_text(val)
+            )
+        }
+        CellPatchValue::InlineString(text) => {
+            let needs_preserve = text.starts_with(' ')
+                || text.ends_with(' ')
+                || text.contains('\n')
+                || text.contains('\t');
+            let sp = if needs_preserve {
+                " xml:space=\"preserve\""
+            } else {
+                ""
+            };
+            write!(
+                out,
+                "<{c_tag} r=\"{a1}\"{style_attr} t=\"inlineStr\"><{is_tag}><{t_tag}{sp}>{}</{t_tag}></{is_tag}></{c_tag}>",
+                escape_xml_text(text)
+            )
+        }
+        CellPatchValue::SharedStringIndex(idx) => {
+            write!(
+                out,
+                "<{c_tag} r=\"{a1}\"{style_attr} t=\"s\"><{v_tag}>{idx}</{v_tag}></{c_tag}>"
+            )
+        }
+        CellPatchValue::Boolean(b) => {
+            write!(
+                out,
+                "<{c_tag} r=\"{a1}\"{style_attr} t=\"b\"><{v_tag}>{}</{v_tag}></{c_tag}>",
+                if *b { "1" } else { "0" }
+            )
+        }
+        CellPatchValue::Error(err) => {
+            write!(
+                out,
+                "<{c_tag} r=\"{a1}\"{style_attr} t=\"e\"><{v_tag}>{}</{v_tag}></{c_tag}>",
+                escape_xml_text(err)
+            )
+        }
+        CellPatchValue::Formula {
+            formula,
+            cached_value,
+            cached_is_string,
+        } => {
+            let t_attr = if *cached_is_string { " t=\"str\"" } else { "" };
+            write!(
+                out,
+                "<{c_tag} r=\"{a1}\"{style_attr}{t_attr}><{f_tag}>{}</{f_tag}>",
+                escape_xml_text(formula)
+            )?;
+            if let Some(cv) = cached_value {
+                write!(out, "<{v_tag}>{}</{v_tag}>", escape_xml_text(cv))?;
+            }
+            write!(out, "</{c_tag}>")
+        }
+    }
+}
+
+fn write_new_row<W: Write + ?Sized>(
+    out: &mut W,
+    prefix: Option<&str>,
+    row_0: u32,
+    patches: &BTreeMap<u32, CellPatch>,
+) -> std::io::Result<()> {
+    if patches
+        .values()
+        .all(|p| matches!(p.value, CellPatchValue::Clear))
+    {
+        return Ok(());
+    }
+    let row_tag = prefixed(prefix, "row");
+    write!(out, "<{row_tag} r=\"{}\">", row_0 + 1)?;
+    for patch in patches.values() {
+        write_patched_cell(out, prefix, patch, None)?;
+    }
+    write!(out, "</{row_tag}>")
+}
+
+/// Streams a worksheet XML from `input` to `output`, applying ONLY the dirty cell mutations in
+/// `changes` while copying every untouched byte (including extensions, namespaces, drawings,
+/// tables, conditional formatting, merges, freeze panes) verbatim!
+pub fn patch_worksheet_xml_streaming<R: BufRead, W: Write + ?Sized>(
+    input: R,
+    output: &mut W,
+    changes: &WorksheetChangeSet,
+) -> Result<PatchStats, GearSpreadsheetError> {
+    let mut stats = PatchStats::default();
+    if changes.is_empty() {
+        let mut reader = input;
+        std::io::copy(&mut reader, output)
+            .map_err(|e| GearSpreadsheetError::SaveFailed(e.to_string()))?;
+        return Ok(stats);
+    }
+
+    let mut pending_by_row: BTreeMap<u32, BTreeMap<u32, CellPatch>> = BTreeMap::new();
+    for (&(r, c), v) in &changes.entries {
+        pending_by_row
+            .entry(r)
+            .or_default()
+            .insert(c, v.patch.clone());
+    }
+
+    let mut xml = XmlStreamReader::new(input);
+    let mut sheet_prefix: Option<String> = None;
+    let mut in_sheet_data = false;
+    let mut cur_row: Option<u32> = None;
+    let mut cur_row_patches: BTreeMap<u32, CellPatch> = BTreeMap::new();
+    let mut skipping_cell_depth = 0usize;
+
+    loop {
+        let event = xml.next_event()?;
+        match event {
+            XmlEvent::Eof => break,
+
+            XmlEvent::Start {
+                ref qname,
+                ref namespace_uri,
+                ref attrs,
+                ref raw,
+            } => {
+                if skipping_cell_depth > 0 {
+                    skipping_cell_depth += 1;
+                    continue;
+                }
+                let is_sml = is_spreadsheetml_ns(namespace_uri.as_deref());
+                let local = local_name_str(qname);
+                if is_sml && local == "sheetData" {
+                    sheet_prefix = tag_prefix_str(qname).map(str::to_string);
+                    in_sheet_data = true;
+                    output
+                        .write_all(raw)
+                        .map_err(|e| GearSpreadsheetError::SaveFailed(e.to_string()))?;
+                } else if is_sml && in_sheet_data && local == "row" {
+                    let row_0 = attrs
+                        .iter()
+                        .find(|a| a.name == "r")
+                        .and_then(|a| a.value.parse::<u32>().ok())
+                        .map(|n| n.saturating_sub(1))
+                        .unwrap_or(0);
+                    // Emit any brand-new rows strictly before `row_0`.
+                    let before_keys: Vec<u32> = pending_by_row
+                        .range(..row_0)
+                        .map(|(&k, _)| k)
+                        .collect();
+                    for rk in before_keys {
+                        if let Some(rp) = pending_by_row.remove(&rk) {
+                            let inserted = rp.values().filter(|p| !matches!(p.value, CellPatchValue::Clear)).count();
+                            if inserted > 0 {
+                                stats.rows_inserted += 1;
+                                stats.cells_inserted += inserted;
+                            }
+                            write_new_row(output, sheet_prefix.as_deref(), rk, &rp)
+                                .map_err(|e| GearSpreadsheetError::SaveFailed(e.to_string()))?;
+                        }
+                    }
+                    cur_row = Some(row_0);
+                    cur_row_patches = pending_by_row.remove(&row_0).unwrap_or_default();
+                    output
+                        .write_all(raw)
+                        .map_err(|e| GearSpreadsheetError::SaveFailed(e.to_string()))?;
+                } else if is_sml && cur_row.is_some() && local == "c" {
+                    let row_0 = cur_row.unwrap();
+                    let col_0 = attrs
+                        .iter()
+                        .find(|a| a.name == "r")
+                        .map(|a| parse_a1_ref(&a.value).1)
+                        .unwrap_or(0);
+                    // Emit any new cells in this row strictly before `col_0`.
+                    let before_cols: Vec<u32> = cur_row_patches
+                        .range(..col_0)
+                        .map(|(&k, _)| k)
+                        .collect();
+                    for ck in before_cols {
+                        if let Some(cp) = cur_row_patches.remove(&ck) {
+                            if !matches!(cp.value, CellPatchValue::Clear) {
+                                stats.cells_inserted += 1;
+                            }
+                            write_patched_cell(output, sheet_prefix.as_deref(), &cp, None)
+                                .map_err(|e| GearSpreadsheetError::SaveFailed(e.to_string()))?;
+                        }
+                    }
+                    if let Some(patch) = cur_row_patches.remove(&col_0) {
+                        if matches!(patch.value, CellPatchValue::Clear) {
+                            stats.cells_cleared += 1;
+                        } else {
+                            stats.cells_patched_in_place += 1;
+                        }
+                        let existing_style = attrs
+                            .iter()
+                            .find(|a| a.name == "s")
+                            .map(|a| a.value.as_str());
+                        write_patched_cell(
+                            output,
+                            sheet_prefix.as_deref(),
+                            &patch,
+                            existing_style,
+                        )
+                        .map_err(|e| GearSpreadsheetError::SaveFailed(e.to_string()))?;
+                        skipping_cell_depth = 1;
+                    } else {
+                        let _ = row_0;
+                        output
+                            .write_all(raw)
+                            .map_err(|e| GearSpreadsheetError::SaveFailed(e.to_string()))?;
+                    }
+                } else {
+                    output
+                        .write_all(raw)
+                        .map_err(|e| GearSpreadsheetError::SaveFailed(e.to_string()))?;
+                }
+            }
+
+            XmlEvent::Empty {
+                ref qname,
+                ref namespace_uri,
+                ref attrs,
+                ref raw,
+            } => {
+                if skipping_cell_depth > 0 {
+                    continue;
+                }
+                let is_sml = is_spreadsheetml_ns(namespace_uri.as_deref());
+                let local = local_name_str(qname);
+                if is_sml && local == "sheetData" {
+                    sheet_prefix = tag_prefix_str(qname).map(str::to_string);
+                    let sd_tag = prefixed(sheet_prefix.as_deref(), "sheetData");
+                    write!(output, "<{sd_tag}>")
+                        .map_err(|e| GearSpreadsheetError::SaveFailed(e.to_string()))?;
+                    let rem_keys: Vec<u32> = pending_by_row.keys().copied().collect();
+                    for rk in rem_keys {
+                        if let Some(rp) = pending_by_row.remove(&rk) {
+                            let inserted = rp.values().filter(|p| !matches!(p.value, CellPatchValue::Clear)).count();
+                            if inserted > 0 {
+                                stats.rows_inserted += 1;
+                                stats.cells_inserted += inserted;
+                            }
+                            write_new_row(output, sheet_prefix.as_deref(), rk, &rp)
+                                .map_err(|e| GearSpreadsheetError::SaveFailed(e.to_string()))?;
+                        }
+                    }
+                    write!(output, "</{sd_tag}>")
+                        .map_err(|e| GearSpreadsheetError::SaveFailed(e.to_string()))?;
+                } else if is_sml && cur_row.is_some() && local == "c" {
+                    let col_0 = attrs
+                        .iter()
+                        .find(|a| a.name == "r")
+                        .map(|a| parse_a1_ref(&a.value).1)
+                        .unwrap_or(0);
+                    let before_cols: Vec<u32> = cur_row_patches
+                        .range(..col_0)
+                        .map(|(&k, _)| k)
+                        .collect();
+                    for ck in before_cols {
+                        if let Some(cp) = cur_row_patches.remove(&ck) {
+                            if !matches!(cp.value, CellPatchValue::Clear) {
+                                stats.cells_inserted += 1;
+                            }
+                            write_patched_cell(output, sheet_prefix.as_deref(), &cp, None)
+                                .map_err(|e| GearSpreadsheetError::SaveFailed(e.to_string()))?;
+                        }
+                    }
+                    if let Some(patch) = cur_row_patches.remove(&col_0) {
+                        if matches!(patch.value, CellPatchValue::Clear) {
+                            stats.cells_cleared += 1;
+                        } else {
+                            stats.cells_patched_in_place += 1;
+                        }
+                        let existing_style = attrs
+                            .iter()
+                            .find(|a| a.name == "s")
+                            .map(|a| a.value.as_str());
+                        write_patched_cell(
+                            output,
+                            sheet_prefix.as_deref(),
+                            &patch,
+                            existing_style,
+                        )
+                        .map_err(|e| GearSpreadsheetError::SaveFailed(e.to_string()))?;
+                    } else {
+                        output
+                            .write_all(raw)
+                            .map_err(|e| GearSpreadsheetError::SaveFailed(e.to_string()))?;
+                    }
+                } else {
+                    output
+                        .write_all(raw)
+                        .map_err(|e| GearSpreadsheetError::SaveFailed(e.to_string()))?;
+                }
+            }
+
+            XmlEvent::End {
+                ref qname,
+                ref namespace_uri,
+                ref raw,
+            } => {
+                if skipping_cell_depth > 0 {
+                    skipping_cell_depth -= 1;
+                    continue;
+                }
+                let is_sml = is_spreadsheetml_ns(namespace_uri.as_deref());
+                let local = local_name_str(qname);
+                if is_sml && cur_row.is_some() && local == "row" {
+                    // Flush remaining patched/inserted cells at end of this row.
+                    for cp in cur_row_patches.values() {
+                        if !matches!(cp.value, CellPatchValue::Clear) {
+                            stats.cells_inserted += 1;
+                        }
+                        write_patched_cell(output, sheet_prefix.as_deref(), cp, None)
+                            .map_err(|e| GearSpreadsheetError::SaveFailed(e.to_string()))?;
+                    }
+                    cur_row_patches.clear();
+                    cur_row = None;
+                    output
+                        .write_all(raw)
+                        .map_err(|e| GearSpreadsheetError::SaveFailed(e.to_string()))?;
+                } else if is_sml && in_sheet_data && local == "sheetData" {
+                    // Flush remaining newly created rows before `</sheetData>`.
+                    let rem_keys: Vec<u32> = pending_by_row.keys().copied().collect();
+                    for rk in rem_keys {
+                        if let Some(rp) = pending_by_row.remove(&rk) {
+                            let inserted = rp.values().filter(|p| !matches!(p.value, CellPatchValue::Clear)).count();
+                            if inserted > 0 {
+                                stats.rows_inserted += 1;
+                                stats.cells_inserted += inserted;
+                            }
+                            write_new_row(output, sheet_prefix.as_deref(), rk, &rp)
+                                .map_err(|e| GearSpreadsheetError::SaveFailed(e.to_string()))?;
+                        }
+                    }
+                    in_sheet_data = false;
+                    output
+                        .write_all(raw)
+                        .map_err(|e| GearSpreadsheetError::SaveFailed(e.to_string()))?;
+                } else {
+                    output
+                        .write_all(raw)
+                        .map_err(|e| GearSpreadsheetError::SaveFailed(e.to_string()))?;
+                }
+            }
+
+            XmlEvent::Text { ref raw } | XmlEvent::CData { ref raw, .. } | XmlEvent::Raw(ref raw) => {
+                if skipping_cell_depth == 0 {
+                    output
+                        .write_all(raw)
+                        .map_err(|e| GearSpreadsheetError::SaveFailed(e.to_string()))?;
+                }
+            }
+        }
+    }
+
+    Ok(stats)
+}

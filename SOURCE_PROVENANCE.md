@@ -22,6 +22,8 @@
 |---|:---:|---|---:|---:|---:|---|
 | `crates/gear-core` | Yes | **INDEPENDENT** | 0 | 0 | 6 | Internal (`publish=false`, license pending owner decision) |
 | `crates/gear-ai` | Yes | **INDEPENDENT** | 0 | 0 | 6 | Internal (`publish=false`, license pending owner decision) |
+| `crates/gear-ooxml` | Yes | **INDEPENDENT** | 0 | 0 | 7 | Internal (`publish=false`, license pending owner decision; 0 `ibis-*` deps) |
+| `crates/gear-spreadsheet` | Yes | **INDEPENDENT** | 0 | 0 | 8 | Internal (`publish=false`, license pending owner decision; 0 `ibis-*` deps) |
 | `crates/ibis-office-base` | Yes | **DERIVATIVE** | 4 | 4 | 4 | `AGPL-3.0-only` |
 | `crates/ibis-office-app` | Yes | **DERIVATIVE** | 146 | 8 | 0 | `AGPL-3.0-only` |
 | `crates/ibis-office-shell` | Yes | **DERIVATIVE** | 161 | 41 | 5 | `AGPL-3.0-only` |

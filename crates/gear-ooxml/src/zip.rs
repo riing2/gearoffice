@@ -138,6 +138,11 @@ impl<R: Read> CrcBoundedReader<R> {
             verified: false,
         }
     }
+
+    /// Returns `true` ONLY if the stream reached EOF AND both CRC32 and uncompressed size matched.
+    pub fn is_crc_verified(&self) -> bool {
+        self.verified
+    }
 }
 
 impl<R: Read> Read for CrcBoundedReader<R> {
@@ -145,7 +150,6 @@ impl<R: Read> Read for CrcBoundedReader<R> {
         let n = self.inner.read(buf)?;
         if n == 0 {
             if !self.verified {
-                self.verified = true;
                 let actual_crc = self.hasher.clone().finalize();
                 if actual_crc != self.expected_crc32 {
                     return Err(std::io::Error::new(
@@ -165,6 +169,7 @@ impl<R: Read> Read for CrcBoundedReader<R> {
                         ),
                     ));
                 }
+                self.verified = true;
             }
             return Ok(0);
         }
@@ -742,12 +747,21 @@ impl StreamingPackageWriter {
             }
 
             let cd_start = u32::try_from(out_file.stream_position()?)
-                .map_err(|_| PackageError::Zip("CD offset exceeds 4 GiB".to_string()))?;
+                .map_err(|_| PackageError::Zip("CD offset exceeds ZIP32 4 GiB limit".to_string()))?;
+            let cd_count_u16 = u16::try_from(cd_list.len()).map_err(|_| {
+                PackageError::Zip(format!(
+                    "Entry count {} exceeds ZIP32 65535 limit",
+                    cd_list.len()
+                ))
+            })?;
             let mut cd_size = 0u32;
             {
                 let mut bw = BufWriter::with_capacity(64 * 1024, &mut out_file);
                 for c in &cd_list {
                     let nb = c.name.as_bytes();
+                    let name_len_u16 = u16::try_from(nb.len()).map_err(|_| {
+                        PackageError::Zip("ZIP entry name exceeds 65535 bytes".to_string())
+                    })?;
                     bw.write_all(&CD_SIG.to_le_bytes())?;
                     bw.write_all(&20u16.to_le_bytes())?;
                     bw.write_all(&20u16.to_le_bytes())?;
@@ -758,7 +772,7 @@ impl StreamingPackageWriter {
                     bw.write_all(&c.crc32.to_le_bytes())?;
                     bw.write_all(&c.comp.to_le_bytes())?;
                     bw.write_all(&c.uncomp.to_le_bytes())?;
-                    bw.write_all(&(nb.len() as u16).to_le_bytes())?;
+                    bw.write_all(&name_len_u16.to_le_bytes())?;
                     bw.write_all(&0u16.to_le_bytes())?;
                     bw.write_all(&0u16.to_le_bytes())?;
                     bw.write_all(&0u16.to_le_bytes())?;
@@ -766,13 +780,15 @@ impl StreamingPackageWriter {
                     bw.write_all(&0u32.to_le_bytes())?;
                     bw.write_all(&c.lfh_off.to_le_bytes())?;
                     bw.write_all(nb)?;
-                    cd_size += 46 + nb.len() as u32;
+                    cd_size = cd_size
+                        .checked_add(46 + nb.len() as u32)
+                        .ok_or_else(|| PackageError::Zip("CD size exceeds ZIP32 4 GiB limit".to_string()))?;
                 }
                 bw.write_all(&EOCD_SIG.to_le_bytes())?;
                 bw.write_all(&0u16.to_le_bytes())?;
                 bw.write_all(&0u16.to_le_bytes())?;
-                bw.write_all(&(cd_list.len() as u16).to_le_bytes())?;
-                bw.write_all(&(cd_list.len() as u16).to_le_bytes())?;
+                bw.write_all(&cd_count_u16.to_le_bytes())?;
+                bw.write_all(&cd_count_u16.to_le_bytes())?;
                 bw.write_all(&cd_size.to_le_bytes())?;
                 bw.write_all(&cd_start.to_le_bytes())?;
                 bw.write_all(&0u16.to_le_bytes())?;

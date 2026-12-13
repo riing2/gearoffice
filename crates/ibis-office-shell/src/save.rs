@@ -337,6 +337,37 @@ impl SlideEditor {
         if self.is_modify_locked() && self.path.as_deref().is_some_and(|own| same_file(own, &path)) {
             return Err(crate::i18n::text("file.modify-locked-no-overwrite").to_string());
         }
+        // GearSpreadsheet 1.0 Native Streaming Lossless Save path (zero eager archive load!).
+        if let Some(wb) = self.native_workbook.clone() {
+            let is_native_xlsx = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("xlsx") || e.eq_ignore_ascii_case("xlsm"));
+            if is_native_xlsx && self.protection_password.is_none() {
+                let pres = self.presentation_for_save();
+                crate::native_sheet::sync_presentation_edits_to_native_workbook(&wb, &pres)?;
+                let mode = if self.path.as_deref() == Some(path.as_path()) {
+                    gear_spreadsheet::SaveMode::InPlace
+                } else {
+                    gear_spreadsheet::SaveMode::SaveAsRebind
+                };
+                wb.save_lossless_with_mode(&path, mode)
+                    .map_err(|e| crate::i18n::format("file.cannot-write", &[("path", &path.display()), ("error", &e)]))?;
+                let name: SharedString = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default().into();
+                window.set_window_title(&format!("{name} - {}", crate::product::NAME));
+                self.file_name = Some(name);
+                self.recent_files = crate::recent_files::add(&path);
+                self.set_file_path(Some(path.clone()));
+                self.opened_from_legacy = false;
+                self.watch.known = crate::file_watch::DiskStamp::stat(&path);
+                self.watch.asked = None;
+                self.document.mark_clean();
+                self.last_autorecover_ms = crate::clock::unix_millis();
+                self.cleanup_active_autorecover_file();
+                self.is_recovered = false;
+                return Ok(());
+            }
+        }
         let source = self.source.clone().ok_or(crate::i18n::text("_shell.saving-new-documents-is-not-yet-supported").to_string())?;
         // Compatibility Save Guard: refuse to overwrite original file on CRITICAL structural risk,
         // and surface non-intrusive preservation/format-change notes cleanly.
