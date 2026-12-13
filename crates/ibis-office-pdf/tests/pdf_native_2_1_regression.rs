@@ -730,3 +730,52 @@ fn case_signed_pdf_copy_workflow_preserves_original_and_enables_editing_on_unsig
     let txt2: String = info2.text_spans.iter().map(|s| s.decoded_text.as_str()).collect();
     assert!(txt2.contains("Follow-up Ctrl+S On Copy"));
 }
+
+#[test]
+fn case_3_1_undo_after_save_dirty_checkpoint_and_page_invalidation() {
+    let original = build_synthetic_pdf("Original Before Edit", false, false, false);
+    let mut viewer = PdfViewerState::open(original.clone()).expect("open");
+    let scene = viewer.page_scene(0).expect("scene");
+    let info = extract_page_stream_info_from_bytes(&original, 0).expect("info");
+
+    let mut session = PdfEditSession::new();
+    session.analyze_page_with_stream_info(0, &scene, &info);
+    assert!(!session.is_dirty_since_save());
+
+    // 1. Edit text -> sync invalidates page 0 -> Save preserving Undo/Redo history!
+    session.push_undo_snapshot();
+    session.pages.get_mut(&0).unwrap().text_blocks[0].edited_text = "Edited Then Saved".to_string();
+    assert!(session.is_dirty_since_save());
+    assert_eq!(session.take_pages_needing_invalidation(), vec![0]);
+
+    let saved1 = apply_session_to_pdf_bytes_with_policy(&original, &session, PdfSavePolicy::Strict)
+        .expect("save 1");
+    session.mark_saved_preserving_history(viewer.protection_status());
+    assert!(!session.is_dirty_since_save(), "clean immediately after save");
+    assert!(session.can_undo(), "Undo history MUST survive Save!");
+
+    // 2. Undo AFTER Save -> reverts to original text, marks dirty again, AND invalidates page 0!
+    assert!(session.undo());
+    assert!(session.is_dirty_since_save(), "Undo past saved checkpoint must mark dirty");
+    assert_eq!(
+        session.take_pages_needing_invalidation(),
+        vec![0],
+        "Undo back to clean MUST STILL invalidate page 0 GPU/text cache!"
+    );
+
+    // 3. Save after Undo -> disk file restores original text cleanly!
+    let saved_reverted =
+        apply_session_to_pdf_bytes_with_policy(&original, &session, PdfSavePolicy::Strict)
+            .expect("save reverted");
+    let info_rev = extract_page_stream_info_from_bytes(&saved_reverted.bytes, 0).expect("reopen");
+    let txt_rev: String = info_rev.text_spans.iter().map(|s| s.decoded_text.as_str()).collect();
+    assert!(txt_rev.contains("Original Before Edit"));
+    assert!(!txt_rev.contains("Edited Then Saved"));
+
+    // 4. Redo back to saved1 checkpoint -> restores edited text & dirty state returns to false!
+    assert!(session.redo());
+    assert!(!session.is_dirty_since_save(), "Redo back to saved checkpoint must mark clean");
+    let saved1_info = extract_page_stream_info_from_bytes(&saved1.bytes, 0).expect("saved1");
+    let txt1: String = saved1_info.text_spans.iter().map(|s| s.decoded_text.as_str()).collect();
+    assert!(txt1.contains("Edited Then Saved"));
+}

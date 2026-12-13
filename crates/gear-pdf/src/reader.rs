@@ -12,7 +12,7 @@
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::sync::atomic::AtomicBool;
 
 use flate2::read::ZlibDecoder;
@@ -43,6 +43,9 @@ pub struct PdfDocument {
     pub capabilities: PdfCapabilityGate,
     raw_bytes: Arc<[u8]>,
     password: Option<String>,
+    /// Persistent parsed `GearPdfNativeRenderer` initialized at most once per document (§7).
+    /// Avoids re-parsing the PDF for every page request and holds zero document-wide locks.
+    cached_renderer: Arc<OnceLock<Result<Arc<GearPdfNativeRenderer>, String>>>,
 }
 
 impl PdfDocument {
@@ -159,6 +162,11 @@ impl PdfDocument {
                     },
                     raw_bytes,
                     password: password.map(ToString::to_string),
+                    cached_renderer: {
+                        let cell = Arc::new(OnceLock::new());
+                        let _ = cell.set(Ok(Arc::new(renderer)));
+                        cell
+                    },
                 });
             }
         };
@@ -226,6 +234,11 @@ impl PdfDocument {
                 },
                 raw_bytes,
                 password: password.map(ToString::to_string),
+                cached_renderer: {
+                    let cell = Arc::new(OnceLock::new());
+                    let _ = cell.set(Ok(Arc::new(renderer)));
+                    cell
+                },
             });
         }
 
@@ -234,9 +247,18 @@ impl PdfDocument {
             .and_then(CosObject::as_ref)
             .ok_or_else(|| PdfError::Malformed("trailer missing /Root reference".to_string()))?;
         let info_ref = trailer.dict_get("Info").and_then(CosObject::as_ref);
-        // Honest capability gate (§3): only enable native_render_supported when GearPdfNativeRenderer
-        // actually parses the document cleanly!
-        let native_render_ok = GearPdfNativeRenderer::open(raw_bytes.clone(), password).is_ok();
+        let cached_renderer: Arc<OnceLock<Result<Arc<GearPdfNativeRenderer>, String>>> =
+            Arc::new(OnceLock::new());
+        let native_render_ok = match GearPdfNativeRenderer::open(raw_bytes.clone(), password) {
+            Ok(r) => {
+                let _ = cached_renderer.set(Ok(Arc::new(r)));
+                true
+            }
+            Err(e) => {
+                let _ = cached_renderer.set(Err(e.to_string()));
+                false
+            }
+        };
 
         let mut doc = Self {
             path: path.to_path_buf(),
@@ -266,6 +288,7 @@ impl PdfDocument {
             },
             raw_bytes,
             password: password.map(ToString::to_string),
+            cached_renderer,
         };
 
         // Detect JavaScript / OpenAction / AcroForm / Digital Signatures safely without executing!
@@ -324,14 +347,21 @@ impl PdfDocument {
         self.raw_bytes.clone()
     }
 
-    /// Lazily renders a single page into a neutral `GearPdfPageDisplayList` using
-    /// `GearPdfNativeRenderer` (`hayro-interpret` 0.7, Apache-2.0) with cooperative cancellation.
+    /// Lazily renders a single page into a neutral `GearPdfPageDisplayList` using the persistent
+    /// `GearPdfNativeRenderer` (`hayro-interpret` 0.7, Apache-2.0) — NEVER re-parses the PDF per page (§7)!
     pub fn render_page_native(
         &self,
         page_index: usize,
         cancel: Option<&AtomicBool>,
     ) -> Result<GearPdfPageDisplayList, PdfError> {
-        let renderer = GearPdfNativeRenderer::open(self.raw_bytes.clone(), self.password.as_deref())?;
+        let renderer_res = self.cached_renderer.get_or_init(|| {
+            GearPdfNativeRenderer::open(self.raw_bytes.clone(), self.password.as_deref())
+                .map(Arc::new)
+                .map_err(|e| e.to_string())
+        });
+        let renderer = renderer_res
+            .as_ref()
+            .map_err(|msg| PdfError::Malformed(msg.clone()))?;
         renderer.render_page(page_index, cancel)
     }
 

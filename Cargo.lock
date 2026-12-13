@@ -3079,6 +3079,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "gear-presentation"
+version = "0.8.0"
+dependencies = [
+ "gear-core",
+ "gear-model-primitives",
+ "gear-ooxml",
+ "gear-presentation-formats",
+ "gear-presentation-model",
+ "gear-render",
+ "gear-typography",
+]
+
+[[package]]
 name = "gear-presentation-formats"
 version = "0.8.0"
 dependencies = [

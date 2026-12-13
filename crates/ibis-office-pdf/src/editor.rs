@@ -454,11 +454,11 @@ impl FormatEditor for PdfDocument {
             .is_some_and(|s| s.text_edit_open)
     }
 
-    /// Reports both open inline text edits and queued PDF session mutations so `SlideEditor::is_dirty()`
-    /// stays accurate and prevents an empty secondary session from hijacking Save / Save As (§3–§4).
+    /// Reports both open inline text edits and unsaved PDF session mutations relative to the
+    /// last saved checkpoint so `SlideEditor::is_dirty()` tracks Save/Undo/Redo accurately (§2).
     fn has_pending_edit(editor: &SlideEditor) -> bool {
         editor.format_state::<State>().is_some_and(|s| {
-            s.text_edit_open || s.session.lock().expect("pdf session lock").has_modifications()
+            s.text_edit_open || s.session.lock().expect("pdf session lock").is_dirty_since_save()
         })
     }
 
@@ -467,8 +467,8 @@ impl FormatEditor for PdfDocument {
         commit_open_text_edit_for_save(editor, cx);
     }
 
-    /// Rebinds authoritative PDF base bytes, viewer cache, and editing session after atomic Save (§2)
-    /// so repeated `Ctrl+S` and subsequent edits never re-apply already-saved mutations.
+    /// Updates saved checkpoint after atomic Save (§2) while PRESERVING Undo/Redo history!
+    /// Only resets base bytes when converting a signed PDF to an unsigned copy (`was_signed -> !is_signed`).
     /// Explicitly distinguishes disk save success from viewer reload failure without dropping `Result`.
     #[cfg(not(target_family = "wasm"))]
     fn after_save_bytes(
@@ -476,11 +476,13 @@ impl FormatEditor for PdfDocument {
         _path: &std::path::Path,
         bytes: &[u8],
     ) -> Result<(), String> {
-        editor.rebind_pdf_bytes(bytes.to_vec());
-        let Some(state) = editor.format_state_mut::<State>() else {
-            return Ok(());
-        };
+        let was_signed = editor
+            .format_state::<State>()
+            .is_some_and(|s| s.session.lock().expect("pdf session lock").protection.is_signed);
         let reload_res = {
+            let Some(state) = editor.format_state::<State>() else {
+                return Ok(());
+            };
             let mut viewer = state.viewer.lock().expect("pdf viewer lock");
             viewer
                 .reload_pdf_bytes_dirty_pages(bytes.to_vec(), None)
@@ -488,26 +490,43 @@ impl FormatEditor for PdfDocument {
         };
         match reload_res {
             Ok(new_protection) => {
-                state.open_error = None;
-                state
-                    .session
-                    .lock()
-                    .expect("pdf session lock")
-                    .rebind_after_save(new_protection);
+                if was_signed && !new_protection.is_signed {
+                    // Transitioned from signed original -> unsigned copy: rebind base bytes cleanly.
+                    editor.rebind_pdf_bytes(bytes.to_vec());
+                    if let Some(state) = editor.format_state_mut::<State>() {
+                        state.open_error = None;
+                        state
+                            .session
+                            .lock()
+                            .expect("pdf session lock")
+                            .rebind_after_save(new_protection);
+                    }
+                } else if let Some(state) = editor.format_state_mut::<State>() {
+                    // Normal PDF save: keep original base bytes so Undo/Redo works seamlessly after Save!
+                    state.open_error = None;
+                    state
+                        .session
+                        .lock()
+                        .expect("pdf session lock")
+                        .mark_saved_preserving_history(new_protection);
+                }
                 Ok(())
             }
             Err(err) => {
-                // Disk save SUCCEEDED — still rebind session so already-saved mutations are NEVER
-                // re-applied on a subsequent save, while surfacing the viewer reload error clearly!
-                let mut sess = state.session.lock().expect("pdf session lock");
-                let existing_protection = sess.protection.clone();
-                sess.rebind_after_save(existing_protection);
-                drop(sess);
-                let msg = format!(
-                    "Đã lưu tệp PDF lên đĩa thành công, nhưng tải lại khung xem thất bại: {err}"
-                );
-                state.open_error = Some(msg.clone());
-                Err(msg)
+                // Disk save SUCCEEDED — still advance saved checkpoint so already-saved edits are
+                // not reported dirty, while surfacing the viewer reload error clearly!
+                if let Some(state) = editor.format_state_mut::<State>() {
+                    let mut sess = state.session.lock().expect("pdf session lock");
+                    let existing_protection = sess.protection.clone();
+                    sess.mark_saved_preserving_history(existing_protection);
+                    drop(sess);
+                    let msg = format!(
+                        "Đã lưu tệp PDF lên đĩa thành công, nhưng tải lại khung xem thất bại: {err}"
+                    );
+                    state.open_error = Some(msg.clone());
+                    return Err(msg);
+                }
+                Ok(())
             }
         }
     }
@@ -572,22 +591,8 @@ impl FormatEditor for PdfDocument {
                 (sess.can_undo(), sess.can_redo())
             })
             .unwrap_or((false, false));
-        menus.connect("edit.undo", |this, _, cx| {
-            let changed = this
-                .format_state::<State>()
-                .is_some_and(|s| s.session.lock().expect("pdf session lock").undo());
-            if changed {
-                sync_live_pdf_from_session(this, cx);
-            }
-        });
-        menus.connect("edit.redo", |this, _, cx| {
-            let changed = this
-                .format_state::<State>()
-                .is_some_and(|s| s.session.lock().expect("pdf session lock").redo());
-            if changed {
-                sync_live_pdf_from_session(this, cx);
-            }
-        });
+        menus.connect("edit.undo", |this, _, cx| perform_pdf_undo(this, cx));
+        menus.connect("edit.redo", |this, _, cx| perform_pdf_redo(this, cx));
         menus.connect("edit.copy", |this, _, cx| copy_selection(this, cx));
         menus.connect("edit.select-all", |this, _, cx| select_all(this, cx));
         menus.connect("edit.find-replace", |this, window, cx| open_find(this, window, cx));
@@ -749,31 +754,33 @@ impl FormatEditor for PdfDocument {
             cx.notify();
             return true;
         }
-        if in_field && !(keystroke.modifiers.platform && keystroke.key == "f") {
+        let m = &keystroke.modifiers;
+        // P0 Fix (§1): Handle Ctrl+S (Save) and Ctrl+Shift+S (Save As) BEFORE `if in_field`
+        // so saving works whether the PDF canvas OR inline text editor has focus!
+        // Respects Vietnamese IME (never uses Ctrl+S), commits pending inline text via `enter_pending_edit`,
+        // and preserves signature protection / signed-PDF copy confirmation dialogs.
+        if (m.control || m.platform) && !m.alt && keystroke.key.eq_ignore_ascii_case("s") {
+            if m.shift {
+                editor.save_as(&ibis_office_shell::actions::SaveAs, window, cx);
+            } else {
+                editor.save(&ibis_office_shell::actions::Save, window, cx);
+            }
+            return true;
+        }
+        if in_field && !((m.control || m.platform) && keystroke.key.eq_ignore_ascii_case("f")) {
             return false;
         }
-        let m = &keystroke.modifiers;
-        // Explicit PDF keyboard Undo / Redo (Ctrl+Z, Ctrl+Y, Ctrl+Shift+Z) routed directly to the
-        // authoritative PDF editing session so shortcuts never misfire into shell slide history!
+        // Explicit PDF keyboard Undo / Redo (Ctrl+Z, Ctrl+Y, Ctrl+Shift+Z) routed through the
+        // exact same unified command as Menu & Toolbar Undo/Redo (§2)!
         if !in_field && (m.control || m.platform) && !m.alt {
             if !m.shift && keystroke.key.eq_ignore_ascii_case("z") {
-                let changed = editor
-                    .format_state::<State>()
-                    .is_some_and(|s| s.session.lock().expect("pdf session lock").undo());
-                if changed {
-                    sync_live_pdf_from_session(editor, cx);
-                }
+                perform_pdf_undo(editor, cx);
                 return true;
             }
             if (!m.shift && keystroke.key.eq_ignore_ascii_case("y"))
                 || (m.shift && keystroke.key.eq_ignore_ascii_case("z"))
             {
-                let changed = editor
-                    .format_state::<State>()
-                    .is_some_and(|s| s.session.lock().expect("pdf session lock").redo());
-                if changed {
-                    sync_live_pdf_from_session(editor, cx);
-                }
+                perform_pdf_redo(editor, cx);
                 return true;
             }
         }
@@ -1323,12 +1330,7 @@ fn pdf_edit_tool_bar(
                 .child("↶")
                 .on_mouse_down(MouseButton::Left, cx.listener(|editor, _, _, cx| {
                     cx.stop_propagation();
-                    let changed = editor
-                        .format_state::<State>()
-                        .is_some_and(|s| s.session.lock().expect("pdf session lock").undo());
-                    if changed {
-                        sync_live_pdf_from_session(editor, cx);
-                    }
+                    perform_pdf_undo(editor, cx);
                 })),
         )
         .child(
@@ -1347,12 +1349,7 @@ fn pdf_edit_tool_bar(
                 .child("↷")
                 .on_mouse_down(MouseButton::Left, cx.listener(|editor, _, _, cx| {
                     cx.stop_propagation();
-                    let changed = editor
-                        .format_state::<State>()
-                        .is_some_and(|s| s.session.lock().expect("pdf session lock").redo());
-                    if changed {
-                        sync_live_pdf_from_session(editor, cx);
-                    }
+                    perform_pdf_redo(editor, cx);
                 })),
         )
         .into_any_element()
@@ -1725,9 +1722,29 @@ fn pdf_text_edit_bar(
     }
 }
 
+/// Unified PDF Undo command shared by Menu Undo, Toolbar Undo, and Ctrl+Z (§2 & §3).
+fn perform_pdf_undo(editor: &mut SlideEditor, cx: &mut Context<SlideEditor>) {
+    let changed = editor
+        .format_state::<State>()
+        .is_some_and(|s| s.session.lock().expect("pdf session lock").undo());
+    if changed {
+        sync_live_pdf_from_session(editor, cx);
+    }
+}
+
+/// Unified PDF Redo command shared by Menu Redo, Toolbar Redo, and Ctrl+Y / Ctrl+Shift+Z (§2 & §3).
+fn perform_pdf_redo(editor: &mut SlideEditor, cx: &mut Context<SlideEditor>) {
+    let changed = editor
+        .format_state::<State>()
+        .is_some_and(|s| s.session.lock().expect("pdf session lock").redo());
+    if changed {
+        sync_live_pdf_from_session(editor, cx);
+    }
+}
+
 /// Immediately rewrites the real PDF bytes in-memory from `session`, reloads `PdfViewerState`
-/// (invalidating page scenes, GPU image caches, and text/search indices), and reports diagnostics.
-/// Guarantees 100% live rendering synchronization with ZERO white-box cover-up overlays!
+/// (invalidating the UNION of previously and currently modified pages so Undo back to clean
+/// ALWAYS refreshes GPU/scene/text caches!), and reports diagnostics.
 fn sync_live_pdf_from_session(editor: &mut SlideEditor, cx: &mut Context<SlideEditor>) {
     let Some(original) = editor.presentation().pdf_bytes.clone() else {
         cx.notify();
@@ -1759,7 +1776,7 @@ fn sync_live_pdf_from_session(editor: &mut SlideEditor, cx: &mut Context<SlideEd
             let reload_res = {
                 let mut sess = state.session.lock().expect("pdf session lock");
                 sess.last_diagnostics = res.diagnostics;
-                let dirty_pages = sess.modified_pages();
+                let dirty_pages = sess.take_pages_needing_invalidation();
                 drop(sess);
                 state
                     .viewer

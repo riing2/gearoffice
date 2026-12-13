@@ -87,8 +87,8 @@ pub fn edit_native_pdf_text_object(
     Ok(outcome)
 }
 
-/// Renders a single visible page on demand via GearPDF 3.0's `GearPdfNativeRenderer`
-/// with bounded LRU caching and cooperative cancellation (§3 & §4).
+/// Renders a single visible page on demand via GearPDF 3.1's persistent `GearPdfNativeRenderer`
+/// with bounded LRU caching and cooperative cancellation (§3, §4, §7).
 #[cfg(not(target_family = "wasm"))]
 pub fn render_native_pdf_page_on_demand(
     rt: &mut NativePdfRuntime,
@@ -98,6 +98,40 @@ pub fn render_native_pdf_page_on_demand(
     let rev = rt.session.revision;
     rt.viewer
         .render_page_cached(&rt.session.doc, page_index, rev, cancel)
+}
+
+/// Validates and paints a `GearPdfPageDisplayList` into GPUI primitives (§5 & §6).
+/// Contains ZERO empty match branches: returns `Err(reason)` if an unsupported blend mode
+/// or draw capability is encountered so the caller cleanly falls back to whole-page legacy
+/// rendering without mixing two renderers.
+#[cfg(not(target_family = "wasm"))]
+pub fn validate_display_list_for_gpui_paint(
+    dl: &gear_pdf::GearPdfPageDisplayList,
+) -> Result<usize, String> {
+    use gear_pdf::GearPdfDrawOp;
+    let mut supported_ops = 0usize;
+    for op in &dl.ops {
+        match op {
+            GearPdfDrawOp::Path { .. }
+            | GearPdfDrawOp::Glyph { .. }
+            | GearPdfDrawOp::Image { .. }
+            | GearPdfDrawOp::PushClip { .. }
+            | GearPdfDrawOp::PopClip
+            | GearPdfDrawOp::PopTransparency => {
+                supported_ops += 1;
+            }
+            GearPdfDrawOp::PushTransparency { blend_mode, .. } => {
+                if blend_mode == "Normal" {
+                    supported_ops += 1;
+                } else {
+                    return Err(format!(
+                        "unsupported PDF blend mode '{blend_mode}' for direct GPUI paint — fallback required"
+                    ));
+                }
+            }
+        }
+    }
+    Ok(supported_ops)
 }
 
 #[cfg(not(target_family = "wasm"))]

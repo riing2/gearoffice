@@ -5,7 +5,7 @@
 //! (NativeText / EditableHybrid / ScannedImageOnly / SearchableOcr / VectorOutlinedText),
 //! protection inspection, image/shape object state, and lossless Undo/Redo snapshots.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use ibis_pdf::cos::ObjectId;
 use ibis_pdf::scene::{DisplayCmd, PageScene, PathCmd, PdfRect};
@@ -517,7 +517,8 @@ impl Default for PageContentKind {
     }
 }
 
-/// Full session state holding non-destructive edits, Undo/Redo history, and protection status.
+/// Full session state holding non-destructive edits, revision-aware Undo/Redo history with
+/// saved checkpoint tracking, and protection status.
 #[derive(Clone, Debug, Default)]
 pub struct PdfEditSession {
     pub pages: HashMap<usize, PageEditLayer>,
@@ -530,6 +531,13 @@ pub struct PdfEditSession {
     pub last_diagnostics: PdfEditDiagnostics,
     undo_stack: Vec<HashMap<usize, PageEditLayer>>,
     redo_stack: Vec<HashMap<usize, PageEditLayer>>,
+    /// Undo stack depth at the most recent successful Save (preserves Undo/Redo across Save, §2).
+    saved_undo_depth: Option<usize>,
+    /// Snapshot of `pages` at the most recent successful Save for exact dirty-state comparison.
+    saved_pages: Option<HashMap<usize, PageEditLayer>>,
+    /// Pages that were modified on the last live preview sync, so Undo reverting a page back
+    /// to unmodified still invalidates its cached GPU/scene/text state (§3).
+    last_synced_pages: HashSet<usize>,
 }
 
 impl PdfEditSession {
@@ -544,11 +552,44 @@ impl PdfEditSession {
             last_diagnostics: PdfEditDiagnostics::default(),
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
+            saved_undo_depth: Some(0),
+            saved_pages: None,
+            last_synced_pages: HashSet::new(),
         }
     }
 
-    /// Rebinds session state immediately after a successful atomic Save / Save As so
-    /// subsequent edits and repeated `Ctrl+S` saves do not re-apply already-saved mutations.
+    /// Marks the current state as saved WITHOUT clearing Undo/Redo history (§2).
+    /// Allows `Edit -> Save -> Undo -> Save -> Redo` with exact dirty-state tracking.
+    pub fn mark_saved_preserving_history(&mut self, new_protection: PdfProtectionStatus) {
+        self.protection = new_protection;
+        self.saved_undo_depth = Some(self.undo_stack.len());
+        self.saved_pages = Some(self.pages.clone());
+        self.last_diagnostics = PdfEditDiagnostics::default();
+    }
+
+    /// Returns `true` when the session differs from its last saved checkpoint (§2).
+    /// Undoing back to the saved checkpoint returns `false`; undoing past a save returns `true`!
+    pub fn is_dirty_since_save(&self) -> bool {
+        if self.saved_undo_depth == Some(self.undo_stack.len()) {
+            if let Some(ref sp) = self.saved_pages {
+                return sp != &self.pages;
+            }
+            return self.has_modifications();
+        }
+        true
+    }
+
+    /// Computes the exact union of pages modified previously and pages modified now,
+    /// ensuring Undo reverting a page back to clean STILL invalidates its viewer/GPU cache (§3).
+    pub fn take_pages_needing_invalidation(&mut self) -> Vec<usize> {
+        let curr: HashSet<usize> = self.modified_pages().into_iter().collect();
+        let prev = std::mem::replace(&mut self.last_synced_pages, curr.clone());
+        let mut union: Vec<usize> = prev.union(&curr).copied().collect();
+        union.sort_unstable();
+        union
+    }
+
+    /// Full reset rebind used ONLY when switching base PDF bytes (e.g., signed PDF -> unsigned copy).
     pub fn rebind_after_save(&mut self, new_protection: PdfProtectionStatus) {
         self.pages.clear();
         self.selected_stamp = None;
@@ -558,6 +599,9 @@ impl PdfEditSession {
         self.last_diagnostics = PdfEditDiagnostics::default();
         self.undo_stack.clear();
         self.redo_stack.clear();
+        self.saved_undo_depth = Some(0);
+        self.saved_pages = None;
+        self.last_synced_pages.clear();
     }
 
     /// Selects a single PDF object or toggles it in the multi-selection set when `additive` is true.
@@ -723,9 +767,19 @@ impl PdfEditSession {
 
     /// Record the current editable layer state on the Undo stack (call before mutating).
     pub fn push_undo_snapshot(&mut self) {
+        // If we branched off from an earlier point before the saved checkpoint, invalidate checkpoint.
+        if let Some(saved_depth) = self.saved_undo_depth
+            && self.undo_stack.len() < saved_depth
+        {
+            self.saved_undo_depth = None;
+            self.saved_pages = None;
+        }
         self.undo_stack.push(self.pages.clone());
         if self.undo_stack.len() > 64 {
             self.undo_stack.remove(0);
+            if let Some(d) = self.saved_undo_depth {
+                self.saved_undo_depth = d.checked_sub(1);
+            }
         }
         self.redo_stack.clear();
     }

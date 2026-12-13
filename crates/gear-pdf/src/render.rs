@@ -109,6 +109,14 @@ pub struct GearPdfNativeRenderer {
     pdf: Pdf,
 }
 
+impl std::fmt::Debug for GearPdfNativeRenderer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GearPdfNativeRenderer")
+            .field("page_count", &self.pdf.pages().len())
+            .finish()
+    }
+}
+
 impl GearPdfNativeRenderer {
     /// Opens raw PDF bytes lazily (parses XRef tables/streams, Object streams, and page tree ONLY).
     /// NEVER rasterizes all pages on open; NEVER bypasses encryption without valid credentials.

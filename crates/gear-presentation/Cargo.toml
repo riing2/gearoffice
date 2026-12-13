@@ -1,0 +1,18 @@
+# Copyright (c) 2026 GearOffice Contributors (2Gear).
+# Internal independent crate — license to be finalized by the project owner.
+
+[package]
+name = "gear-presentation"
+description = "Independent Native PowerPoint Runtime, GPU Display-List Canvas, Interactive Editor, Keyboard Dispatcher & Slideshow Engine for GearOffice."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+gear-core.workspace = true
+gear-model-primitives.workspace = true
+gear-ooxml.workspace = true
+gear-presentation-model.workspace = true
+gear-presentation-formats.workspace = true
+gear-typography.workspace = true
+gear-render.workspace = true
