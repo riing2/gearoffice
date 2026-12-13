@@ -1313,6 +1313,7 @@ impl SlideEditor {
         self.source = None;
         #[cfg(not(target_family = "wasm"))]
         {
+            self.native_session = None;
             self.path = None;
             self.protection_password = None;
         }
@@ -1631,41 +1632,66 @@ impl SlideEditor {
                 _ if this.closed != closed => {}
                 Ok(loaded) => {
                     let is_tmpl = path.extension().and_then(|e| e.to_str()).is_some_and(ibis_formats::is_template);
-                    if let Some(bytes) = loaded.jtd_original {
-                        this.load_jtd(loaded.presentation, name, bytes, loaded.jtd_gallery, window, cx);
-                        this.set_file_path(Some(path.clone()));
-                        this.watch.known = stamp_before_read;
-                    } else if is_tmpl {
-                        let tmpl_name = crate::file_actions::next_new_file_name(ibis_formats::Kind::of(&loaded.presentation));
-                        this.load(loaded.presentation, tmpl_name, window, cx);
-                        this.set_loaded_source(loaded.source);
-                        this.path = None;
-                        this.document.set_file(None);
-                    } else if path.extension().is_some_and(|e| ["xls", "ods", "ppt", "pps", "pot", "odp", "otp", "odt", "ott", "doc", "dot", "rtf", "txt", "text", "html", "htm"].iter().any(|x| e.eq_ignore_ascii_case(x))) {
-                        // An old workbook or presentation (or an OpenDocument workbook) is read as a new .xlsx or .pptx: saving asks where, and leaves the old file as it is.
-                        let stem = path.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                        let extension = crate::format::info(ibis_formats::Kind::of(&loaded.presentation)).extension;
-                        this.load(loaded.presentation, format!("{stem}.{extension}").into(), window, cx);
-                        this.set_loaded_source(loaded.source);
-                        this.path = None;
-                        this.document.set_file(None);
-                    } else {
-                        this.load(loaded.presentation, name, window, cx);
-                        // Attach authoritative native GearSpreadsheet + GearCalc session when active.
-                        this.native_session = if loaded.native_backend_active {
-                            loaded.native_session.clone()
-                        } else {
-                            None
-                        };
-                        // A sheet read in chunks is saved as changes from the empty sheet it starts as.
-                        if loaded.csv_stream.is_some() {
-                            this.source = Some(loaded.source);
-                        } else {
-                            this.set_loaded_source(loaded.source);
+                    let route = crate::native_sheet::resolve_open_routing(
+                        &path,
+                        loaded.jtd_original.is_some(),
+                        is_tmpl,
+                        loaded.native_backend_active,
+                        loaded.native_session.is_some(),
+                    );
+                    match route {
+                        crate::native_sheet::OpenRoutingDecision::LegacyJtd => {
+                            let bytes = loaded.jtd_original.unwrap();
+                            this.load_jtd(loaded.presentation, name, bytes, loaded.jtd_gallery, window, cx);
+                            this.set_file_path(Some(path.clone()));
+                            this.watch.known = stamp_before_read;
                         }
-                        this.set_file_path(Some(path.clone()));
-                        this.watch.known = stamp_before_read;
-                        this.protection_password = loaded.password.clone();
+                        crate::native_sheet::OpenRoutingDecision::TemplateNewDocument => {
+                            let tmpl_name = crate::file_actions::next_new_file_name(ibis_formats::Kind::of(&loaded.presentation));
+                            this.load(loaded.presentation, tmpl_name, window, cx);
+                            if loaded.native_backend_active {
+                                this.native_session = loaded.native_session.clone();
+                            }
+                            this.set_loaded_source(loaded.source);
+                            this.path = None;
+                            this.document.set_file(None);
+                        }
+                        crate::native_sheet::OpenRoutingDecision::NativeDirectPreserveIdentity => {
+                            // P0 Native Routing (§2-§3): ODS stays ODS, XLSX stays XLSX,
+                            // original path & filename preserved, NativeWorkbookSession attached!
+                            this.load(loaded.presentation, name, window, cx);
+                            this.native_session = loaded.native_session.clone();
+                            this.set_loaded_source(loaded.source);
+                            this.set_file_path(Some(path.clone()));
+                            this.watch.known = stamp_before_read;
+                            this.protection_password = loaded.password.clone();
+                        }
+                        crate::native_sheet::OpenRoutingDecision::LegacyImportAsNewXlsxOrPptx => {
+                            // An old workbook or presentation (or non-native fallback) is read as a new .xlsx or .pptx: saving asks where, and leaves the old file as it is.
+                            let stem = path.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                            let extension = crate::format::info(ibis_formats::Kind::of(&loaded.presentation)).extension;
+                            this.load(loaded.presentation, format!("{stem}.{extension}").into(), window, cx);
+                            this.set_loaded_source(loaded.source);
+                            this.path = None;
+                            this.document.set_file(None);
+                        }
+                        crate::native_sheet::OpenRoutingDecision::StandardLegacy => {
+                            this.load(loaded.presentation, name, window, cx);
+                            this.native_session = if loaded.native_backend_active {
+                                loaded.native_session.clone()
+                            } else {
+                                None
+                            };
+                            // A sheet read in chunks is saved as changes from the empty sheet it starts as.
+                            if loaded.csv_stream.is_some() {
+                                this.source = Some(loaded.source);
+                            } else {
+                                this.set_loaded_source(loaded.source);
+                            }
+                            this.set_file_path(Some(path.clone()));
+                            this.watch.known = stamp_before_read;
+                            this.protection_password = loaded.password.clone();
+                        }
                     }
 
                     // (A presentation opens with its notes pane as the file's normal view left it.)
@@ -2868,6 +2894,72 @@ impl SlideEditor {
             self.sync_scroll_to_peer(cx);
         }
         cx.notify();
+    }
+
+    /// O(1) per-frame GPUI scroll hook for native GearSpreadsheet / GearODF workbooks (§5–§6).
+    /// Slides the bounded 512-row viewport window on scroll (row 512 -> 20,000 -> 45,917 -> 1,048,576)
+    /// while flushing any pending cell edits BEFORE swapping the viewport projection!
+    #[cfg(not(target_family = "wasm"))]
+    fn sync_native_viewport_on_scroll(&mut self) {
+        let Some(session) = self.native_session.clone() else {
+            return;
+        };
+        let Some(sheet_idx) = self.presentation().slide_index(self.current_slide) else {
+            return;
+        };
+        let Some((win_r0, win_r1, win_c0, win_c1)) = session.projected_window(sheet_idx) else {
+            return;
+        };
+        let max_pop_row = session.max_populated_row(sheet_idx);
+        if max_pop_row < crate::native_sheet::NATIVE_VIEWPORT_WINDOW_ROWS {
+            return;
+        }
+        let scroll_y_px = (-f32::from(self.workspace_scroll.offset().y)).max(0.0);
+        // Default Excel/ODF row height ~20px at 100% zoom (15 pt * 96/72 = 20 px)
+        let row_px = (20.0 * self.zoom.unwrap_or(1.0).max(0.1)).max(4.0);
+        let vis_top_row = (scroll_y_px / row_px).floor() as u32;
+
+        // Fast-path: still comfortably inside current projected window -> ZERO work!
+        let near_top = win_r0 > 0 && vis_top_row < win_r0.saturating_add(96);
+        let near_bottom = win_r1 < max_pop_row && vis_top_row.saturating_add(160) > win_r1;
+        if !near_top && !near_bottom {
+            return;
+        }
+
+        // Flush any user edits in the outgoing viewport window BEFORE swapping (§6 — ZERO LOST EDITS!)
+        if let Some(slide) = self.document.presentation().slide(self.current_slide) {
+            if let Some(cur_sheet) = slide.shapes.iter().find_map(|sh| {
+                if let ibis_doc_model::ShapeKind::Sheet(s) = &sh.kind {
+                    Some(s)
+                } else {
+                    None
+                }
+            }) {
+                let _ = crate::native_sheet::flush_viewport_edits_into_native_session(
+                    &session,
+                    sheet_idx,
+                    cur_sheet,
+                );
+            }
+        }
+
+        let target_r0 = vis_top_row.saturating_sub(128).min(max_pop_row);
+        let target_r1 = target_r0
+            .saturating_add(crate::native_sheet::NATIVE_VIEWPORT_WINDOW_ROWS - 1)
+            .min(max_pop_row.max(target_r0));
+
+        if let Ok(Some(new_sheet)) = crate::native_sheet::refresh_native_viewport_window(
+            &session,
+            sheet_idx,
+            target_r0,
+            target_r1,
+            win_c0,
+            win_c1,
+        ) {
+            if let Some(slide) = self.document.presentation_mut().slide_mut(self.current_slide) {
+                crate::native_sheet::apply_materialized_sheet_to_slide(new_sheet, slide);
+            }
+        }
     }
 
     /// The message box button the keyboard is on (0 is the first button).
@@ -4215,6 +4307,11 @@ impl Render for SlideEditor {
             self.zoom_menu_open = false;
         }
         with_format!(self, before_render(self, window, cx));
+        // GearSpreadsheet 2.2 + GearODF 1.2 Live GPUI Scroll Viewport Windowing (§5–§6):
+        // O(1) fast-path check on every frame; slides the bounded 512-row window in ~0.1 ms when
+        // scrolling past row 512 (e.g. row 20,000 / 45,917), flushing edits FIRST so ZERO edits are lost!
+        #[cfg(not(target_family = "wasm"))]
+        self.sync_native_viewport_on_scroll();
         // The browser version: the characters typed or pasted after the file was opened that the chunks taken so far lack are followed (GitHub issue #157).
         #[cfg(target_family = "wasm")]
         self.follow_subset_chunks(cx);

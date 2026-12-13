@@ -53,6 +53,53 @@ pub enum NativeBackend {
     Ods(Arc<Mutex<gear_odf::OdfWorkbook>>),
 }
 
+/// Production open routing decision shared between `editor.rs::open_read` and regression tests (§2–§4).
+#[cfg(not(target_family = "wasm"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OpenRoutingDecision {
+    LegacyJtd,
+    TemplateNewDocument,
+    NativeDirectPreserveIdentity,
+    LegacyImportAsNewXlsxOrPptx,
+    StandardLegacy,
+}
+
+/// Authoritative open-file routing contract (§2):
+/// Native non-template documents (`native_backend_active && has_native_session`) ALWAYS preserve
+/// original filename, path, format identity (`.ods` stays `.ods`!), and attach `NativeWorkbookSession`
+/// BEFORE the legacy import-as-new-document branch is ever consulted!
+#[cfg(not(target_family = "wasm"))]
+pub fn resolve_open_routing(
+    path: &Path,
+    has_jtd_original: bool,
+    is_template: bool,
+    native_backend_active: bool,
+    has_native_session: bool,
+) -> OpenRoutingDecision {
+    if has_jtd_original {
+        return OpenRoutingDecision::LegacyJtd;
+    }
+    if is_template {
+        return OpenRoutingDecision::TemplateNewDocument;
+    }
+    if native_backend_active && has_native_session {
+        return OpenRoutingDecision::NativeDirectPreserveIdentity;
+    }
+    let is_legacy_import = path.extension().is_some_and(|e| {
+        [
+            "xls", "ods", "ppt", "pps", "pot", "odp", "otp", "odt", "ott", "doc", "dot", "rtf",
+            "txt", "text", "html", "htm",
+        ]
+        .iter()
+        .any(|x| e.eq_ignore_ascii_case(x))
+    });
+    if is_legacy_import {
+        OpenRoutingDecision::LegacyImportAsNewXlsxOrPptx
+    } else {
+        OpenRoutingDecision::StandardLegacy
+    }
+}
+
 /// Bounded viewport window dimensions for virtualized GPUI sheet projection (§3).
 /// NEVER projects 464,700+ cells into a full `Vec<SheetCell>` mirror on open or tab switch!
 #[cfg(not(target_family = "wasm"))]
@@ -74,6 +121,9 @@ pub struct NativeWorkbookSession {
     /// Tracks the exact bounded viewport rectangle `(r0, r1, c0, c1)` currently projected per sheet
     /// so Save NEVER infers deletions for cells outside the visible viewport window (§5)!
     projected_windows: Mutex<HashMap<usize, (u32, u32, u32, u32)>>,
+    /// Explicit accumulated ODS mutations across viewport slides (ZERO lost edits when scrolling
+    /// away from an edited region before Ctrl+S, §6!).
+    pending_ods_edits: Mutex<HashMap<(usize, u32, u32), gear_odf::OdfCellEdit>>,
     /// Prevents duplicate background activation tasks on rapid sheet switching (§12).
     in_flight_sheets: Mutex<HashSet<usize>>,
 }
@@ -88,6 +138,7 @@ impl NativeWorkbookSession {
             calc_session: Mutex::new(CalculationSession::new(CalcMode::Automatic)),
             projected_sheets: Mutex::new(HashMap::new()),
             projected_windows: Mutex::new(HashMap::new()),
+            pending_ods_edits: Mutex::new(HashMap::new()),
             in_flight_sheets: Mutex::new(HashSet::new()),
         }
     }
@@ -100,8 +151,28 @@ impl NativeWorkbookSession {
             calc_session: Mutex::new(CalculationSession::new(CalcMode::Automatic)),
             projected_sheets: Mutex::new(HashMap::new()),
             projected_windows: Mutex::new(HashMap::new()),
+            pending_ods_edits: Mutex::new(HashMap::new()),
             in_flight_sheets: Mutex::new(HashSet::new()),
         }
+    }
+
+    pub fn is_ods(&self) -> bool {
+        matches!(self.backend, NativeBackend::Ods(_))
+    }
+
+    pub fn max_populated_row(&self, sheet_idx: usize) -> u32 {
+        match &self.backend {
+            NativeBackend::Xlsx(wb) => wb.max_occupied_row(sheet_idx).unwrap_or(0),
+            NativeBackend::Ods(odf_mu) => odf_mu
+                .lock()
+                .ok()
+                .and_then(|o| o.sheets.get(sheet_idx).and_then(|s| s.store.max_populated_row))
+                .unwrap_or(0),
+        }
+    }
+
+    pub fn pending_ods_edit_count(&self) -> usize {
+        self.pending_ods_edits.lock().unwrap().len()
     }
 
     pub fn record_projected_window(&self, sheet_idx: usize, r0: u32, r1: u32, c0: u32, c1: u32) {
@@ -787,12 +858,30 @@ pub fn try_open_native_ods(path: &Path) -> Option<Result<crate::read_file::Loade
     let odf = match gear_odf::OdfWorkbook::open(path) {
         Ok(w) => w,
         Err(gear_odf::OdfError::Encrypted(_)) => {
-            // Encrypted ODS falls back cleanly to legacy password-decryption path
+            // Encrypted ODS falls back safely to legacy password-decryption path (§9).
+            log::info!(
+                "GearODF 1.2: encrypted ODS detected for {}; routing to legacy decryption",
+                path.display()
+            );
             return None;
+        }
+        Err(
+            e @ (gear_odf::OdfError::ResourceLimit(_)
+            | gear_odf::OdfError::ArithmeticOverflow(_)
+            | gear_odf::OdfError::OutOfBounds(_)),
+        ) => {
+            // P0 Safety (§9): NEVER fall back to full-DOM legacy parser on resource/memory limits!
+            log::error!(
+                "GearODF 1.2: refusing unsafe legacy DOM fallback for {} after resource limit: {e}",
+                path.display()
+            );
+            return Some(Err(format!(
+                "Cannot open ODS safely within resource limits: {e}"
+            )));
         }
         Err(e) => {
             log::warn!(
-                "GearODF 1.0 native open skipped for {}: {e}; falling back to legacy",
+                "GearODF 1.2 native open skipped for {}: {e}; falling back to legacy",
                 path.display()
             );
             return None;
@@ -843,7 +932,9 @@ pub fn try_open_native_ods(path: &Path) -> Option<Result<crate::read_file::Loade
         let mut slide = Slide::new(presentation.new_slide_id());
         slide.name = Some(sh.name.clone());
         slide.size = Some(EmuSize::new(1, 1));
-        let frame = EmuRect::new(0, 0, sheet.columns.iter().sum(), sheet.rows.iter().sum());
+        let logical_rows_h = ((sh.store.max_populated_row.unwrap_or(99) as i64) + 100) * row_h;
+        let frame_h = sheet.rows.iter().sum::<i64>().max(logical_rows_h);
+        let frame = EmuRect::new(0, 0, sheet.columns.iter().sum(), frame_h);
         let slide_id = slide.id;
         let shape = Shape {
             id: presentation.new_shape_id(),
@@ -1178,9 +1269,206 @@ pub fn refresh_native_viewport_window(
     }
 }
 
-/// Lossless targeted ODS save for a `NativeBackend::Ods` session (§15).
-/// Diffs ONLY explicitly projected sheets so unprojected worksheets (e.g. unopened Sheet 3)
-/// are NEVER deleted or touched!
+/// Flushes any user edits inside the currently projected viewport of `sheet_idx` directly into
+/// `NativeWorkbookSession` BEFORE sliding the viewport window or saving (§6 — ZERO LOST EDITS!).
+#[cfg(not(target_family = "wasm"))]
+pub fn flush_viewport_edits_into_native_session(
+    session: &NativeWorkbookSession,
+    sheet_idx: usize,
+    sheet: &Sheet,
+) -> Result<usize, String> {
+    let Some((wr0, wr1, wc0, wc1)) = session.projected_window(sheet_idx) else {
+        return Ok(0);
+    };
+    match &session.backend {
+        NativeBackend::Ods(odf_mu) => {
+            let mut odf = odf_mu.lock().map_err(|_| "ODS lock poisoned".to_string())?;
+            let Some(odf_sheet) = odf.sheets.get(sheet_idx) else {
+                return Ok(0);
+            };
+            let mut seen: HashSet<(u32, u32)> = HashSet::with_capacity(sheet.cells.len());
+            let mut new_edits: Vec<gear_odf::OdfCellEdit> = Vec::new();
+
+            for cell in sheet.cells.iter() {
+                seen.insert((cell.row, cell.column));
+                let prev = odf_sheet.store.get_cell(cell.row, cell.column);
+                let same = match &prev {
+                    Some((prev_val, prev_f, _)) => {
+                        let f_same = prev_f.as_deref() == cell.formula.as_deref();
+                        let v_same = match (prev_val, &cell.value) {
+                            (
+                                gear_odf::OdfCellValue::Number { value: a, .. }
+                                | gear_odf::OdfCellValue::Percentage { value: a, .. }
+                                | gear_odf::OdfCellValue::Currency { value: a, .. },
+                                ModelCellValue::Number(b),
+                            ) => a.to_bits() == b.to_bits(),
+                            (gear_odf::OdfCellValue::Boolean(a), ModelCellValue::Bool(b)) => a == b,
+                            (gear_odf::OdfCellValue::Text(a), ModelCellValue::Text(b)) => {
+                                a.as_ref() == b.as_str()
+                            }
+                            (gear_odf::OdfCellValue::Date { iso, .. }, _) => {
+                                iso.as_ref() == cell.text.as_str()
+                            }
+                            _ => prev_val.raw_display_string() == cell.text,
+                        };
+                        f_same && v_same
+                    }
+                    None => {
+                        cell.formula.is_none()
+                            && cell.text.is_empty()
+                            && matches!(cell.value, ModelCellValue::Empty)
+                    }
+                };
+                if same {
+                    continue;
+                }
+                let new_val = match &cell.value {
+                    ModelCellValue::Empty => gear_odf::OdfCellValue::Blank,
+                    ModelCellValue::Number(n) => gear_odf::OdfCellValue::Number {
+                        raw: Arc::from(n.to_string()),
+                        value: *n,
+                    },
+                    ModelCellValue::Bool(b) => gear_odf::OdfCellValue::Boolean(*b),
+                    ModelCellValue::Error(_) => {
+                        gear_odf::OdfCellValue::Error(Arc::from(cell.text.as_str()))
+                    }
+                    ModelCellValue::Text(s) => gear_odf::OdfCellValue::Text(Arc::from(s.as_str())),
+                };
+                new_edits.push(gear_odf::OdfCellEdit {
+                    sheet_index: sheet_idx,
+                    row: cell.row,
+                    col: cell.column,
+                    value: new_val,
+                    formula: cell.formula.clone(),
+                });
+            }
+
+            // Deletions ONLY strictly inside the projected window `(wr0..=wr1, wc0..=wc1)`!
+            for prev_cell in odf.query_sheet_viewport(sheet_idx, wr0, wr1, wc0, wc1) {
+                if !seen.contains(&(prev_cell.row, prev_cell.col)) {
+                    new_edits.push(gear_odf::OdfCellEdit {
+                        sheet_index: sheet_idx,
+                        row: prev_cell.row,
+                        col: prev_cell.col,
+                        value: gear_odf::OdfCellValue::Blank,
+                        formula: None,
+                    });
+                }
+            }
+
+            let count = new_edits.len();
+            if count > 0 {
+                let mut pending = session.pending_ods_edits.lock().unwrap();
+                for e in new_edits {
+                    if let Some(sh) = odf.sheets.get_mut(e.sheet_index) {
+                        let _ = sh.store.set_cell(
+                            e.row,
+                            e.col,
+                            e.value.clone(),
+                            e.formula.as_deref().map(Arc::from),
+                        );
+                    }
+                    pending.insert((e.sheet_index, e.row, e.col), e);
+                }
+            }
+            Ok(count)
+        }
+        NativeBackend::Xlsx(wb) => {
+            let mut seen: HashSet<(u32, u32)> = HashSet::with_capacity(sheet.cells.len());
+            let mut count = 0usize;
+            for cell in sheet.cells.iter() {
+                seen.insert((cell.row, cell.column));
+                let existing = wb.get_cell(sheet_idx, cell.row, cell.column);
+                let same = match &existing {
+                    Some(prev) => {
+                        let val_same = match (&prev.typed, &cell.value) {
+                            (GearCellValue::Number { value: a, .. }, ModelCellValue::Number(b)) => {
+                                a.to_bits() == b.to_bits()
+                            }
+                            (
+                                GearCellValue::DateSerial { serial: a, .. },
+                                ModelCellValue::Number(b),
+                            ) => a.to_bits() == b.to_bits(),
+                            (GearCellValue::Boolean(a), ModelCellValue::Bool(b)) => a == b,
+                            (GearCellValue::EmptyString, ModelCellValue::Text(b)) => b.is_empty(),
+                            _ => {
+                                prev.raw_value == cell.text
+                                    || wb.format_cell_display(prev) == cell.text
+                            }
+                        };
+                        prev.formula == cell.formula && val_same && prev.style_idx == cell.style
+                    }
+                    None => {
+                        cell.formula.is_none()
+                            && cell.text.is_empty()
+                            && matches!(cell.value, ModelCellValue::Empty)
+                    }
+                };
+                if same {
+                    continue;
+                }
+                let patch_val = if let Some(ref f) = cell.formula {
+                    let cache = match &cell.value {
+                        ModelCellValue::Number(n) => FormulaCache::Number(n.to_string()),
+                        ModelCellValue::Bool(b) => FormulaCache::Boolean(*b),
+                        ModelCellValue::Text(s) => {
+                            if s.is_empty() {
+                                FormulaCache::EmptyString
+                            } else {
+                                FormulaCache::Text(s.clone())
+                            }
+                        }
+                        ModelCellValue::Error(_) => FormulaCache::Error(cell.text.clone()),
+                        ModelCellValue::Empty => FormulaCache::Missing,
+                    };
+                    CellPatchValue::TypedFormula {
+                        formula: f.clone(),
+                        cache,
+                    }
+                } else {
+                    match &cell.value {
+                        ModelCellValue::Empty => CellPatchValue::Clear,
+                        ModelCellValue::Number(n) => CellPatchValue::Numeric(n.to_string()),
+                        ModelCellValue::Bool(b) => CellPatchValue::Boolean(*b),
+                        ModelCellValue::Error(_) => CellPatchValue::Error(cell.text.clone()),
+                        ModelCellValue::Text(s) => CellPatchValue::InlineString(s.clone()),
+                    }
+                };
+                wb.apply_cell_patch(
+                    sheet_idx,
+                    CellPatch {
+                        row: cell.row,
+                        col: cell.column,
+                        value: patch_val,
+                        style_override: Some(cell.style),
+                    },
+                )
+                .map_err(|e| e.to_string())?;
+                count += 1;
+            }
+            for prev in wb.query_viewport(sheet_idx, wr0, wr1, wc0, wc1) {
+                if !seen.contains(&(prev.row, prev.col)) {
+                    wb.apply_cell_patch(
+                        sheet_idx,
+                        CellPatch {
+                            row: prev.row,
+                            col: prev.col,
+                            value: CellPatchValue::Clear,
+                            style_override: None,
+                        },
+                    )
+                    .map_err(|e| e.to_string())?;
+                    count += 1;
+                }
+            }
+            Ok(count)
+        }
+    }
+}
+
+/// Lossless targeted ODS save for a `NativeBackend::Ods` session (§15 & §6).
+/// Flushes any pending edits in currently projected viewports, merges all accumulated
+/// cross-viewport `pending_ods_edits`, saves transactionally, and clears pending edits ONLY on success!
 #[cfg(not(target_family = "wasm"))]
 pub fn save_native_ods_session(
     session: &NativeWorkbookSession,
@@ -1190,113 +1478,42 @@ pub fn save_native_ods_session(
     let NativeBackend::Ods(ref odf_mu) = session.backend else {
         return Err("Session is not a native ODS workbook".to_string());
     };
-    let mut odf = odf_mu.lock().map_err(|_| "ODS lock poisoned".to_string())?;
-    let mut edits: Vec<gear_odf::OdfCellEdit> = Vec::new();
-
     for (sheet_idx, slide) in presentation.slides.iter().enumerate() {
-        // P0 Safety Guard: NEVER diff an unprojected placeholder sheet!
         if !session.is_sheet_projected(sheet_idx, 1) {
             continue;
         }
-        let Some(odf_sheet) = odf.sheets.get(sheet_idx) else {
-            continue;
-        };
-        let Some(sheet) = slide.shapes.iter().find_map(|sh| {
+        if let Some(sheet) = slide.shapes.iter().find_map(|sh| {
             if let ShapeKind::Sheet(s) = &sh.kind {
                 Some(s)
             } else {
                 None
             }
-        }) else {
-            continue;
-        };
-
-        let mut seen: HashSet<(u32, u32)> = HashSet::with_capacity(sheet.cells.len());
-        for cell in sheet.cells.iter() {
-            seen.insert((cell.row, cell.column));
-            let prev = odf_sheet.store.get_cell(cell.row, cell.column);
-            let same = match &prev {
-                Some((prev_val, prev_f, _)) => {
-                    let f_same = prev_f.as_deref() == cell.formula.as_deref();
-                    let v_same = match (prev_val, &cell.value) {
-                        (
-                            gear_odf::OdfCellValue::Number { value: a, .. }
-                            | gear_odf::OdfCellValue::Percentage { value: a, .. }
-                            | gear_odf::OdfCellValue::Currency { value: a, .. },
-                            ModelCellValue::Number(b),
-                        ) => a.to_bits() == b.to_bits(),
-                        (gear_odf::OdfCellValue::Boolean(a), ModelCellValue::Bool(b)) => a == b,
-                        (gear_odf::OdfCellValue::Text(a), ModelCellValue::Text(b)) => {
-                            a.as_ref() == b.as_str()
-                        }
-                        (gear_odf::OdfCellValue::Date { iso, .. }, _) => {
-                            iso.as_ref() == cell.text.as_str()
-                        }
-                        _ => prev_val.raw_display_string() == cell.text,
-                    };
-                    f_same && v_same
-                }
-                None => {
-                    cell.formula.is_none()
-                        && cell.text.is_empty()
-                        && matches!(cell.value, ModelCellValue::Empty)
-                }
-            };
-            if same {
-                continue;
-            }
-            let new_val = match &cell.value {
-                ModelCellValue::Empty => gear_odf::OdfCellValue::Blank,
-                ModelCellValue::Number(n) => gear_odf::OdfCellValue::Number {
-                    raw: Arc::from(n.to_string()),
-                    value: *n,
-                },
-                ModelCellValue::Bool(b) => gear_odf::OdfCellValue::Boolean(*b),
-                ModelCellValue::Error(_) => gear_odf::OdfCellValue::Error(Arc::from(cell.text.as_str())),
-                ModelCellValue::Text(s) => gear_odf::OdfCellValue::Text(Arc::from(s.as_str())),
-            };
-            edits.push(gear_odf::OdfCellEdit {
-                sheet_index: sheet_idx,
-                row: cell.row,
-                col: cell.column,
-                value: new_val,
-                formula: cell.formula.clone(),
-            });
-        }
-
-        // P0 Viewport-Bounded Deletion Guard (§5): ONLY detect deletions strictly INSIDE the
-        // currently projected viewport window — NEVER delete cells outside the visible viewport!
-        if let Some((wr0, wr1, wc0, wc1)) = session.projected_window(sheet_idx) {
-            for prev_cell in odf.query_sheet_viewport(sheet_idx, wr0, wr1, wc0, wc1) {
-                if !seen.contains(&(prev_cell.row, prev_cell.col)) {
-                    edits.push(gear_odf::OdfCellEdit {
-                        sheet_index: sheet_idx,
-                        row: prev_cell.row,
-                        col: prev_cell.col,
-                        value: gear_odf::OdfCellValue::Blank,
-                        formula: None,
-                    });
-                }
-            }
+        }) {
+            flush_viewport_edits_into_native_session(session, sheet_idx, sheet)?;
         }
     }
 
-    let src_path = odf.source_path.clone();
+    let edits: Vec<gear_odf::OdfCellEdit> = session
+        .pending_ods_edits
+        .lock()
+        .unwrap()
+        .values()
+        .cloned()
+        .collect();
+
+    let src_path = {
+        let odf = odf_mu.lock().map_err(|_| "ODS lock poisoned".to_string())?;
+        odf.source_path.clone()
+    };
+
     gear_odf::patch_ods_cells_transactional(&src_path, dst_path, &edits, None)
         .map_err(|e| e.to_string())?;
 
-    // Sync committed edits back into in-memory compressed ODF store & rebind source_path
-    for e in &edits {
-        if let Some(sh) = odf.sheets.get_mut(e.sheet_index) {
-            let _ = sh.store.set_cell(
-                e.row,
-                e.col,
-                e.value.clone(),
-                e.formula.as_deref().map(Arc::from),
-            );
-        }
+    // Clear saved edits & rebind source_path ONLY after transactional save succeeded!
+    session.pending_ods_edits.lock().unwrap().clear();
+    if let Ok(mut odf) = odf_mu.lock() {
+        odf.source_path = dst_path.to_path_buf();
     }
-    odf.source_path = dst_path.to_path_buf();
     Ok(())
 }
 
