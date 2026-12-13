@@ -560,3 +560,31 @@ fn synthetic_3_sheet_45917_row_ods_scroll_edit_save_reopen() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn global_memory_budget_rejects_over_allocation_without_evicting_unsaved_docs() {
+    let dir = std::env::temp_dir().join(format!("gear_shell_mem_cap_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let xlsx1 = dir.join("wb1.xlsx");
+    let xlsx2 = dir.join("wb2.xlsx");
+    build_synthetic_xlsx(&xlsx1);
+    build_synthetic_xlsx(&xlsx2);
+
+    let mut router = NativeWorkspaceRouter::new(dir.join("recovery"), 2);
+    // Tight 40 MiB cap: wb1 fits (takes 40 MiB), wb2 MUST be rejected cleanly instead of over-allocating!
+    router.global_memory_cap_bytes = 40 * 1024 * 1024;
+    let tab1 = router.open_file(&xlsx1).expect("wb1 fits within 40 MiB cap");
+    let err = router.open_file(&xlsx2);
+    assert!(err.is_err(), "wb2 must be rejected when global memory budget is exhausted");
+    assert_eq!(router.tabs.len(), 1);
+    assert!(router.session(tab1.doc_id).is_some());
+
+    // After closing wb1, memory is released and wb2 opens cleanly!
+    router.close_document(tab1.doc_id);
+    assert_eq!(router.total_reserved_memory_bytes(), 0);
+    assert!(router.open_file(&xlsx2).is_ok());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -497,12 +497,16 @@ impl NativeWorkspaceRouter {
         self.per_doc_reserved_bytes.values().sum()
     }
 
-    fn allocate_workbook_budget(&self) -> usize {
+    fn allocate_workbook_budget(&self) -> Result<usize, String> {
         let used = self.total_reserved_memory_bytes();
         let remaining = self.global_memory_cap_bytes.saturating_sub(used);
-        remaining
-            .min(MAX_SINGLE_WORKBOOK_BUDGET)
-            .max(MIN_SINGLE_WORKBOOK_BUDGET)
+        if remaining < MIN_SINGLE_WORKBOOK_BUDGET {
+            return Err(format!(
+                "Global memory budget exhausted ({used} / {} bytes used; need at least {} bytes). Close an existing document before opening another large workbook.",
+                self.global_memory_cap_bytes, MIN_SINGLE_WORKBOOK_BUDGET
+            ));
+        }
+        Ok(remaining.min(MAX_SINGLE_WORKBOOK_BUDGET))
     }
 
     /// Opens a file through content-first `gear-formats` detection, opens the authoritative
@@ -560,7 +564,7 @@ impl NativeWorkspaceRouter {
                 | SourceFormat::Xlsm
                 | SourceFormat::Xltx
                 | SourceFormat::Xltm => {
-                    let budget = self.allocate_workbook_budget();
+                    let budget = self.allocate_workbook_budget()?;
                     let wb = GearWorkbook::open(path, budget)
                         .map_err(|e| format!("GearSpreadsheet open failed: {e}"))?;
                     let first_vis = wb.first_visible_sheet_index();

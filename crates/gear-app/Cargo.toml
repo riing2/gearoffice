@@ -16,6 +16,8 @@ gear-boost = { workspace = true }
 gear-shell = { workspace = true }
 gear-formats = { workspace = true }
 gear-typography = { workspace = true }
+gear-layout = { workspace = true }
+gear-render = { workspace = true }
 gear-writer = { workspace = true }
 gear-writer-model = { workspace = true }
 gear-spreadsheet = { workspace = true }
@@ -25,3 +27,4 @@ gear-pdf = { workspace = true }
 gear-pdf-ui = { workspace = true }
 gear-ai-router = { workspace = true }
 gpui-kit = { workspace = true }
+image = { version = "0.25", default-features = false }

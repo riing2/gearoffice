@@ -2165,16 +2165,19 @@ dependencies = [
  "gear-boost",
  "gear-core",
  "gear-formats",
+ "gear-layout",
  "gear-odf",
  "gear-pdf",
  "gear-pdf-ui",
  "gear-presentation",
+ "gear-render",
  "gear-shell",
  "gear-spreadsheet",
  "gear-typography",
  "gear-writer",
  "gear-writer-model",
  "gpui-kit",
+ "image",
 ]
 
 [[package]]

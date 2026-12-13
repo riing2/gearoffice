@@ -9,13 +9,13 @@ Set-Location -LiteralPath $RepositoryRoot
 $utf8 = New-Object Text.UTF8Encoding($false)
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 Add-Type -AssemblyName System.IO.Compression
-$identity = [IO.File]::ReadAllText((Join-Path $RepositoryRoot 'crates/ibis-office-base/src/product.rs'))
-$product = [regex]::Match($identity, 'NAME: &str = "([^"]+)"').Groups[1].Value
-$version = [regex]::Match($identity, 'VERSION: &str = "([^"]+)"').Groups[1].Value
+$workspaceToml = [IO.File]::ReadAllText((Join-Path $RepositoryRoot 'Cargo.toml'))
+$product = 'GearOffice'
+$version = [regex]::Match($workspaceToml, '(?m)^version\s*=\s*"([^"]+)"').Groups[1].Value
 if ($product -notmatch '^[A-Za-z][A-Za-z0-9-]*$' -or $version -notmatch '^\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?$') { throw 'Invalid product identity.' }
 $target = 'x86_64-pc-windows-msvc'
 $buildRoot = Join-Path $RepositoryRoot 'target/windows-portable'
-$exe = Join-Path $buildRoot "$target/release/gearOffice.exe"
+$exe = Join-Path $buildRoot "$target/release/GearOffice.exe"
 $envNames = @('CARGO_PROFILE_RELEASE_INCREMENTAL', 'CARGO_PROFILE_RELEASE_LTO', 'CARGO_PROFILE_RELEASE_DEBUG', 'CARGO_ENCODED_RUSTFLAGS', 'IBIS_OFFICE_DIST')
 $previous = @{}
 foreach ($name in $envNames) { $previous[$name] = [Environment]::GetEnvironmentVariable($name, 'Process') }
@@ -28,7 +28,7 @@ try {
         $registryRoot = Join-Path $env:USERPROFILE '.cargo/registry/src'
         $rustupRoot = Join-Path $env:USERPROFILE '.rustup'
         $env:CARGO_ENCODED_RUSTFLAGS = @('-C', 'target-feature=+crt-static', "--remap-path-prefix=$RepositoryRoot=.", "--remap-path-prefix=$registryRoot=crates.io", "--remap-path-prefix=$rustupRoot=rustup") -join [char]31
-        $buildArgs = @('+1.95.0', 'build', '--release', '--locked', '-p', 'ibis-office-app', '--bin', 'gearOffice', '--target', $target, '--target-dir', $buildRoot, '--jobs', '2')
+        $buildArgs = @('+1.95.0', 'build', '--release', '--locked', '-p', 'gear-app', '--bin', 'GearOffice', '--target', $target, '--target-dir', $buildRoot, '--jobs', '2')
         if ($Offline) { $buildArgs += '--offline' }
         # Windows PowerShell otherwise treats Cargo's progress on stderr as a terminating error when redirected.
         $ErrorActionPreference = 'Continue'
@@ -77,8 +77,8 @@ foreach ($asset in @(
     @('crates/ibis-office-shell/icons/material/README.md','Material-Symbols.txt')
 )) { Copy-Item -LiteralPath (Join-Path $RepositoryRoot $asset[0]) -Destination (Join-Path $licenses $asset[1]) }
 
-# Resolve only the Windows application's normal dependency tree. All sources are already in Cargo's cache after building.
-$treeArgs = @('+1.95.0','tree','--locked','--offline','-p','ibis-office-app','--target',$target,'-e','normal','--prefix','none','--format','{p}|{l}')
+# Resolve only the zero-ibis Windows application's normal + build dependency tree.
+$treeArgs = @('+1.95.0','tree','--locked','--offline','-p','gear-app','--target',$target,'-e','normal,build','--prefix','none','--format','{p}|{l}')
 $tree = @(& cargo @treeArgs)
 if ($LASTEXITCODE -ne 0) { throw 'Could not collect the Windows dependency notices.' }
 $cargoDir = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE '.cargo' }
