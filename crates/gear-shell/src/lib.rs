@@ -10,6 +10,8 @@ pub mod lifecycle;
 pub mod recovery;
 pub mod scheduler;
 pub mod services;
+pub mod ui_shell;
+pub mod workspace;
 
 #[cfg(test)]
 mod tests;
@@ -27,3 +29,8 @@ pub use services::{
     AccessibilityConfig, AppDataPaths, LiquidGlassAdaptiveMode, NotificationItem,
     NotificationSeverity, SettingsStore, ShellServices, ThemeMode,
 };
+pub use ui_shell::{
+    ModuleAccentPalette, RibbonTabModel, ShellDialogKind, ShellWindowState, StatusBarModel,
+    TabStripItem,
+};
+pub use workspace::{NativeDocumentSession, NativeWorkspaceRouter, OpenedWorkspaceTab};

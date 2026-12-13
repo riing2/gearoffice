@@ -17,6 +17,7 @@ gear-odf.workspace = true
 gear-calc.workspace = true
 gear-model-primitives.workspace = true
 gear-ooxml.workspace = true
+gear-writer-model.workspace = true
 gear-writer-formats.workspace = true
 gear-typography.workspace = true
 gear-layout.workspace = true

@@ -23,7 +23,36 @@ pub struct PositionedGlyph {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TextDecorationKind {
     Underline,
+    DoubleUnderline,
+    WavyUnderline,
     Strikethrough,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImageWrapMode {
+    Inline,
+    Square,
+    Tight,
+    Through,
+    TopAndBottom,
+    BehindText,
+    InFrontOfText,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DrawingAnchorKind {
+    Inline,
+    PageAnchored,
+    ParagraphAnchored,
+    MarginAnchored,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ImageCropMilli {
+    pub left: u32,
+    pub top: u32,
+    pub right: u32,
+    pub bottom: u32,
 }
 
 /// Neutral platform-agnostic render commands in exact EMU page coordinates (§8).
@@ -63,6 +92,11 @@ pub enum RenderCommand {
         source_node: StableNodeId,
         resource_key: String,
         rect_emu: RectEmu,
+        crop: ImageCropMilli,
+        wrap_mode: ImageWrapMode,
+        anchor_kind: DrawingAnchorKind,
+        z_order: i32,
+        rotation_milli_deg: i32,
     },
     DrawPath {
         source_node: Option<StableNodeId>,

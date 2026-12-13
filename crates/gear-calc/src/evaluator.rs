@@ -126,6 +126,31 @@ impl FunctionRegistry {
             ("DAY", 1, Some(1), false),
             ("DAYS", 2, Some(2), false),
             ("EOMONTH", 2, Some(2), false),
+            // Group G – Financial (GearCalc 2.1 wired into dispatcher)
+            ("PMT", 3, Some(5), false),
+            ("FV", 3, Some(5), false),
+            ("PV", 3, Some(5), false),
+            ("NPV", 2, None, false),
+            ("IRR", 1, Some(2), false),
+            ("SLN", 3, Some(3), false),
+            // Group H – Statistical (GearCalc 2.1 wired into dispatcher)
+            ("MEDIAN", 1, None, false),
+            ("VAR", 1, None, false),
+            ("VAR.S", 1, None, false),
+            ("VARP", 1, None, false),
+            ("VAR.P", 1, None, false),
+            ("STDEV", 1, None, false),
+            ("STDEV.S", 1, None, false),
+            ("STDEVP", 1, None, false),
+            ("STDEV.P", 1, None, false),
+            ("PERCENTILE", 2, Some(2), false),
+            ("PERCENTILE.INC", 2, Some(2), false),
+            ("LARGE", 2, Some(2), false),
+            ("SMALL", 2, Some(2), false),
+            // Group I – Lookup & Dynamic Arrays (GearCalc 2.1)
+            ("XMATCH", 2, Some(4), false),
+            ("SEQUENCE", 1, Some(4), false),
+            ("TEXTSPLIT", 2, Some(4), false),
         ];
         let mut supported = HashMap::with_capacity(specs.len());
         for (name, min_args, max_args, volatile) in specs {
@@ -1580,6 +1605,220 @@ impl GearCalcEngine {
                 let (y, m, _) = serial_1900_to_ymd(start);
                 // Day 0 of (m + months + 1) is the exact last day of (m + months)!
                 CalcValue::Number(ymd_to_serial_1900(y, m as i32 + months + 1, 0))
+            }
+            // GearCalc 2.1 — Financial Functions wired into live dispatcher
+            "PMT" | "FV" | "PV" => {
+                let rate = match coerce_scalar_number(&self.eval_expr(source, sh, row, col, &args[0], visiting)) {
+                    Ok(x) => x,
+                    Err(e) => return e,
+                };
+                let nper = match coerce_scalar_number(&self.eval_expr(source, sh, row, col, &args[1], visiting)) {
+                    Ok(x) => x,
+                    Err(e) => return e,
+                };
+                let arg2 = match coerce_scalar_number(&self.eval_expr(source, sh, row, col, &args[2], visiting)) {
+                    Ok(x) => x,
+                    Err(e) => return e,
+                };
+                let arg3 = if args.len() >= 4 {
+                    match coerce_scalar_number(&self.eval_expr(source, sh, row, col, &args[3], visiting)) {
+                        Ok(x) => x,
+                        Err(e) => return e,
+                    }
+                } else {
+                    0.0
+                };
+                let ptype = if args.len() >= 5 {
+                    match coerce_scalar_number(&self.eval_expr(source, sh, row, col, &args[4], visiting)) {
+                        Ok(x) => x.trunc() as i32,
+                        Err(e) => return e,
+                    }
+                } else {
+                    0
+                };
+                let res = match name {
+                    "PMT" => crate::functions_2_0::fn_pmt(rate, nper, arg2, arg3, ptype),
+                    "FV" => crate::functions_2_0::fn_fv(rate, nper, arg2, arg3, ptype),
+                    _ => crate::functions_2_0::fn_pv(rate, nper, arg2, arg3, ptype),
+                };
+                match res {
+                    Ok(v) => CalcValue::Number(v),
+                    Err(e) => CalcValue::Error(e),
+                }
+            }
+            "NPV" => {
+                let rate = match coerce_scalar_number(&self.eval_expr(source, sh, row, col, &args[0], visiting)) {
+                    Ok(x) => x,
+                    Err(e) => return e,
+                };
+                let flows = match self.collect_numeric_args(source, sh, row, col, &args[1..], visiting) {
+                    Ok(v) => v,
+                    Err(e) => return e,
+                };
+                match crate::functions_2_0::fn_npv(rate, &flows) {
+                    Ok(v) => CalcValue::Number(v),
+                    Err(e) => CalcValue::Error(e),
+                }
+            }
+            "IRR" => {
+                let flows = match self.collect_numeric_args(source, sh, row, col, &args[0..1], visiting) {
+                    Ok(v) => v,
+                    Err(e) => return e,
+                };
+                let guess = if args.len() >= 2 {
+                    match coerce_scalar_number(&self.eval_expr(source, sh, row, col, &args[1], visiting)) {
+                        Ok(x) => x,
+                        Err(e) => return e,
+                    }
+                } else {
+                    0.1
+                };
+                match crate::functions_2_0::fn_irr(&flows, guess) {
+                    Ok(v) => CalcValue::Number(v),
+                    Err(e) => CalcValue::Error(e),
+                }
+            }
+            "SLN" => {
+                let cost = match coerce_scalar_number(&self.eval_expr(source, sh, row, col, &args[0], visiting)) {
+                    Ok(x) => x,
+                    Err(e) => return e,
+                };
+                let salvage = match coerce_scalar_number(&self.eval_expr(source, sh, row, col, &args[1], visiting)) {
+                    Ok(x) => x,
+                    Err(e) => return e,
+                };
+                let life = match coerce_scalar_number(&self.eval_expr(source, sh, row, col, &args[2], visiting)) {
+                    Ok(x) => x,
+                    Err(e) => return e,
+                };
+                match crate::functions_2_0::fn_sln(cost, salvage, life) {
+                    Ok(v) => CalcValue::Number(v),
+                    Err(e) => CalcValue::Error(e),
+                }
+            }
+            // GearCalc 2.1 — Statistical Functions wired into live dispatcher
+            "MEDIAN" | "VAR" | "VAR.S" | "VARP" | "VAR.P" | "STDEV" | "STDEV.S" | "STDEVP" | "STDEV.P" => {
+                let nums = match self.collect_numeric_args(source, sh, row, col, args, visiting) {
+                    Ok(v) => v,
+                    Err(e) => return e,
+                };
+                let res = match name {
+                    "MEDIAN" => crate::functions_2_0::fn_median(&nums),
+                    "VAR" | "VAR.S" => crate::functions_2_0::fn_var_s(&nums),
+                    "VARP" | "VAR.P" => crate::functions_2_0::fn_var_p(&nums),
+                    "STDEV" | "STDEV.S" => crate::functions_2_0::fn_stdev_s(&nums),
+                    _ => crate::functions_2_0::fn_stdev_p(&nums),
+                };
+                match res {
+                    Ok(v) => CalcValue::Number(v),
+                    Err(e) => CalcValue::Error(e),
+                }
+            }
+            "PERCENTILE" | "PERCENTILE.INC" | "LARGE" | "SMALL" => {
+                let nums = match self.collect_numeric_args(source, sh, row, col, &args[0..1], visiting) {
+                    Ok(v) => v,
+                    Err(e) => return e,
+                };
+                let k = match coerce_scalar_number(&self.eval_expr(source, sh, row, col, &args[1], visiting)) {
+                    Ok(x) => x,
+                    Err(e) => return e,
+                };
+                let res = match name {
+                    "LARGE" => crate::functions_2_0::fn_kth_extreme(&nums, k.trunc() as usize, true),
+                    "SMALL" => crate::functions_2_0::fn_kth_extreme(&nums, k.trunc() as usize, false),
+                    _ => crate::functions_2_0::fn_percentile_inc(&nums, k),
+                };
+                match res {
+                    Ok(v) => CalcValue::Number(v),
+                    Err(e) => CalcValue::Error(e),
+                }
+            }
+            "XMATCH" => {
+                let lookup = self.eval_expr(source, sh, row, col, &args[0], visiting);
+                let arr: Vec<CalcValue> = match &args[1] {
+                    Expr::Range(r) => match self.resolve_range(source, sh, r) {
+                        Ok((rsh, r0, c0, r1, c1)) => {
+                            let mut out = Vec::new();
+                            for rr in r0..=r1 {
+                                for cc in c0..=c1 {
+                                    let v = source.get_cell_value(rsh, rr, cc);
+                                    if let CalcValue::PendingDependency(pending) = v {
+                                        return CalcValue::PendingDependency(pending);
+                                    }
+                                    out.push(v);
+                                }
+                            }
+                            out
+                        }
+                        Err(e) => return e,
+                    },
+                    other => vec![self.eval_expr(source, sh, row, col, other, visiting)],
+                };
+                let match_mode = if args.len() >= 3 {
+                    coerce_scalar_number(&self.eval_expr(source, sh, row, col, &args[2], visiting))
+                        .map(|x| x.trunc() as i32)
+                        .unwrap_or(0)
+                } else {
+                    0
+                };
+                let search_mode = if args.len() >= 4 {
+                    coerce_scalar_number(&self.eval_expr(source, sh, row, col, &args[3], visiting))
+                        .map(|x| x.trunc() as i32)
+                        .unwrap_or(1)
+                } else {
+                    1
+                };
+                match crate::functions_2_0::fn_xmatch(&lookup, &arr, match_mode, search_mode) {
+                    Ok(pos1) => CalcValue::Number(pos1 as f64),
+                    Err(e) => CalcValue::Error(e),
+                }
+            }
+            "SEQUENCE" => {
+                let rows = match coerce_scalar_number(&self.eval_expr(source, sh, row, col, &args[0], visiting)) {
+                    Ok(x) => x.max(0.0) as usize,
+                    Err(e) => return e,
+                };
+                let cols = if args.len() >= 2 {
+                    coerce_scalar_number(&self.eval_expr(source, sh, row, col, &args[1], visiting))
+                        .map(|x| x.max(0.0) as usize)
+                        .unwrap_or(1)
+                } else {
+                    1
+                };
+                let start = if args.len() >= 3 {
+                    coerce_scalar_number(&self.eval_expr(source, sh, row, col, &args[2], visiting)).unwrap_or(1.0)
+                } else {
+                    1.0
+                };
+                let step = if args.len() >= 4 {
+                    coerce_scalar_number(&self.eval_expr(source, sh, row, col, &args[3], visiting)).unwrap_or(1.0)
+                } else {
+                    1.0
+                };
+                match crate::functions_2_0::fn_sequence(rows, cols, start, step) {
+                    Ok(grid) => grid.values.into_iter().next().unwrap_or(CalcValue::Blank),
+                    Err(e) => CalcValue::Error(e),
+                }
+            }
+            "TEXTSPLIT" => {
+                let text = match coerce_to_string(&self.eval_expr(source, sh, row, col, &args[0], visiting)) {
+                    Ok(s) => s,
+                    Err(e) => return e,
+                };
+                let col_delim = match coerce_to_string(&self.eval_expr(source, sh, row, col, &args[1], visiting)) {
+                    Ok(s) => s,
+                    Err(e) => return e,
+                };
+                let row_delim = if args.len() >= 3 {
+                    match coerce_to_string(&self.eval_expr(source, sh, row, col, &args[2], visiting)) {
+                        Ok(s) => Some(s),
+                        Err(e) => return e,
+                    }
+                } else {
+                    None
+                };
+                let grid = crate::functions_2_0::fn_textsplit(&text, &col_delim, row_delim.as_deref());
+                grid.values.into_iter().next().unwrap_or(CalcValue::Blank)
             }
             _ => CalcValue::Error(CalcError::Name),
         }

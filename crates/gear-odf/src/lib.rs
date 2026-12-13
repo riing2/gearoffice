@@ -17,8 +17,8 @@ pub mod writer;
 
 pub use error::OdfError;
 pub use formula::{translate_a1_to_openformula, translate_openformula_to_a1};
-pub use odp::{OdpDocument, OdpFrame, OdpSlide};
-pub use odt::{OdtDocument, OdtParagraph, OdtTable};
+pub use odp::{OdpDocument, OdpFrame, OdpSlide, OdpSlideTextEdit, save_odp_edits_transactional};
+pub use odt::{OdtDocument, OdtParagraph, OdtParagraphEdit, OdtTable, save_odt_edits_transactional};
 pub use package::{
     MIMETYPE_ODP, MIMETYPE_ODS, MIMETYPE_ODT, MIMETYPE_OTP, MIMETYPE_OTS, MIMETYPE_OTT,
     ManifestEntry, OdfDocumentKind, OdfMetadata, OdfPackage,

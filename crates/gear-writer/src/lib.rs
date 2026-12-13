@@ -9,6 +9,7 @@ pub mod ai_bridge;
 pub mod commands;
 pub mod compat_lab;
 pub mod ime;
+pub mod pdf_export;
 pub mod selection;
 pub mod session;
 pub mod table_ops;
@@ -28,6 +29,9 @@ pub use compat_lab::{
     fixture_vietnamese_administrative_a4,
 };
 pub use ime::ImeCompositionState;
+pub use pdf_export::{
+    VectorPdfExportReport, export_session_to_vector_pdf_bytes, export_session_to_vector_pdf_file,
+};
 pub use selection::{DocumentPosition, NavigationKind, Selection, navigate_within_run};
 pub use session::NativeWordSession;
 pub use table_ops::{TableOp, apply_page_setup, apply_table_op_to_document};

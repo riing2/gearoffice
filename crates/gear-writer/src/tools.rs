@@ -349,8 +349,9 @@ impl MailMergeDataset {
     }
 }
 
-/// Applies one local Mail Merge record by replacing `{{field_name}}` placeholders through
-/// validated, undoable native `WriterCommand::ReplaceRunRange` calls!
+/// Applies one local Mail Merge record by replacing Word-compatible `«field_name»`,
+/// `MERGEFIELD field_name`, and `{{field_name}}` placeholders through validated, undoable native
+/// `WriterCommand::ReplaceRunRange` calls (`gear-writer` 2.1)!
 pub fn apply_mail_merge_record(
     session: &mut NativeWordSession,
     record: &HashMap<String, String>,
@@ -358,8 +359,13 @@ pub fn apply_mail_merge_record(
 ) -> Result<usize, WriterError> {
     let mut total_replaced = 0usize;
     for (field, value) in record {
-        let token = format!("{{{{{field}}}}}");
-        total_replaced += replace_all_via_commands(session, &token, value, true, font_db)?;
+        for token in [
+            format!("«{field}»"),
+            format!("MERGEFIELD {field}"),
+            format!("{{{{{field}}}}}"),
+        ] {
+            total_replaced += replace_all_via_commands(session, &token, value, true, font_db)?;
+        }
     }
     Ok(total_replaced)
 }

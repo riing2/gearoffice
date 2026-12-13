@@ -658,10 +658,10 @@ impl<'a> Lexer<'a> {
                             let t2 = self.read_token();
                             let t3 = self.read_token();
                             if t3 == "R" {
-                                if let Ok(gen) = t2.parse::<u16>() {
+                                if let Ok(gen_num) = t2.parse::<u16>() {
                                     return Ok(CosObject::Reference(ObjRef {
                                         obj_num: n as u32,
-                                        gen_num: gen,
+                                        gen_num,
                                     }));
                                 }
                             }

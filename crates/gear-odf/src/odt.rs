@@ -44,7 +44,7 @@ impl OdtDocument {
         let source_stamp = SourceFileStamp::capture(path)?;
         let pkg = OdfPackage::open_any(path)?;
         if pkg.has_encryption {
-            return Err(OdfError::Encrypted);
+            return Err(OdfError::Encrypted("ODT package is encrypted".to_string()));
         }
         let is_template = pkg.mimetype.as_deref() == Some(MIMETYPE_OTT)
             || path
@@ -109,9 +109,8 @@ pub(crate) fn parse_odf_metadata(reader: &PackageReader) -> OdfMetadata {
             }
             BorrowedEvent::Text => {
                 if cur_field.is_some() {
-                    if let Ok(t) = scratch.text_str() {
-                        text_buf.push_str(t);
-                    }
+                    let t = scratch.text_raw();
+                    text_buf.push_str(t);
                 }
             }
             BorrowedEvent::End { .. } => {
@@ -211,12 +210,11 @@ fn parse_odt_content_xml(
                 _ => {}
             },
             BorrowedEvent::Text => {
-                if let Ok(t) = scratch.text_str() {
-                    if in_cell {
-                        cur_cell_text.push_str(t);
-                    } else if in_para {
-                        cur_text.push_str(t);
-                    }
+                let t = scratch.text_raw();
+                if in_cell {
+                    cur_cell_text.push_str(t);
+                } else if in_para {
+                    cur_text.push_str(t);
                 }
             }
             BorrowedEvent::End { .. } => match scratch.local_name() {
@@ -253,4 +251,106 @@ fn parse_odt_content_xml(
     }
 
     Ok((paragraphs, tables))
+}
+
+
+/// Native transactional ODT/OTT paragraph edit & save (`GearODF` 2.1, §1, §3).
+/// Patches `content.xml` in place while preserving `mimetype`, `META-INF/manifest.xml`,
+/// `styles.xml`, `meta.xml`, `settings.xml`, and all embedded `Pictures/`/`Object*` parts!
+/// NEVER converts ODT to DOCX!
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OdtParagraphEdit {
+    pub paragraph_index: usize,
+    pub new_text: String,
+}
+
+pub fn save_odt_edits_transactional(
+    src_path: &Path,
+    dst_path: &Path,
+    edits: &[OdtParagraphEdit],
+    expected_stamp: Option<&SourceFileStamp>,
+) -> Result<usize, OdfError> {
+    let current_stamp = SourceFileStamp::capture(src_path)?;
+    if let Some(exp) = expected_stamp {
+        if current_stamp != *exp {
+            return Err(OdfError::Package(format!(
+                "{} changed externally before ODT save",
+                src_path.display()
+            )));
+        }
+    }
+    let pkg = PackageReader::open(src_path).map_err(|e| OdfError::Package(e.to_string()))?;
+    let raw_content = pkg
+        .read_part_bytes("content.xml")
+        .map_err(|e| OdfError::Package(e.to_string()))?;
+    let mut xml = String::from_utf8_lossy(&raw_content).into_owned();
+
+    let mut applied = 0usize;
+    for edit in edits {
+        if let Some((start, end)) = find_nth_odf_text_p(&xml, edit.paragraph_index) {
+            let open_end = xml[start..end]
+                .find('>')
+                .map(|o| start + o + 1)
+                .ok_or_else(|| OdfError::Xml("malformed <text:p>".to_string()))?;
+            let close_start = end - "</text:p>".len();
+            let esc = gear_ooxml::escape_xml_text(&edit.new_text);
+            xml.replace_range(open_end..close_start, &esc);
+            applied += 1;
+        } else {
+            return Err(OdfError::InvalidFormat(format!(
+                "ODT paragraph {} out of range",
+                edit.paragraph_index
+            )));
+        }
+    }
+
+    let patched_bytes = xml.into_bytes();
+    gear_ooxml::validate_xml_well_formed(&*patched_bytes, pkg.limits())
+        .map_err(|e| OdfError::Xml(format!("patched ODT content.xml invalid: {e}")))?;
+
+    let staging = dst_path.with_extension(format!("staging.gearodt.{}", std::process::id()));
+    use std::io::Write as _;
+    if let Err(e) = gear_ooxml::StreamingPackageWriter::write_from_package(
+        &pkg,
+        &staging,
+        |name| name == "content.xml",
+        |_name, _r, out| {
+            out.write_all(&patched_bytes)?;
+            Ok(())
+        },
+    ) {
+        let _ = std::fs::remove_file(&staging);
+        return Err(OdfError::Package(e.to_string()));
+    }
+
+    if let Err(e) = OdtDocument::open(&staging) {
+        let _ = std::fs::remove_file(&staging);
+        return Err(OdfError::Package(format!("staged ODT failed re-parse: {e}")));
+    }
+    if let Err(e) = gear_core::atomic_write::replace_file(&staging, dst_path) {
+        let _ = std::fs::remove_file(&staging);
+        return Err(OdfError::Io(e));
+    }
+    Ok(applied)
+}
+
+fn find_nth_odf_text_p(xml: &str, target_index: usize) -> Option<(usize, usize)> {
+    let mut pos = 0usize;
+    let mut count = 0usize;
+    while let Some(rel) = xml[pos..].find("<text:p") {
+        let start = pos + rel;
+        let after = start + "<text:p".len();
+        if !matches!(xml.as_bytes().get(after), Some(b'>' | b' ')) {
+            pos = after;
+            continue;
+        }
+        let close_rel = xml[after..].find("</text:p>")?;
+        let end = after + close_rel + "</text:p>".len();
+        if count == target_index {
+            return Some((start, end));
+        }
+        count += 1;
+        pos = end;
+    }
+    None
 }

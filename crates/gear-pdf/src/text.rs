@@ -214,8 +214,8 @@ pub fn extract_editable_text_objects(
             }
         }
 
-        // Literal string `(Hello) Tj`
-        if line.ends_with("Tj") {
+        // Literal string `(Hello) Tj` (supports both multi-line and single-line `BT ... (Hello) Tj ET`)
+        if line.contains(") Tj") || line.ends_with("Tj") {
             if let (Some(open), Some(close)) = (line.find('('), line.rfind(')')) {
                 if close > open {
                     let raw = &line[open + 1..close];

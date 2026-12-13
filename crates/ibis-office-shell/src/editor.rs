@@ -1717,6 +1717,9 @@ impl SlideEditor {
                                     crate::native_pdf::open_native_pdf_session_if_supported(&path)
                                         .map(|rt| std::sync::Arc::new(std::sync::Mutex::new(rt)));
                             }
+                            // GearGuard runtime enforcement on actual document open (§11):
+                            let _guard_alerts =
+                                crate::native_services::enforce_gearguard_on_document_open(&path);
                             // A sheet read in chunks is saved as changes from the empty sheet it starts as.
                             if loaded.csv_stream.is_some() {
                                 this.source = Some(loaded.source);

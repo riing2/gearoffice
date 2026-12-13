@@ -41,7 +41,7 @@ impl AiUiThemeSpec {
                 badge_label: "Spreadsheet AI",
                 placeholder_vi: "Yêu cầu công thức, sao chép cột, thống kê, lọc trùng hoặc đối chiếu…",
             },
-            EngineKind::PresentationLegacy => Self {
+            EngineKind::PresentationLegacy | EngineKind::PresentationNative => Self {
                 engine,
                 primary_hex: 0xEA580C,
                 accent_hex: 0xFB923C,
@@ -54,6 +54,13 @@ impl AiUiThemeSpec {
                 accent_hex: 0x94A3B8,
                 badge_label: "PDF Thủ công",
                 placeholder_vi: "Trình chỉnh sửa PDF đang chạy ở chế độ chỉnh sửa thủ công chuyên sâu.",
+            },
+            EngineKind::PdfOptIn => Self {
+                engine,
+                primary_hex: 0xDC2626,
+                accent_hex: 0xF87171,
+                badge_label: "PDF AI (Phạm vi cấp quyền)",
+                placeholder_vi: "Tóm tắt trang đã chọn, tìm kiếm hoặc thêm ghi chú PDF…",
             },
         }
     }
@@ -111,10 +118,16 @@ pub fn quick_actions_for_engine(engine: EngineKind) -> Vec<AiQuickActionChip> {
                 engine,
             },
         ],
-        EngineKind::PresentationLegacy => vec![AiQuickActionChip {
+        EngineKind::PresentationLegacy | EngineKind::PresentationNative => vec![AiQuickActionChip {
             id: "slide_outline",
             label_vi: "Tóm tắt slide",
             prompt_vi: "Tóm tắt nội dung chính của bài thuyết trình hiện tại.",
+            engine,
+        }],
+        EngineKind::PdfOptIn => vec![AiQuickActionChip {
+            id: "pdf_summarize_pages",
+            label_vi: "Tóm tắt trang đã chọn",
+            prompt_vi: "Tóm tắt nội dung các trang PDF trong phạm vi được cấp quyền.",
             engine,
         }],
         EngineKind::DisabledPdf => Vec::new(),

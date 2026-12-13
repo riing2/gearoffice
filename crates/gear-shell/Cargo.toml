@@ -11,5 +11,7 @@ gear-formats = { workspace = true }
 gear-writer = { workspace = true }
 gear-spreadsheet = { workspace = true }
 gear-presentation-model = { workspace = true }
+gear-presentation-formats = { workspace = true }
+gear-typography = { workspace = true }
 gear-pdf-ui = { workspace = true }
 gear-ai-router = { workspace = true }

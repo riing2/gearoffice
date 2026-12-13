@@ -38,3 +38,23 @@ pub fn validate_save_conversion(
 pub fn audit_embedded_media(bytes: &[u8]) -> MediaAuditInfo {
     inspect_media_bytes(bytes)
 }
+
+
+#[cfg(not(target_family = "wasm"))]
+pub fn decode_metafile_native(bytes: &[u8]) -> Result<gear_formats::VectorMetafileScene, String> {
+    if bytes.len() >= 44 && &bytes[40..44] == b" EMF" {
+        gear_formats::decode_emf(bytes)
+    } else {
+        gear_formats::decode_wmf(bytes)
+    }
+}
+
+#[cfg(not(target_family = "wasm"))]
+pub fn unpack_embedded_eot_native(bytes: &[u8]) -> Result<gear_formats::UnpackedEotFont, String> {
+    gear_formats::unpack_eot_font(bytes)
+}
+
+#[cfg(not(target_family = "wasm"))]
+pub fn open_xps_progressive_native(path: &Path) -> Result<gear_formats::XpsDocumentIndex, String> {
+    gear_formats::XpsDocumentIndex::open(path)
+}

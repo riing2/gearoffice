@@ -126,3 +126,33 @@ Tài liệu liệt kê trung thực các giới hạn kỹ thuật hiện tại 
 ### Final Independence Audit (`SOURCE_ONLY` — 2026-12-13)
 - **[UNVERIFIED]** Release dependency resolution (`cargo tree`) and workspace compilation (`cargo +1.95.0 check` / `cargo +1.95.0 test`) across the 25 `gear-*` crates have not been executed yet due to `SOURCE_ONLY` mode.
 - **[LEGAL / INDEPENDENCE BLOCKER]** `GearOffice.exe` (`ibis-office-app`) still links 18 mandatory `ibis-*` crates (`AGPL-3.0-only`); GearOffice is NOT yet eligible for relicensing or removing `NOTICE` attribution.
+
+
+### GearWriter 2.1 + GearRender 1.1 (`SOURCE_ONLY` — 2026-12-13)
+- **[UNVERIFIED]** `structural.rs`, `pdf_export.rs`, `display_list.rs` DrawingML extensions, and `native_writer_render.rs` GPU image/transform handlers were authored in `SOURCE_ONLY` mode and have not yet been compiled or tested.
+- **[LIMITATION]** Vector PDF export currently emits standard Type1 `/Times-Roman` text operators; full embedded Unicode TrueType font subsetting (via `krilla` / `subsetter`) for Vietnamese diacritics in exported PDFs is planned for the verification phase.
+
+
+### GearSpreadsheet Native 3.1 + GearCalc 2.1 (`SOURCE_ONLY` — 2026-12-13)
+- **[UNVERIFIED]** Live dispatcher additions in `gear-calc/src/evaluator.rs`, `gear-spreadsheet/src/{native_grid.rs, pivot.rs, features.rs}`, and `native_sheet_grid.rs` were authored in `SOURCE_ONLY` mode and have not yet been compiled or tested.
+- **[SPILL / MULTI-CELL ARRAY LIMITATION]** `SEQUENCE` and `TEXTSPLIT` currently return the top-left scalar in scalar formula contexts; full multi-cell spill-range materialization into `IndexedCellStore` requires runtime integration in the verification phase.
+
+
+### GearFormats 2.0 + GearODF 2.1 (`SOURCE_ONLY` — 2026-12-13)
+- **[UNVERIFIED]** `emf.rs`, `eot.rs`, `xps.rs`, `rich_export.rs`, and `save_odt_edits_transactional` / `save_odp_edits_transactional` were authored in `SOURCE_ONLY` mode and have not yet been compiled or tested.
+- **[LIMITATION]** MicroType Express (`MTX`) compressed EOT fonts and advanced GDI+ EMF records route to `ibis-eot` / `ibis-emf` fallbacks until clean-room parity is verified.
+
+
+### GearAI Native 2.1 + Shared Office Services (`SOURCE_ONLY` — 2026-12-13)
+- **[UNVERIFIED]** Production wiring in `ai_panel.rs`, `native_ai_bridge.rs`, `native_services.rs`, and `editor.rs` was authored in `SOURCE_ONLY` mode and has not yet been compiled or tested.
+
+
+### GearShell 2.0 + GearApp 2.0 (`SOURCE_ONLY` — 2026-12-13)
+- **[UNVERIFIED]** `crates/gear-app/`, `crates/gear-shell/src/{workspace.rs, ui_shell.rs}`, and `crates/ibis-office-app/src/main.rs` bootstrap call site were authored in `SOURCE_ONLY` mode and have not yet been compiled or tested.
+- **[PENDING GPUI HOST CUTOVER]** `crates/gear-app/src/main.rs` currently runs the headless native workspace/lifecycle/GearBoost host; live GPUI window rendering remains on `ibis-office-app` (`GearOffice.exe`) until verification and GPUI view cutover.
+
+
+### Final Gap Closure Audit (`SOURCE_ONLY` — 2026-12-13)
+- **[FIXED IN SOURCE / UNVERIFIED]** Fixed 17 P0 API/type mismatches in `crates/gear-presentation-formats/src/{package.rs, reader.rs, writer.rs}`.
+- **[PLACEHOLDER]** `crates/gear-pdf-ui/src/viewer.rs::bookmarks()` currently returns `Vec::new()` until `/Outlines` tree decoding is implemented in `gear-pdf`.
+- **[BLOCKER FOR ZERO-IBIS]** Live GPUI window/ribbon host (`ibis-office-app` / `ibis-office-shell`), Presentation GPU renderer, and PDF `hayro-interpret` GPU renderer remain required before zero-`ibis` release cutover.

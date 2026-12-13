@@ -16,7 +16,8 @@ mod tests;
 
 pub use cache::{DisplayListCache, DisplayListCacheKey};
 pub use display_list::{
-    PageDisplayList, PageInteractionOverlay, PositionedGlyph, RenderCommand, TextDecorationKind,
+    DrawingAnchorKind, ImageCropMilli, ImageWrapMode, PageDisplayList, PageInteractionOverlay,
+    PositionedGlyph, RenderCommand, TextDecorationKind,
 };
 pub use page_builder::{build_interaction_overlay, build_page_display_list};
 pub use viewport::{PageViewportScheduler, VisiblePageWindow};

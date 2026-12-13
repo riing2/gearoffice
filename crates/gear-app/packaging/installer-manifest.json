@@ -1,0 +1,17 @@
+{
+  "productName": "GearOffice",
+  "executable": "GearOffice.exe",
+  "experimentalNativeTarget": "GearOffice-native.exe",
+  "singleInstaller": true,
+  "perMonitorV2DpiAware": true,
+  "manifest": "crates/gear-app/app.manifest",
+  "fileAssociations": [
+    ".docx", ".docm", ".dotx", ".dotm",
+    ".xlsx", ".xlsm", ".xltx", ".xltm",
+    ".ods", ".ots", ".odt", ".ott", ".odp", ".otp",
+    ".pptx", ".pptm", ".ppsx", ".ppsm", ".potx", ".potm",
+    ".pdf"
+  ],
+  "uninstallPreservesUserDocuments": true,
+  "licenseNotice": "Preserve LICENSE and NOTICE until full zero-ibis verification and legal sign-off."
+}

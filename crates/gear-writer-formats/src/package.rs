@@ -92,7 +92,7 @@ impl WordPackageIndex {
 
         if let Ok(rels) = read_relationships(pkg, &main_part) {
             for r in rels {
-                if r.target_mode.as_deref() == Some("External") {
+                if r.external {
                     continue;
                 }
                 let Some(target) = r.resolve_target(&main_part) else {

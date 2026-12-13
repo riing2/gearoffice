@@ -11,10 +11,13 @@ pub mod cell;
 pub mod changeset;
 pub mod commands;
 pub mod error;
+pub mod features;
 pub mod large_fixture;
 pub mod metadata;
+pub mod native_grid;
 pub mod numfmt;
 pub mod patch;
+pub mod pivot;
 pub mod runtime;
 pub mod storage;
 pub mod styles;
@@ -38,6 +41,9 @@ pub use metadata::{ColMeta, FreezePane, MergeRange, RowMeta, WorksheetLayoutMeta
 pub use numfmt::{
     excel_serial_to_ymd_hms, format_number, resolve_num_fmt_code, ymd_to_excel_serial_1900,
 };
+pub use features::{ConditionalFormatRule, NativeChartKind, NativeChartSpec, StructuredTableSpec};
+pub use native_grid::{GridSelection, NativeSpreadsheetGridState, VisibleGridRange};
+pub use pivot::{PivotAggregation, PivotResultGrid, PivotResultRow, PivotTableSpec, compute_pivot_table};
 pub use patch::{PatchStats, format_a1_ref, parse_a1_ref, patch_worksheet_xml_streaming};
 pub use runtime::{NativeWorkbookRuntime, RuntimeSheetMeta, ViewportSlice, WorkbookFormatKind};
 pub use storage::{IndexedCellStore, OverlayCell, RowChunk};

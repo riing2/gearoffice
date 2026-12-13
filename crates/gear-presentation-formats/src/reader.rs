@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use gear_model_primitives::{
-    DocumentId, Emu, HalfPoint, RectEmu, RevisionId, SizeEmu, StableNodeId,
+    DocumentId, Emu, HalfPoint, RevisionId, SizeEmu, StableNodeId,
 };
 use gear_ooxml::{
     BorrowedEvent, PackageReader, XmlScratch, XmlStreamReader, local_name_str, read_relationships,
@@ -378,7 +378,7 @@ pub fn load_slide_content(
             BorrowedEvent::Text => {
                 if in_t {
                     if let Some(ref mut r) = cur_run {
-                        unescape_xml_entities_into(scratch.text(), &mut r.text);
+                        let _ = unescape_xml_entities_into(scratch.text_raw(), &mut r.text);
                     }
                 }
             }

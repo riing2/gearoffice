@@ -529,9 +529,13 @@ pub fn paginate_from_cursor(
                                 prev_space_after_emu: 0,
                             };
                             if opts.max_pages.is_some_and(|m| pages.len() as u32 >= m) {
-                                is_complete = false;
-                                resume_cursor = Some(next_cursor);
-                                break;
+                                return PaginationOutput {
+                                    pages,
+                                    is_complete: false,
+                                    resume_cursor: Some(next_cursor),
+                                    laid_out_paragraphs,
+                                    laid_out_tables,
+                                };
                             }
                             cur_page = make_page(
                                 page_num,

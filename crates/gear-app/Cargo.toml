@@ -1,0 +1,19 @@
+[package]
+name = "gear-app"
+version.workspace = true
+edition.workspace = true
+publish = false
+description = "GearApp 2.0 — Independent All-in-One GearOffice Native Application Entry Point (ZERO ibis-* dependencies)"
+
+# Experimental independent native binary target (`GearOffice-native.exe`) coexisting safely with
+# legacy `ibis-office-app` (`GearOffice.exe`) until full build/UI verification cutover.
+[[bin]]
+name = "GearOffice-native"
+path = "src/main.rs"
+
+[dependencies]
+gear-core = { workspace = true }
+gear-boost = { workspace = true }
+gear-shell = { workspace = true }
+gear-formats = { workspace = true }
+gear-ai-router = { workspace = true }

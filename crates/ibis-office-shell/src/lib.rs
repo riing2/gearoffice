@@ -37,6 +37,7 @@ pub mod fixed_layout;
 pub mod read_file;
 #[cfg(not(target_family = "wasm"))]
 pub mod native_sheet;
+pub mod native_sheet_grid;
 #[cfg(not(target_family = "wasm"))]
 pub mod native_writer;
 #[cfg(not(target_family = "wasm"))]
@@ -47,6 +48,7 @@ pub mod native_presentation;
 pub mod native_pdf;
 pub mod native_formats;
 pub mod native_ai_bridge;
+pub mod native_services;
 #[cfg(feature = "legacy-jtd")]
 pub mod jtd_preview;
 #[cfg(not(target_family = "wasm"))]

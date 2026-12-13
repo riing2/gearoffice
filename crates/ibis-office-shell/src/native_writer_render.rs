@@ -32,20 +32,41 @@ use gear_writer::NativeWordSession;
 #[cfg(not(target_family = "wasm"))]
 use gpui_kit::{
     AnyElement, Bounds, ContentMask, Font, FontFeatures, FontId, FontStyle, FontWeight, GlyphId,
-    Hsla, IntoElement, PathBuilder, Pixels, Point, SharedString, Styled, Window, canvas, div, fill,
-    point, px, rgba, size,
+    Hsla, IntoElement, ParentElement, PathBuilder, Pixels, Point, SharedString, Styled, Window,
+    canvas, div, fill, point, px, rgba, size,
 };
 
 #[cfg(not(target_family = "wasm"))]
 const PAGE_GAP_PX: f64 = 16.0;
 #[cfg(not(target_family = "wasm"))]
 const MAX_GPUI_FONT_ID_CACHE: usize = 128;
+#[cfg(not(target_family = "wasm"))]
+const MAX_GPUI_IMAGE_TEXTURE_CACHE: usize = 64;
 
 #[cfg(not(target_family = "wasm"))]
 thread_local! {
     /// Bounded cache mapping `gear_typography::FontFaceId -> gpui_kit::FontId` for GPU glyph atlas reuse.
     static GPUI_FONT_IDS: RefCell<HashMap<FontFaceId, Option<FontId>>> =
         RefCell::new(HashMap::new());
+    /// Bounded GPU texture cache for decoded inline/floating DOCX images (`resource_key -> RenderImage`).
+    static GPUI_IMAGE_TEXTURES: RefCell<HashMap<String, Arc<gpui_kit::RenderImage>>> =
+        RefCell::new(HashMap::new());
+}
+
+/// Registers decoded RGBA image bytes into the bounded GPU texture cache so `RenderCommand::DrawImage`
+/// paints real GPU textures without re-decoding every frame (`GearRender` 1.1).
+#[cfg(not(target_family = "wasm"))]
+pub fn register_native_word_image_texture(
+    resource_key: String,
+    image: Arc<gpui_kit::RenderImage>,
+) {
+    GPUI_IMAGE_TEXTURES.with(|cache| {
+        let mut map = cache.borrow_mut();
+        if map.len() >= MAX_GPUI_IMAGE_TEXTURE_CACHE {
+            map.clear();
+        }
+        map.insert(resource_key, image);
+    });
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -112,11 +133,13 @@ pub fn paint_gear_page_display_list(
 #[cfg(not(target_family = "wasm"))]
 fn paint_command_slice(
     commands: &[RenderCommand],
-    origin: Point<Pixels>,
+    base_origin: Point<Pixels>,
     dpi: f64,
-    zoom: f64,
+    base_zoom: f64,
     window: &mut Window,
 ) {
+    let mut origin = base_origin;
+    let mut zoom = base_zoom;
     let mut i = 0usize;
     while i < commands.len() {
         match &commands[i] {
@@ -297,7 +320,67 @@ fn paint_command_slice(
                     window.paint_quad(fill(bounds, glyph_color.opacity(0.25)));
                 }
             }
-            RenderCommand::DrawImage { .. } | RenderCommand::Transform { .. } => {}
+            RenderCommand::DrawImage {
+                resource_key,
+                rect_emu,
+                crop,
+                ..
+            } => {
+                // Real GPU image texture adapter with DrawingML crop clipping (GearRender 1.1).
+                let dst_x = origin.x + scale_emu(rect_emu.x, dpi, zoom);
+                let dst_y = origin.y + scale_emu(rect_emu.y, dpi, zoom);
+                let dst_w = scale_emu(rect_emu.width, dpi, zoom).max(px(1.0));
+                let dst_h = scale_emu(rect_emu.height, dpi, zoom).max(px(1.0));
+                let target_bounds = Bounds::new(point(dst_x, dst_y), size(dst_w, dst_h));
+
+                let cached_tex = GPUI_IMAGE_TEXTURES.with(|c| c.borrow().get(resource_key).cloned());
+                if let Some(tex) = cached_tex {
+                    // Apply DrawingML srcRect crop via content mask + expanded source draw bounds.
+                    let cl = (crop.left as f32 / 1000.0).clamp(0.0, 0.49);
+                    let ct = (crop.top as f32 / 1000.0).clamp(0.0, 0.49);
+                    let cr = (crop.right as f32 / 1000.0).clamp(0.0, 0.49);
+                    let cb = (crop.bottom as f32 / 1000.0).clamp(0.0, 0.49);
+                    let vis_w = (1.0 - cl - cr).max(0.01);
+                    let vis_h = (1.0 - ct - cb).max(0.01);
+                    let full_w = dst_w / vis_w;
+                    let full_h = dst_h / vis_h;
+                    let img_bounds = Bounds::new(
+                        point(dst_x - full_w * cl, dst_y - full_h * ct),
+                        size(full_w, full_h),
+                    );
+                    window.with_content_mask(
+                        Some(ContentMask {
+                            bounds: target_bounds,
+                        }),
+                        |window| {
+                            let _ = window.paint_image(
+                                target_bounds,
+                                img_bounds,
+                                gpui_kit::Corners::default(),
+                                tex,
+                                0,
+                                false,
+                            );
+                        },
+                    );
+                } else {
+                    // Explicit missing-media placeholder frame (NEVER silent empty branch!).
+                    window.paint_quad(fill(target_bounds, rgba(0xE5E7EBFF)));
+                }
+            }
+            RenderCommand::Transform {
+                translate_x_emu,
+                translate_y_emu,
+                scale_milli,
+            } => {
+                // Real coordinate transform propagation for all subsequent draw commands (GearRender 1.1).
+                origin = point(
+                    base_origin.x + scale_emu(*translate_x_emu, dpi, base_zoom),
+                    base_origin.y + scale_emu(*translate_y_emu, dpi, base_zoom),
+                );
+                let factor = (*scale_milli as f64 / 1000.0).clamp(0.05, 16.0);
+                zoom = base_zoom * factor;
+            }
         }
         i += 1;
     }

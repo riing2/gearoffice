@@ -13,3 +13,6 @@ gear-core.workspace = true
 gear-layout.workspace = true
 gear-model-primitives.workspace = true
 gear-typography.workspace = true
+
+[dev-dependencies]
+gear-writer-model.workspace = true

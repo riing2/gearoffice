@@ -178,3 +178,61 @@
 - Confirmed **25 independent `gear-*` crates** with **0 `ibis-*` dependencies** and an **acyclic DAG**.
 - Confirmed `GearOffice.exe` (`crates/ibis-office-app`) still links 18 mandatory legacy `ibis-*` crates (active GPUI UI, rendering, and format fallbacks); therefore **GearOffice is NOT yet 100% independent** and **`AGPL-3.0-only` (`LICENSE`) + `NOTICE` obligations remain active**.
 - No unverified legacy fallbacks were deleted; exact remaining blockers are documented.
+
+
+---
+
+## GearWriter 2.1 + GearRender 1.1 (2026-12-13 — `SOURCE_ONLY`, `NOT VERIFIED`)
+
+- Added source-aware structural DOCX serialization (`crates/gear-writer-formats/src/structural.rs`) and multi-part transactional patching (`document.xml`, `styles.xml`, `numbering.xml`, `header*.xml`/`footer*.xml`) for Split/Merge/Insert/Delete Paragraph, Table Row/Col/Merge/Split, and SectionProps/Page Setup.
+- Eliminated empty `DrawImage`/`Transform` match branches in `native_writer_render.rs` with bounded `GPUI_IMAGE_TEXTURES` GPU adapter, DrawingML crop/wrap/anchor metadata, and coordinate transform propagation.
+- Implemented actual ISO 32000-1 vector PDF export (`crates/gear-writer/src/pdf_export.rs`) and Word-compatible `«field»` / `MERGEFIELD` Mail Merge (`tools.rs`).
+- Native Word remains opt-in (`Legacy` default). Full report: `GEARWRITER_2_1_GEARRENDER_1_1_REPORT.md`. Status: `NOT VERIFIED`.
+
+
+---
+
+## GearSpreadsheet Native 3.1 + GearCalc 2.1 (2026-12-13 — `SOURCE_ONLY`, `NOT VERIFIED`)
+
+- Wired all GearCalc 2.0 functions (`PMT`, `FV`, `PV`, `NPV`, `IRR`, `SLN`, `MEDIAN`, `VAR*`, `STDEV*`, `PERCENTILE*`, `LARGE`, `SMALL`, `XMATCH`, `SEQUENCE`, `TEXTSPLIT`) into live `Evaluator::eval_call()` in `crates/gear-calc/src/evaluator.rs`.
+- Added independent `native_grid.rs`, `pivot.rs`, and `features.rs` (Structured Tables, Conditional Formatting, Native Charts) in `crates/gear-spreadsheet/`, fixed chunked 45,917-row synthetic fixture (`large_fixture.rs`), and added opt-in GPUI grid canvas (`crates/ibis-office-shell/src/native_sheet_grid.rs`) without touching working ODS scrolling/sheet switching/Save.
+- Full report: `GEARSPREADSHEET_NATIVE_3_1_GEARCALC_2_1_REPORT.md`. Status: `NOT VERIFIED`.
+
+
+---
+
+## GearFormats 2.0 + GearODF 2.1 (2026-12-13 — `SOURCE_ONLY`, `NOT VERIFIED`)
+
+- Added native transactional ODT (`save_odt_edits_transactional`) and ODP (`save_odp_edits_transactional`) savers in `crates/gear-odf/` without forcing ODF → OOXML conversion.
+- Implemented clean-room EMF/WMF vector record decoders (`emf.rs`), W3C EOT embedded font unpacker (`eot.rs`), ECMA-388 progressive OpenXPS reader (`xps.rs`), and RTF/offline-HTML/CSV-TSV rich exporters (`rich_export.rs`) in `crates/gear-formats/`, wired into `ibis-office-shell/src/native_formats.rs`.
+- Retained legacy `ibis-emf`/`ibis-eot`/`ibis-xps` fallbacks until verified. Full report: `GEARFORMATS_2_0_GEARODF_2_1_REPORT.md`. Status: `NOT VERIFIED`.
+
+
+---
+
+## GearAI Native 2.1 + Shared Office Services (2026-12-13 — `SOURCE_ONLY`, `NOT VERIFIED`)
+
+- Enforced `sanitize_outbound_ai_context` (secret redaction + document prompt-injection fencing) directly in `ai_panel.rs::ai_send` and added native Writer/Presentation/PDF AI command executors in `native_ai_bridge.rs`.
+- Wired `GearGuard` runtime enforcement directly into `editor.rs::open_read()` via `crates/ibis-office-shell/src/native_services.rs` alongside `GearRecoveryJournal`, `CommandRouter`, and `ShellTaskCoordinator` cancellation bridges.
+- Production server audited (`server/package.json`) with zero unauthorized modifications or deployments.
+- Full report: `GEARAI_NATIVE_2_1_SHARED_SERVICES_REPORT.md`. Status: `NOT VERIFIED`.
+
+
+---
+
+## GearShell 2.0 + GearApp 2.0 (2026-12-13 — `SOURCE_ONLY`, `NOT VERIFIED`)
+
+- Created independent `crates/gear-app/` (`0` `ibis-*` deps, experimental `GearOffice-native` binary target, Windows Per-Monitor V2 `app.manifest`, and `packaging/installer-manifest.json`).
+- Expanded `crates/gear-shell/` with `NativeWorkspaceRouter` (`workspace.rs`, routing Writer/Spreadsheet/Presentation/PDF directly to native Gear engines with 0 `ibis-doc-model` deps) and clean-room `ShellWindowState` / `ModuleAccentPalette` / `RibbonTabModel` (`ui_shell.rs`).
+- Wired live `GearBoost` startup call site into both `crates/gear-app/src/main.rs` and `crates/ibis-office-app/src/main.rs`.
+- Full report: `GEARSHELL_2_0_GEARAPP_2_0_REPORT.md`. Status: `NOT VERIFIED`.
+
+
+---
+
+## Final Gap Closure Audit (2026-12-13 — `SOURCE_ONLY`, `NOT VERIFIED`)
+
+- Completed 15-point gap closure audit in `GEAROFFICE_FINAL_GAP_CLOSURE_REPORT.md`.
+- Fixed 17 P0 source bugs in `crates/gear-presentation-formats/src/{package.rs, reader.rs, writer.rs}`.
+- Verified `0` `todo!()`/`unimplemented!()`/`TODO`/`FIXME` across all 26 `crates/gear-*` crates and `native_*.rs`.
+- Honest status: ready for build/test verification when authorized; **NOT 100% independent** while `ibis-office-app`/`ibis-office-shell` remain the live GPUI `GearOffice.exe` host.

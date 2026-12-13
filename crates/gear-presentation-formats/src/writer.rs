@@ -115,7 +115,7 @@ pub fn save_presentation_changeset_lossless(
         }
         let raw = pkg.read_part_bytes(part)?;
         let (patched, applied) = patch_slide_xml(&raw, ops, pkg.limits())?;
-        validate_xml_well_formed(&patched, pkg.limits()).map_err(|e| {
+        validate_xml_well_formed(&*patched, pkg.limits()).map_err(|e| {
             PresentationFormatError::ValidationFailed(format!("patched {part} invalid XML: {e}"))
         })?;
         applied_all.extend(applied);
@@ -155,17 +155,18 @@ pub fn save_presentation_changeset_lossless(
         let st_pkg = PackageReader::open(&staging_path)?;
         for part in patched_parts.keys() {
             let rb = st_pkg.read_part_bytes(part)?;
-            validate_xml_well_formed(&rb, st_pkg.limits()).map_err(|e| {
+            validate_xml_well_formed(&*rb, st_pkg.limits()).map_err(|e| {
                 PresentationFormatError::ValidationFailed(format!(
                     "staging read-back XML invalid for {part}: {e}"
                 ))
             })?;
         }
         let val = validate_package_level2(&st_pkg)?;
-        if !val.errors.is_empty() {
-            return Err(PresentationFormatError::ValidationFailed(
-                val.errors.join("; "),
-            ));
+        if !val.dangling_relationships.is_empty() {
+            return Err(PresentationFormatError::ValidationFailed(format!(
+                "dangling relationships: {}",
+                val.dangling_relationships.join("; ")
+            )));
         }
         pkg.verify_source_unchanged().map_err(|e| {
             PresentationFormatError::SourceConflict(format!("source changed during save: {e}"))
@@ -228,37 +229,28 @@ fn patch_slide_xml(
     loop {
         match reader.next_event()? {
             XmlEvent::Eof => break,
-            XmlEvent::Decl(raw) => {
-                out.extend_from_slice(b"<?");
-                out.extend_from_slice(raw.as_bytes());
-                out.extend_from_slice(b"?>");
+            XmlEvent::Raw(raw) => {
+                out.extend_from_slice(&raw);
             }
-            XmlEvent::Comment(raw) => {
-                out.extend_from_slice(b"<!--");
-                out.extend_from_slice(raw.as_bytes());
-                out.extend_from_slice(b"-->");
+            XmlEvent::CData { raw, .. } => {
+                out.extend_from_slice(&raw);
             }
-            XmlEvent::CData(raw) => {
-                out.extend_from_slice(b"<![CDATA[");
-                out.extend_from_slice(raw.as_bytes());
-                out.extend_from_slice(b"]]>");
-            }
-            XmlEvent::Start { name, attrs, .. } => {
-                let loc = local_name_str(&name);
+            XmlEvent::Start { qname, attrs, .. } => {
+                let loc = local_name_str(&qname);
                 if loc == "sp" || loc == "pic" {
                     cur_shape_id = None;
                     text_emitted = false;
                 } else if loc == "cNvPr" {
                     for a in &attrs {
                         if local_name_str(&a.name) == "id" {
-                            cur_shape_id = a.raw_value.parse::<u32>().ok();
+                            cur_shape_id = a.value.parse::<u32>().ok();
                         }
                     }
                 } else if loc == "t" {
                     if let Some(sid) = cur_shape_id {
                         if let Some(&(mid, new_txt)) = text_ops.get(&sid) {
                             in_t = true;
-                            write_tag(&mut out, &name, &attrs, false);
+                            write_tag(&mut out, &qname, &attrs, false);
                             if !text_emitted {
                                 out.extend_from_slice(escape_xml_text(new_txt).as_bytes());
                                 text_emitted = true;
@@ -269,21 +261,21 @@ fn patch_slide_xml(
                         }
                     }
                 }
-                write_tag(&mut out, &name, &attrs, false);
+                write_tag(&mut out, &qname, &attrs, false);
             }
-            XmlEvent::Empty { name, attrs, .. } => {
-                let loc = local_name_str(&name);
+            XmlEvent::Empty { qname, attrs, .. } => {
+                let loc = local_name_str(&qname);
                 if loc == "cNvPr" {
                     for a in &attrs {
                         if local_name_str(&a.name) == "id" {
-                            cur_shape_id = a.raw_value.parse::<u32>().ok();
+                            cur_shape_id = a.value.parse::<u32>().ok();
                         }
                     }
-                    write_tag(&mut out, &name, &attrs, true);
+                    write_tag(&mut out, &qname, &attrs, true);
                 } else if (loc == "off" || loc == "ext") && cur_shape_id.is_some() {
                     if let Some(&(mid, rect)) = xfrm_ops.get(&cur_shape_id.unwrap()) {
                         out.push(b'<');
-                        out.extend_from_slice(name.as_bytes());
+                        out.extend_from_slice(qname.as_bytes());
                         if loc == "off" {
                             out.extend_from_slice(
                                 format!(" x=\"{}\" y=\"{}\"/>", rect.x.0, rect.y.0).as_bytes(),
@@ -297,18 +289,18 @@ fn patch_slide_xml(
                         }
                         continue;
                     }
-                    write_tag(&mut out, &name, &attrs, true);
+                    write_tag(&mut out, &qname, &attrs, true);
                 } else {
-                    write_tag(&mut out, &name, &attrs, true);
+                    write_tag(&mut out, &qname, &attrs, true);
                 }
             }
-            XmlEvent::Text(raw) => {
+            XmlEvent::Text { raw } => {
                 if !(in_t && skip_t) {
-                    out.extend_from_slice(raw.as_bytes());
+                    out.extend_from_slice(&raw);
                 }
             }
-            XmlEvent::End { name } => {
-                let loc = local_name_str(&name);
+            XmlEvent::End { qname, .. } => {
+                let loc = local_name_str(&qname);
                 if loc == "t" && in_t {
                     in_t = false;
                     skip_t = false;
@@ -316,7 +308,7 @@ fn patch_slide_xml(
                     cur_shape_id = None;
                 }
                 out.extend_from_slice(b"</");
-                out.extend_from_slice(name.as_bytes());
+                out.extend_from_slice(qname.as_bytes());
                 out.push(b'>');
             }
         }
@@ -332,7 +324,7 @@ fn write_tag(out: &mut Vec<u8>, name: &str, attrs: &[gear_ooxml::XmlAttr], empty
         out.push(b' ');
         out.extend_from_slice(a.name.as_bytes());
         out.extend_from_slice(b"=\"");
-        out.extend_from_slice(a.raw_value.as_bytes());
+        out.extend_from_slice(a.value.as_bytes());
         out.push(b'"');
     }
     if empty {

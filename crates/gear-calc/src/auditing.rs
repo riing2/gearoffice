@@ -7,7 +7,7 @@ use crate::dependency::{CellAddr, DependencyGraph};
 use crate::error::CalcError;
 
 /// Direct audit result for a single formula cell.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FormulaAuditReport {
     pub target: CellAddr,
     pub direct_dependents: Vec<CellAddr>,
@@ -17,8 +17,8 @@ pub struct FormulaAuditReport {
 /// Inspects dependents and circularity for `addr` on `DependencyGraph`.
 pub fn audit_formula_cell(graph: &DependencyGraph, addr: CellAddr) -> FormulaAuditReport {
     let direct_dependents = graph.immediate_dependents(addr);
-    let (_order, blocked) = graph.classify_cycles(&[addr]);
-    let has_circular_reference = blocked.contains(&addr);
+    let (_order, cycles, blocked) = graph.classify_cycles(&[addr]);
+    let has_circular_reference = cycles.contains(&addr) || blocked.contains(&addr);
     FormulaAuditReport {
         target: addr,
         direct_dependents,

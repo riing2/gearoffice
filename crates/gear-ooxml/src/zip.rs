@@ -35,7 +35,7 @@ const ZIP64_EOCD_LOC_SIG: u32 = 0x0706_4b50;
 const ZIP64_EOCD_SIG: u32 = 0x0606_4b50;
 
 /// Fingerprint of the backing file on disk to detect external modifications (§11).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct SourceIdentity {
     pub file_size: u64,
     pub modified: Option<SystemTime>,

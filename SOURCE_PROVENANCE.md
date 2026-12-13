@@ -215,3 +215,26 @@ All 9 submodules in `.gitmodules` point to `https://github.com/ibisjp/*.git`, wh
 - **6 `forks/gpui-*` submodules**: **THIRD_PARTY / DERIVATIVE** (`Apache-2.0`, Zed Industries + ibis inc. patches).
 - **`ibis-*` crates in `GearOffice.exe`**: **UPSTREAM / DERIVATIVE** (`AGPL-3.0-only` + `NOTICE` §7(b) remain legally binding until clean-room GPUI app/shell/renderer cutover and legal review).
 - Full audit: `GEAROFFICE_FINAL_INDEPENDENCE_AUDIT.md`.
+
+
+### GearWriter 2.1 + GearRender 1.1 (2026-12-13)
+- `crates/gear-writer-formats/src/structural.rs` — **INDEPENDENT** source-aware structural WordprocessingML serializer (0 `ibis-*` deps). Status: `NOT VERIFIED`.
+- `crates/gear-writer/src/pdf_export.rs` — **INDEPENDENT** ISO 32000-1 vector PDF 1.4 exporter from `PageDisplayList` (0 `ibis-*` deps). Status: `NOT VERIFIED`.
+
+
+### GearSpreadsheet Native 3.1 + GearCalc 2.1 (2026-12-13)
+- `crates/gear-spreadsheet/src/{native_grid.rs, pivot.rs, features.rs}` — **INDEPENDENT** native grid viewport controller, PivotTable aggregation engine, and structured table/CF/chart specs (0 `ibis-*` deps). Status: `NOT VERIFIED`.
+- `crates/ibis-office-shell/src/native_sheet_grid.rs` — **INDEPENDENT** opt-in GPUI grid canvas adapter. Status: `NOT VERIFIED`.
+
+
+### GearFormats 2.0 + GearODF 2.1 (2026-12-13)
+- `crates/gear-formats/src/{emf.rs, eot.rs, xps.rs, rich_export.rs}` — **INDEPENDENT** clean-room EMF/WMF vector decoder, W3C EOT unpacker, ECMA-388 XPS reader, and RTF/HTML/CSV exporters (0 `ibis-*` deps). Status: `NOT VERIFIED`.
+
+
+### GearAI Native 2.1 + Shared Office Services (2026-12-13)
+- `crates/ibis-office-shell/src/native_services.rs` — **INDEPENDENT** shell production bridge enforcing `GearGuard`, `GearRecoveryJournal`, `CommandRouter`, and `ShellTaskCoordinator` (status: `NOT VERIFIED`).
+
+
+### GearShell 2.0 + GearApp 2.0 (2026-12-13)
+- `crates/gear-app/` — **INDEPENDENT** (26th independent `gear-*` crate; clean-room native application entry point, Windows manifest, installer manifest; 0 `ibis-*` deps). Status: `NOT VERIFIED`.
+- `crates/gear-shell/src/{workspace.rs, ui_shell.rs}` — **INDEPENDENT** native multi-engine workspace router & clean-room shell UI models (0 `ibis-*` deps). Status: `NOT VERIFIED`.

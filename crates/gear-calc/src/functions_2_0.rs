@@ -227,7 +227,7 @@ pub fn fn_xmatch(
     search_mode: i32,
 ) -> Result<usize, CalcError> {
     if lookup_array.is_empty() {
-        return Err(CalcError::NA);
+        return Err(CalcError::Na);
     }
     let indices: Box<dyn Iterator<Item = usize>> = if search_mode < 0 {
         Box::new((0..lookup_array.len()).rev())
@@ -241,29 +241,31 @@ pub fn fn_xmatch(
         let cmp = compare_excel(cand, lookup);
         match match_mode {
             0 => {
-                if cmp == std::cmp::Ordering::Equal {
+                if cmp == Ok(std::cmp::Ordering::Equal) {
                     return Ok(idx + 1);
                 }
             }
             -1 => {
-                if cmp == std::cmp::Ordering::Equal {
+                if cmp == Ok(std::cmp::Ordering::Equal) {
                     return Ok(idx + 1);
                 }
-                if cmp == std::cmp::Ordering::Less {
-                    let better = best_approx
-                        .is_none_or(|(_, prev)| compare_excel(cand, prev) == std::cmp::Ordering::Greater);
+                if cmp == Ok(std::cmp::Ordering::Less) {
+                    let better = best_approx.is_none_or(|(_, prev)| {
+                        compare_excel(cand, prev) == Ok(std::cmp::Ordering::Greater)
+                    });
                     if better {
                         best_approx = Some((idx, cand));
                     }
                 }
             }
             1 => {
-                if cmp == std::cmp::Ordering::Equal {
+                if cmp == Ok(std::cmp::Ordering::Equal) {
                     return Ok(idx + 1);
                 }
-                if cmp == std::cmp::Ordering::Greater {
-                    let better = best_approx
-                        .is_none_or(|(_, prev)| compare_excel(cand, prev) == std::cmp::Ordering::Less);
+                if cmp == Ok(std::cmp::Ordering::Greater) {
+                    let better = best_approx.is_none_or(|(_, prev)| {
+                        compare_excel(cand, prev) == Ok(std::cmp::Ordering::Less)
+                    });
                     if better {
                         best_approx = Some((idx, cand));
                     }
@@ -273,7 +275,7 @@ pub fn fn_xmatch(
         }
     }
 
-    best_approx.map(|(i, _)| i + 1).ok_or(CalcError::NA)
+    best_approx.map(|(i, _)| i + 1).ok_or(CalcError::Na)
 }
 
 /// Excel `XLOOKUP(lookup, lookup_array, return_array, if_not_found, match_mode, search_mode)`.
@@ -290,7 +292,7 @@ pub fn fn_xlookup(
     }
     match fn_xmatch(lookup, lookup_array, match_mode, search_mode) {
         Ok(pos1) => return_array[pos1 - 1].clone(),
-        Err(CalcError::NA) => if_not_found.unwrap_or(CalcValue::Error(CalcError::NA)),
+        Err(CalcError::Na) => if_not_found.unwrap_or(CalcValue::Error(CalcError::Na)),
         Err(e) => CalcValue::Error(e),
     }
 }
@@ -318,7 +320,7 @@ pub fn fn_unique_rows(grid: &SpillGrid) -> SpillGrid {
             let prev = &kept[kr * grid.cols..(kr + 1) * grid.cols];
             prev.iter()
                 .zip(row_slice.iter())
-                .all(|(a, b)| compare_excel(a, b) == std::cmp::Ordering::Equal)
+                .all(|(a, b)| compare_excel(a, b) == Ok(std::cmp::Ordering::Equal))
         });
         if !dup {
             kept.extend_from_slice(row_slice);
@@ -346,7 +348,7 @@ pub fn fn_sort_grid(
     row_indices.sort_by(|&a, &b| {
         let va = &grid.values[a * grid.cols + col];
         let vb = &grid.values[b * grid.cols + col];
-        let ord = compare_excel(va, vb);
+        let ord = compare_excel(va, vb).unwrap_or(std::cmp::Ordering::Equal);
         if ascending { ord } else { ord.reverse() }
     });
     let mut out = Vec::with_capacity(grid.values.len());
@@ -416,8 +418,8 @@ pub fn fn_textsplit(text: &str, col_delim: &str, row_delim: Option<&str>) -> Spi
     for r in split_rows {
         for c in 0..cols {
             match r.get(c) {
-                Some(&s) => values.push(CalcValue::Text(s.to_string())),
-                None => values.push(CalcValue::Error(CalcError::NA)),
+                Some(&s) => values.push(CalcValue::Text(s.into())),
+                None => values.push(CalcValue::Error(CalcError::Na)),
             }
         }
     }

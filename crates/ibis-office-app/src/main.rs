@@ -8,5 +8,9 @@
 
 fn main() {
     #[cfg(all(not(target_family = "wasm"), not(target_os = "android"), not(target_os = "ios")))]
-    ibis_office_app::run_native();
+    {
+        // GearBoost 3.0 Stage 1 minimal bootstrap (zero eager engine/font/AI initialization).
+        let _ = ibis_office_shell::native_services::shared_app_runtime();
+        ibis_office_app::run_native();
+    }
 }

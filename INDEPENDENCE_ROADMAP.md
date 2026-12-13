@@ -141,3 +141,8 @@ If immediate proprietary distribution is required before completing Stages 4–9
 ### Final Independence Audit Checkpoint (2026-12-13 — `SOURCE_ONLY`)
 - All 25 independent `gear-*` engine, format, AI, shell, and boost foundation crates are authored in source with zero `ibis-*` dependencies and zero cycles.
 - Exact 5 remaining blockers before zero-`ibis` release cutover and relicensing review are recorded in `GEAROFFICE_FINAL_INDEPENDENCE_AUDIT.md` §5.
+
+
+### Phase Update — GearShell 2.0 + GearApp 2.0 (2026-12-13 — `SOURCE_ONLY`, `NOT VERIFIED`)
+- Independent `crates/gear-app/` (`GearOffice-native`) and `crates/gear-shell/` (`NativeWorkspaceRouter` + `ShellWindowState`) established (now **26 independent `gear-*` crates** with 0 `ibis-*` deps).
+- Remaining cutover steps after verification build: bind GPUI window/canvas host directly inside `crates/gear-app/`, verify all 4 domains end-to-end, then promote `gear-app` to the sole `GearOffice.exe` target.

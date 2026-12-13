@@ -1140,7 +1140,14 @@ impl SlideEditor {
         }
 
         let expected_generation = self.closed;
-        let (doc_ctx, legacy_system_context, label) = self.ai_capture_document_context(&prompt, window, cx);
+        let (doc_ctx, raw_legacy_system_context, label) = self.ai_capture_document_context(&prompt, window, cx);
+        // GearAI Native 2.1 (§7, §8): Enforce secret redaction & document prompt-injection fencing
+        // on every outbound AI turn before constructing the model request!
+        #[cfg(not(target_family = "wasm"))]
+        let (prompt, legacy_system_context, _injection_warnings) =
+            crate::native_ai_bridge::sanitize_outbound_ai_context(&prompt, &raw_legacy_system_context);
+        #[cfg(target_family = "wasm")]
+        let legacy_system_context = raw_legacy_system_context;
         let turn_mode = agent::detect_intelligence_mode(kind, &prompt);
         let policy_default = PermissionPolicy::default();
 

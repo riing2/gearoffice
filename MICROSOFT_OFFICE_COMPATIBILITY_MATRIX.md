@@ -162,3 +162,26 @@
 
 - Full engine independence vs legacy fallback mapping is consolidated in `GEAROFFICE_FINAL_INDEPENDENCE_AUDIT.md`.
 - No legacy compatibility fallbacks were deleted prior to build/test verification; Microsoft Office compatibility remains protected across Word, Excel, PowerPoint, OpenDocument, and PDF.
+
+
+---
+
+## GearWriter 2.1 + GearRender 1.1 Word Parity Closure (2026-12-13 — `SOURCE_ONLY`, `NOT VERIFIED`)
+
+- Closed structural DOCX serialization gaps (`SplitParagraph`, `MergeParagraph`, `Insert/Delete Paragraph`, `Table Row/Col/Merge/Split`, `SectionProps`, `styles.xml`, `numbering.xml`, `header/footer`), GPU `DrawImage`/`Transform` rendering gaps, and actual vector PDF 1.4 export.
+- Native Word backend stays opt-in until compiled and verified against Microsoft Word reference fixtures.
+
+
+---
+
+## GearSpreadsheet Native 3.1 + GearCalc 2.1 Note (2026-12-13 — `SOURCE_ONLY`, `NOT VERIFIED`)
+
+- Live formula dispatcher expanded with Financial, Statistical, Lookup (`XMATCH`), and Dynamic Array (`SEQUENCE`, `TEXTSPLIT`) functions; PivotTable, Conditional Formatting, Structured Tables, and Native Grid controller added in `gear-spreadsheet`.
+- Working ODS scrolling/save and legacy `ibis-office-xlsx` fallback remain untouched until verified.
+
+
+---
+
+## GearFormats 2.0 + GearODF 2.1 Format & Media Parity (2026-12-13 — `SOURCE_ONLY`, `NOT VERIFIED`)
+
+- ODT/ODP now support native transactional save (`GearODF` 2.1); EMF/WMF, EOT (uncompressed & XOR), OpenXPS/XPS, and RTF/HTML/CSV rich export have clean-room implementations in `gear-formats` 2.0 (`NOT VERIFIED`).

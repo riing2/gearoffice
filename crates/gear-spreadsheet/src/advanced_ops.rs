@@ -84,7 +84,8 @@ pub fn compute_fill_handle_patches(
                         if let Some(ref f) = orig.formula {
                             CellPatchValue::Formula {
                                 formula: f.clone(),
-                                cached_result: Some(orig.raw_value.clone()),
+                                cached_value: Some(orig.raw_value.clone()),
+                                cached_is_string: orig.is_string,
                             }
                         } else {
                             CellPatchValue::InlineString(orig.raw_value.clone())

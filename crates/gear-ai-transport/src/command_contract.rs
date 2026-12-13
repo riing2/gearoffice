@@ -100,7 +100,7 @@ impl StreamingToolAccumulator {
 
     /// Returns user-safe prose with all raw DSML / tool protocol tokens stripped (§3).
     pub fn sanitized_user_text(&self) -> String {
-        sanitize_wire_response(&self.raw_content)
+        sanitize_wire_response(&self.raw_content).0
     }
 
     /// Validates and finalizes a streamed tool call. Rejects malformed or truncated JSON!

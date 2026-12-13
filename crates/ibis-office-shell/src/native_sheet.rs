@@ -1944,15 +1944,20 @@ pub fn execute_native_fill_handle(
                     CellPatchValue::InlineString(ref s) => {
                         (gear_odf::OdfCellValue::Text(Arc::from(s.as_str())), None)
                     }
-                    CellPatchValue::Formula { formula, cached_result } => (
+                    CellPatchValue::Formula {
+                        formula,
+                        cached_value,
+                        ..
+                    } => (
                         gear_odf::OdfCellValue::Text(Arc::from(
-                            cached_result.as_deref().unwrap_or(""),
+                            cached_value.as_deref().unwrap_or(""),
                         )),
                         Some(formula),
                     ),
                     CellPatchValue::TypedFormula { formula, .. } => {
                         (gear_odf::OdfCellValue::Blank, Some(formula))
                     }
+                    CellPatchValue::SharedStringIndex(_) => (gear_odf::OdfCellValue::Blank, None),
                 };
                 if let Some(sh) = odf.sheets.get_mut(sheet_idx) {
                     sh.store

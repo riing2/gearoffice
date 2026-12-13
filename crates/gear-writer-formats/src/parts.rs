@@ -378,7 +378,7 @@ pub fn extract_part_plain_text<R: BufRead>(
             }
             BorrowedEvent::Text => {
                 if in_t {
-                    unescape_xml_entities_into(scratch.text(), &mut out);
+                    unescape_xml_entities_into(scratch.text_raw(), &mut out);
                 }
             }
             BorrowedEvent::End { .. } => {
@@ -426,7 +426,7 @@ pub fn parse_notes_xml<R: BufRead>(
             BorrowedEvent::Text => {
                 if in_t {
                     if let Some(ref mut n) = cur {
-                        unescape_xml_entities_into(scratch.text(), &mut n.plain_text);
+                        unescape_xml_entities_into(scratch.text_raw(), &mut n.plain_text);
                     }
                 }
             }
@@ -482,7 +482,7 @@ pub fn parse_comments_xml<R: BufRead>(
             BorrowedEvent::Text => {
                 if in_t {
                     if let Some(ref mut c) = cur {
-                        unescape_xml_entities_into(scratch.text(), &mut c.plain_text);
+                        unescape_xml_entities_into(scratch.text_raw(), &mut c.plain_text);
                     }
                 }
             }

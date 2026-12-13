@@ -9,6 +9,7 @@ pub mod error;
 pub mod package;
 pub mod parts;
 pub mod reader;
+pub mod structural;
 pub mod writer;
 
 #[cfg(test)]
@@ -23,6 +24,9 @@ pub use parts::{
 pub use reader::{
     PropertyOrigin, ResolvedRunFormatting, WordDocumentPackage, WordInspectionSummary,
     read_word_file, read_word_package,
+};
+pub use structural::{
+    StructuralWordMutation, apply_auxiliary_part_mutation, apply_structural_document_xml_mutation,
 };
 pub use writer::{
     WordChangeset, WordMutation, WordSaveReport, patch_main_document_xml,

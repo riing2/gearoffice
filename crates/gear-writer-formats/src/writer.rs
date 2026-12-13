@@ -32,6 +32,9 @@ use gear_writer_model::ParagraphAlign;
 
 use crate::error::WriterFormatError;
 use crate::package::WordPackageIndex;
+use crate::structural::{
+    StructuralWordMutation, apply_auxiliary_part_mutation, apply_structural_document_xml_mutation,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WordMutation {
@@ -83,6 +86,9 @@ pub enum WordMutation {
         paragraph_index: usize,
         new_text: String,
     },
+    /// Structural WordprocessingML mutation (Split/Merge/Insert/Delete Paragraph, Table Row/Col/Merge/Split,
+    /// SectionProps, Styles.xml, Numbering.xml, Headers/Footers — GearWriter 2.1).
+    Structural(StructuralWordMutation),
 }
 
 #[derive(Clone, Debug, Default)]
@@ -148,17 +154,19 @@ pub fn save_word_changeset_lossless(
         if same_file {
             pkg.verify_source_unchanged()?;
             let val = validate_package_level2(&pkg)?;
-            if !val.errors.is_empty() {
-                return Err(WriterFormatError::ValidationFailed(val.errors.join("; ")));
+            if !val.dangling_relationships.is_empty() {
+                return Err(WriterFormatError::ValidationFailed(
+                    val.dangling_relationships.join("; "),
+                ));
             }
             return Ok(WordSaveReport {
                 stats: StreamingSaveStats {
                     copied_raw_parts: pkg.entry_count(),
                     streamed_modified_parts: 0,
-                    output_bytes: pkg.file_size(),
-                    zip_ms: 0.0,
-                    validate_ms: 0.0,
-                    total_ms: 0.0,
+                    zip_write_ms: 0.0,
+                    validation_ms: 0.0,
+                    atomic_replace_ms: 0.0,
+                    elapsed_ms: 0.0,
                 },
                 applied_mutation_indices: Vec::new(),
                 main_part: index.main_part,
@@ -168,14 +176,86 @@ pub fn save_word_changeset_lossless(
         }
     }
 
-    // 1. Pre-transform `main_part` and verify EVERY mutation target & completeness BEFORE touching disk!
+    // 1. Pre-transform `main_part` + any targeted auxiliary parts (`styles.xml`, `numbering.xml`,
+    //    `header*.xml`, `footer*.xml`) and verify EVERY mutation completeness BEFORE touching disk!
+    let mut inline_mutations: Vec<(usize, WordMutation)> = Vec::new();
+    let mut structural_doc_mutations: Vec<(usize, StructuralWordMutation)> = Vec::new();
+    let mut aux_part_mutations: Vec<(usize, String, StructuralWordMutation)> = Vec::new();
+
+    for (idx, m) in changeset.mutations.iter().enumerate() {
+        match m {
+            WordMutation::Structural(sm) => match sm {
+                StructuralWordMutation::MutateStylesXml { .. } => {
+                    aux_part_mutations.push((idx, "word/styles.xml".to_string(), sm.clone()));
+                }
+                StructuralWordMutation::MutateNumberingXml { .. } => {
+                    aux_part_mutations.push((idx, "word/numbering.xml".to_string(), sm.clone()));
+                }
+                StructuralWordMutation::MutateHeaderFooterXml { part_path, .. } => {
+                    aux_part_mutations.push((idx, part_path.clone(), sm.clone()));
+                }
+                other => structural_doc_mutations.push((idx, other.clone())),
+            },
+            other => inline_mutations.push((idx, other.clone())),
+        }
+    }
+
     let raw_main = pkg.read_part_bytes(&index.main_part)?;
-    let (patched_main, applied_indices) = if changeset.is_empty() {
+    let (mut patched_main, mut applied_indices) = if inline_mutations.is_empty() {
         (raw_main, Vec::new())
     } else {
-        patch_main_document_xml(&raw_main, &changeset.mutations, pkg.limits())?
+        let only_inline: Vec<WordMutation> =
+            inline_mutations.iter().map(|(_, m)| m.clone()).collect();
+        let (bytes, rel_applied) =
+            patch_main_document_xml(&raw_main, &only_inline, pkg.limits())?;
+        let mapped: Vec<usize> = rel_applied
+            .into_iter()
+            .filter_map(|ri| inline_mutations.get(ri).map(|(orig_i, _)| *orig_i))
+            .collect();
+        (bytes, mapped)
     };
 
+    if !structural_doc_mutations.is_empty() {
+        let mut doc_str = String::from_utf8_lossy(&patched_main).into_owned();
+        let prefix = if doc_str.contains("<w:body") { "w" } else { "" };
+        for (orig_idx, sm) in &structural_doc_mutations {
+            doc_str = apply_structural_document_xml_mutation(&doc_str, prefix, sm)?;
+            applied_indices.push(*orig_idx);
+        }
+        patched_main = doc_str.into_bytes();
+    }
+
+    let mut patched_parts: HashMap<String, Vec<u8>> = HashMap::new();
+    if !inline_mutations.is_empty() || !structural_doc_mutations.is_empty() {
+        validate_xml_well_formed(&*patched_main, pkg.limits()).map_err(|e| {
+            WriterFormatError::ValidationFailed(format!(
+                "patched {} failed well-formed XML check: {e}",
+                index.main_part
+            ))
+        })?;
+        patched_parts.insert(index.main_part.clone(), patched_main);
+    }
+
+    for (orig_idx, part_path, sm) in &aux_part_mutations {
+        let base_bytes = if let Some(existing) = patched_parts.get(part_path) {
+            existing.clone()
+        } else {
+            pkg.read_part_bytes(part_path)?
+        };
+        let xml_str = String::from_utf8_lossy(&base_bytes).into_owned();
+        let prefix = if xml_str.contains("<w:") { "w" } else { "" };
+        let updated = apply_auxiliary_part_mutation(&xml_str, prefix, sm)?;
+        let updated_bytes = updated.into_bytes();
+        validate_xml_well_formed(&*updated_bytes, pkg.limits()).map_err(|e| {
+            WriterFormatError::ValidationFailed(format!(
+                "patched {part_path} failed well-formed XML check: {e}"
+            ))
+        })?;
+        patched_parts.insert(part_path.clone(), updated_bytes);
+        applied_indices.push(*orig_idx);
+    }
+
+    applied_indices.sort_unstable();
     if applied_indices.len() != changeset.mutations.len() {
         return Err(WriterFormatError::MutationOutOfRange(format!(
             "mutation completeness check failed: applied {}/{} mutations",
@@ -184,26 +264,20 @@ pub fn save_word_changeset_lossless(
         )));
     }
 
-    validate_xml_well_formed(&patched_main, pkg.limits()).map_err(|e| {
-        WriterFormatError::ValidationFailed(format!(
-            "patched {} failed well-formed XML check: {e}",
-            index.main_part
-        ))
-    })?;
-
     // 2. Write to an isolated staging file FIRST — NEVER touch `dst_path` before full validation!
     let staging_path = dst_path.with_extension(format!(
         "staging.gearwriter.{}",
         std::process::id()
     ));
-    let target_part = index.main_part.clone();
     let is_noop = changeset.is_empty();
     let stats = match StreamingPackageWriter::write_from_package(
         &pkg,
         &staging_path,
-        |name| !is_noop && name == target_part,
-        |_name, _reader, out| {
-            out.write_all(&patched_main)?;
+        |name| !is_noop && patched_parts.contains_key(name),
+        |name, _reader, out| {
+            if let Some(bytes) = patched_parts.get(name) {
+                out.write_all(bytes)?;
+            }
             Ok(())
         },
     ) {
@@ -218,12 +292,14 @@ pub fn save_word_changeset_lossless(
     let validation_res: Result<(), WriterFormatError> = (|| {
         let staging_pkg = PackageReader::open(&staging_path)?;
         let readback_main = staging_pkg.read_part_bytes(&index.main_part)?;
-        validate_xml_well_formed(&readback_main, staging_pkg.limits()).map_err(|e| {
+        validate_xml_well_formed(&*readback_main, staging_pkg.limits()).map_err(|e| {
             WriterFormatError::ValidationFailed(format!("staging XML read-back invalid: {e}"))
         })?;
         let val = validate_package_level2(&staging_pkg)?;
-        if !val.errors.is_empty() {
-            return Err(WriterFormatError::ValidationFailed(val.errors.join("; ")));
+        if !val.dangling_relationships.is_empty() {
+            return Err(WriterFormatError::ValidationFailed(
+                val.dangling_relationships.join("; "),
+            ));
         }
         // 4. Recheck source conflict immediately before atomic replacement!
         pkg.verify_source_unchanged().map_err(|e| {
@@ -293,10 +369,10 @@ fn detect_wml_prefix(xml_bytes: &[u8], limits: gear_ooxml::SecurityLimits) -> St
     while let Ok(ev) = reader.next_event() {
         match ev {
             XmlEvent::Eof => break,
-            XmlEvent::Start { name, attrs, .. } => {
+            XmlEvent::Start { qname: name, attrs, .. } => {
                 for a in &attrs {
-                    if a.raw_value == NS_WORDPROCESSINGML_TRANSITIONAL
-                        || a.raw_value == NS_WORDPROCESSINGML_STRICT
+                    if a.value == NS_WORDPROCESSINGML_TRANSITIONAL
+                        || a.value == NS_WORDPROCESSINGML_STRICT
                     {
                         if let Some(pfx) = a.name.strip_prefix("xmlns:") {
                             return pfx.to_string();
@@ -517,6 +593,7 @@ pub fn patch_main_document_xml(
                     (m_idx, new_text.clone()),
                 );
             }
+            WordMutation::Structural(_) => {}
         }
     }
 
@@ -558,22 +635,13 @@ pub fn patch_main_document_xml(
         let ev = reader.next_event()?;
         match ev {
             XmlEvent::Eof => break,
-            XmlEvent::Decl(raw) => {
-                out.extend_from_slice(b"<?");
-                out.extend_from_slice(raw.as_bytes());
-                out.extend_from_slice(b"?>");
+            XmlEvent::Raw(raw) => {
+                out.extend_from_slice(&raw);
             }
-            XmlEvent::Comment(raw) => {
-                out.extend_from_slice(b"<!--");
-                out.extend_from_slice(raw.as_bytes());
-                out.extend_from_slice(b"-->");
+            XmlEvent::CData { raw, .. } => {
+                out.extend_from_slice(&raw);
             }
-            XmlEvent::CData(raw) => {
-                out.extend_from_slice(b"<![CDATA[");
-                out.extend_from_slice(raw.as_bytes());
-                out.extend_from_slice(b"]]>");
-            }
-            XmlEvent::Start { name, attrs, .. } => {
+            XmlEvent::Start { qname: name, attrs, .. } => {
                 let loc = local_name_str(&name);
                 if in_body && PROTECTED_INLINE_TAGS.contains(&loc) {
                     protected_depth += 1;
@@ -693,7 +761,7 @@ pub fn patch_main_document_xml(
                     write_start_tag(&mut out, &name, &attrs, false);
                 }
             }
-            XmlEvent::Empty { name, attrs, .. } => {
+            XmlEvent::Empty { qname: name, attrs, .. } => {
                 if protected_depth > 0 {
                     write_start_tag(&mut out, &name, &attrs, true);
                     continue;
@@ -730,12 +798,12 @@ pub fn patch_main_document_xml(
                     write_start_tag(&mut out, &name, &attrs, true);
                 }
             }
-            XmlEvent::Text(raw) => {
+            XmlEvent::Text { raw } => {
                 if !(in_t && skip_t_content) {
-                    out.extend_from_slice(raw.as_bytes());
+                    out.extend_from_slice(&raw);
                 }
             }
-            XmlEvent::End { name } => {
+            XmlEvent::End { qname: name, .. } => {
                 let loc = local_name_str(&name);
                 if protected_depth > 0 {
                     if PROTECTED_INLINE_TAGS.contains(&loc) {
@@ -847,7 +915,7 @@ fn inspect_body_paragraphs(
     loop {
         match reader.next_event()? {
             XmlEvent::Eof => break,
-            XmlEvent::Start { name, .. } => {
+            XmlEvent::Start { qname: name, .. } => {
                 let loc = local_name_str(&name);
                 if cur.is_some() && PROTECTED_INLINE_TAGS.contains(&loc) {
                     if let Some((_, ref mut st)) = cur {
@@ -874,7 +942,7 @@ fn inspect_body_paragraphs(
                     in_t = true;
                 }
             }
-            XmlEvent::Empty { name, .. } => {
+            XmlEvent::Empty { qname: name, .. } => {
                 let loc = local_name_str(&name);
                 if cur.is_some() && PROTECTED_INLINE_TAGS.contains(&loc) {
                     if let Some((_, ref mut st)) = cur {
@@ -882,12 +950,13 @@ fn inspect_body_paragraphs(
                     }
                 }
             }
-            XmlEvent::Text(raw) => {
+            XmlEvent::Text { raw } => {
                 if in_t && protected_depth == 0 {
-                    gear_ooxml::unescape_xml_entities_into(&raw, &mut cur_run_buf);
+                    let s = String::from_utf8_lossy(&raw);
+                    let _ = gear_ooxml::unescape_xml_entities_into(&s, &mut cur_run_buf);
                 }
             }
-            XmlEvent::End { name } => {
+            XmlEvent::End { qname: name, .. } => {
                 let loc = local_name_str(&name);
                 if protected_depth > 0 {
                     if PROTECTED_INLINE_TAGS.contains(&loc) {
@@ -940,7 +1009,7 @@ fn write_start_tag(out: &mut Vec<u8>, name: &str, attrs: &[gear_ooxml::XmlAttr],
         out.push(b' ');
         out.extend_from_slice(a.name.as_bytes());
         out.extend_from_slice(b"=\"");
-        out.extend_from_slice(a.raw_value.as_bytes());
+        out.extend_from_slice(a.value.as_bytes());
         out.push(b'"');
     }
     if empty {

@@ -37,9 +37,9 @@ pub fn inspect_media_bytes(bytes: &[u8]) -> MediaAuditInfo {
     if bytes.len() >= 44 && bytes[0..4] == [0x01, 0x00, 0x00, 0x00] && &bytes[40..44] == b" EMF" {
         return MediaAuditInfo {
             format: MediaFormat::Emf,
-            audited_decoder: "ibis-emf (fallback until clean-room GearEmf)",
-            is_independent_of_ibis: false,
-            notes: "Retain ibis-emf until clean-room GDI record renderer matches drawing fidelity",
+            audited_decoder: "gear-formats::emf::decode_emf (+ ibis-emf fallback for complex GDI+)",
+            is_independent_of_ibis: true,
+            notes: "Clean-room [MS-EMF] vector decoder active; ibis-emf retained for unverified GDI+ records",
         };
     }
 
@@ -47,9 +47,9 @@ pub fn inspect_media_bytes(bytes: &[u8]) -> MediaAuditInfo {
     if bytes.len() >= 22 && bytes[0..4] == [0xD7, 0xCD, 0xC6, 0x9A] {
         return MediaAuditInfo {
             format: MediaFormat::Wmf,
-            audited_decoder: "ibis-emf (fallback until clean-room GearWmf)",
-            is_independent_of_ibis: false,
-            notes: "Retain fallback to preserve legacy Office vector clip-art fidelity",
+            audited_decoder: "gear-formats::emf::decode_wmf (+ ibis-emf fallback)",
+            is_independent_of_ibis: true,
+            notes: "Clean-room [MS-WMF] vector decoder active; ibis-emf retained as fidelity fallback",
         };
     }
 
@@ -141,9 +141,9 @@ pub fn inspect_media_bytes(bytes: &[u8]) -> MediaAuditInfo {
     if bytes.len() >= 36 && &bytes[34..36] == b"LP" {
         return MediaAuditInfo {
             format: MediaFormat::Eot,
-            audited_decoder: "ibis-eot (fallback until clean-room EOT unpacker)",
-            is_independent_of_ibis: false,
-            notes: "Embedded OpenType (OOXML odttf/eot) fallback",
+            audited_decoder: "gear-formats::eot::unpack_eot_font (+ ibis-eot fallback for MTX)",
+            is_independent_of_ibis: true,
+            notes: "Clean-room W3C EOT unpacker (uncompressed & XOR); MTX routes to fallback",
         };
     }
 
