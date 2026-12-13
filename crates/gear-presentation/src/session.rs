@@ -55,6 +55,11 @@ pub enum PresentationCommand {
         xml_shape_id: u32,
         rotation_60000ths: i32,
     },
+    /// Structurally reorders a slide from `from_index` to `to_index` (serialized via `<p:sldIdLst>`).
+    ReorderSlides {
+        from_index: usize,
+        to_index: usize,
+    },
     /// Select one or more shapes (additive when Shift is held).
     SelectShapes {
         shape_ids: Vec<u32>,
@@ -89,6 +94,9 @@ impl ReversibleTransaction {
                 PresentationMutation::UpdateShapeTransform { slide_part, .. }
                 | PresentationMutation::UpdateShapeRotation { slide_part, .. } => {
                     slide_part.len() + 64
+                }
+                PresentationMutation::ReorderSlides { new_slide_id_order } => {
+                    new_slide_id_order.len() * 4 + 32
                 }
             }
         }
@@ -192,6 +200,26 @@ impl NativePresentationSession {
         slide_index: usize,
         mutation: &PresentationMutation,
     ) -> Result<(), PresentationFormatError> {
+        if let PresentationMutation::ReorderSlides { new_slide_id_order } = mutation {
+            let mut by_id: std::collections::HashMap<u32, _> = self
+                .doc
+                .slides
+                .drain(..)
+                .map(|s| (s.xml_slide_id, s))
+                .collect();
+            let mut reordered = Vec::with_capacity(new_slide_id_order.len());
+            for (new_idx, &sid) in new_slide_id_order.iter().enumerate() {
+                let mut s = by_id.remove(&sid).ok_or_else(|| {
+                    PresentationFormatError::MutationOutOfRange(format!(
+                        "slide id {sid} not found during reorder"
+                    ))
+                })?;
+                s.slide_index = new_idx;
+                reordered.push(s);
+            }
+            self.doc.slides = reordered;
+            return Ok(());
+        }
         let slide = self.doc.slides.get_mut(slide_index).ok_or_else(|| {
             PresentationFormatError::MutationOutOfRange(format!("slide {slide_index} out of range"))
         })?;
@@ -306,6 +334,7 @@ impl NativePresentationSession {
                 shape.transform.rotation_60000ths = *rotation_60000ths;
                 Ok(())
             }
+            PresentationMutation::ReorderSlides { .. } => unreachable!(),
         }
     }
 
@@ -526,6 +555,41 @@ impl NativePresentationSession {
                 self.apply_mutation_to_model(slide_index, &forward)?;
                 self.record_transaction(ReversibleTransaction {
                     slide_index,
+                    forward,
+                    inverse,
+                    estimated_bytes,
+                });
+                Ok(())
+            }
+            PresentationCommand::ReorderSlides {
+                from_index,
+                to_index,
+            } => {
+                let len = self.doc.slides.len();
+                if from_index >= len || to_index >= len {
+                    return Err(PresentationFormatError::MutationOutOfRange(format!(
+                        "ReorderSlides({from_index} -> {to_index}) out of range (len {len})"
+                    )));
+                }
+                if from_index == to_index {
+                    return Ok(());
+                }
+                let old_order: Vec<u32> = self.doc.slides.iter().map(|s| s.xml_slide_id).collect();
+                let mut new_order = old_order.clone();
+                let moved = new_order.remove(from_index);
+                new_order.insert(to_index, moved);
+                let forward = PresentationMutation::ReorderSlides {
+                    new_slide_id_order: new_order,
+                };
+                let inverse = PresentationMutation::ReorderSlides {
+                    new_slide_id_order: old_order,
+                };
+                let estimated_bytes = ReversibleTransaction::estimate(&forward, &inverse);
+                self.check_history_budget(estimated_bytes)?;
+                self.apply_mutation_to_model(0, &forward)?;
+                self.active_slide_index = to_index;
+                self.record_transaction(ReversibleTransaction {
+                    slide_index: 0,
                     forward,
                     inverse,
                     estimated_bytes,

@@ -15,8 +15,8 @@ use gear_presentation_model::{
     SlideShapeKind, TextAnchor, TextBody,
 };
 use gear_typography::{
-    FontDatabase, FontDescriptor, FontStyle, FontWeight, ShapedGlyph, ShapingEngine,
-    TextDirection, WordSpacingProps,
+    BidiParagraph, FontDatabase, FontDescriptor, FontStyle, FontWeight, ShapedGlyph,
+    ShapingEngine, TextDirection, WordSpacingProps,
 };
 
 use crate::slideshow::{AnimationEffectKind, SlideshowSession};
@@ -138,29 +138,72 @@ fn emit_text_body(
     let shaper = ShapingEngine::new(shared_font_db());
     let spacing = WordSpacingProps::default();
 
-    struct LaidPara {
+    struct LaidRun {
+        run_index: usize,
+        text: String,
+        font_family: String,
+        half_pt: u16,
+        bold: bool,
+        italic: bool,
+        rgba: [u8; 4],
+        width_emu: i64,
+        glyphs: Vec<ShapedGlyph>,
+    }
+
+    struct LaidLine {
         para_idx: usize,
         align: Option<String>,
+        base_dir: TextDirection,
         line_h_emu: i64,
         ascent_emu: i64,
         total_w_emu: i64,
-        runs: Vec<(usize, String, String, u16, bool, bool, [u8; 4], i64, Vec<ShapedGlyph>)>,
+        runs: Vec<LaidRun>,
     }
 
-    let mut laid = Vec::with_capacity(body.paragraphs.len());
+    let mut laid_lines: Vec<LaidLine> = Vec::with_capacity(body.paragraphs.len());
     let mut total_text_h = 0i64;
     for (pi, para) in body.paragraphs.iter().enumerate() {
-        let mut max_half_pt = 36u16; // 18 pt default PowerPoint body
-        let mut max_ascent_emu = 0i64;
-        let mut max_line_h_emu = 0i64;
-        let mut run_entries = Vec::new();
-        let mut para_w = 0i64;
+        let full_para_text: String = para.runs.iter().map(|r| r.text.as_str()).collect();
+        let para_bidi = BidiParagraph::analyze(&full_para_text, None);
+        let base_dir = para_bidi.base_direction;
+
+        let mut cur_line_runs: Vec<LaidRun> = Vec::new();
+        let mut cur_line_w = 0i64;
+        let mut cur_max_half_pt = 36u16;
+        let mut cur_max_ascent = 0i64;
+        let mut cur_max_line_h = 0i64;
+
+        let flush_line = |laid_lines: &mut Vec<LaidLine>,
+                          total_text_h: &mut i64,
+                          runs: &mut Vec<LaidRun>,
+                          line_w: &mut i64,
+                          max_hp: &mut u16,
+                          max_asc: &mut i64,
+                          max_lh: &mut i64| {
+            let em_emu = (*max_hp as i64) * EMU_PER_HALF_PT;
+            let line_h_emu = if *max_lh > 0 { *max_lh } else { (em_emu * 120) / 100 };
+            let ascent_emu = if *max_asc > 0 { *max_asc } else { (em_emu * 85) / 100 };
+            *total_text_h += line_h_emu;
+            laid_lines.push(LaidLine {
+                para_idx: pi,
+                align: para.align.clone(),
+                base_dir,
+                line_h_emu,
+                ascent_emu,
+                total_w_emu: (*line_w).min(inner_w),
+                runs: std::mem::take(runs),
+            });
+            *line_w = 0;
+            *max_hp = 36;
+            *max_asc = 0;
+            *max_lh = 0;
+        };
+
         for (ri, run) in para.runs.iter().enumerate() {
             if run.text.is_empty() {
                 continue;
             }
             let half_pt = run.font_size.map_or(36, |hp| hp.0.min(u16::MAX as u32) as u16);
-            max_half_pt = max_half_pt.max(half_pt);
             let font_family = run
                 .font_family
                 .clone()
@@ -173,55 +216,160 @@ fn emit_text_body(
                 .map(|c| resolve_color(c, theme, 100_000))
                 .unwrap_or([0, 0, 0, 255]);
 
-            // Real HarfRust OpenType shaping (exact glyph advances, kerning, ligatures, Vietnamese marks!).
             let mut desc = FontDescriptor::new(font_family.clone());
             desc.weight = if bold { FontWeight::BOLD } else { FontWeight::NORMAL };
             desc.style = if italic { FontStyle::Italic } else { FontStyle::Normal };
-            let shaped = shaper.shape_run(
-                &run.text,
-                &desc,
-                HalfPoint(half_pt as u32),
-                TextDirection::Ltr,
-                &spacing,
-            );
-            let run_w = shaped.total_advance_emu.0.max(1);
-            if let Some(m) = shaped.line_metrics {
-                max_ascent_emu = max_ascent_emu.max(m.baseline_emu.0);
-                max_line_h_emu = max_line_h_emu.max(m.single_line_height_emu.0);
+
+            // Split on explicit newlines first, then word-wrap chunks that exceed `inner_w`.
+            let lines_in_run: Vec<&str> = run.text.split('\n').collect();
+            for (li, hard_seg) in lines_in_run.iter().enumerate() {
+                if li > 0 {
+                    flush_line(
+                        &mut laid_lines,
+                        &mut total_text_h,
+                        &mut cur_line_runs,
+                        &mut cur_line_w,
+                        &mut cur_max_half_pt,
+                        &mut cur_max_ascent,
+                        &mut cur_max_line_h,
+                    );
+                }
+                if hard_seg.is_empty() {
+                    continue;
+                }
+                let seg_bidi = BidiParagraph::analyze(hard_seg, Some(base_dir));
+                let seg_dir = seg_bidi.base_direction;
+                let shaped_full = shaper.shape_run(
+                    hard_seg,
+                    &desc,
+                    HalfPoint(half_pt as u32),
+                    seg_dir,
+                    &spacing,
+                );
+                let full_w = shaped_full.total_advance_emu.0.max(1);
+                if cur_line_w + full_w <= inner_w || !hard_seg.contains(' ') {
+                    if cur_line_w > 0 && cur_line_w + full_w > inner_w {
+                        flush_line(
+                            &mut laid_lines,
+                            &mut total_text_h,
+                            &mut cur_line_runs,
+                            &mut cur_line_w,
+                            &mut cur_max_half_pt,
+                            &mut cur_max_ascent,
+                            &mut cur_max_line_h,
+                        );
+                    }
+                    cur_max_half_pt = cur_max_half_pt.max(half_pt);
+                    if let Some(m) = shaped_full.line_metrics {
+                        cur_max_ascent = cur_max_ascent.max(m.baseline_emu.0);
+                        cur_max_line_h = cur_max_line_h.max(m.single_line_height_emu.0);
+                    }
+                    cur_line_w += full_w;
+                    cur_line_runs.push(LaidRun {
+                        run_index: ri,
+                        text: (*hard_seg).to_string(),
+                        font_family: font_family.clone(),
+                        half_pt,
+                        bold,
+                        italic,
+                        rgba,
+                        width_emu: full_w,
+                        glyphs: shaped_full.glyphs,
+                    });
+                } else {
+                    // Word-wrap across whitespace boundaries so long text wraps across lines.
+                    let mut chunk = String::new();
+                    for word in hard_seg.split_inclusive(' ') {
+                        let mut candidate = chunk.clone();
+                        candidate.push_str(word);
+                        let cand_shaped = shaper.shape_run(
+                            &candidate,
+                            &desc,
+                            HalfPoint(half_pt as u32),
+                            seg_dir,
+                            &spacing,
+                        );
+                        let cand_w = cand_shaped.total_advance_emu.0.max(1);
+                        if !chunk.is_empty() && cur_line_w + cand_w > inner_w {
+                            let shaped_chunk = shaper.shape_run(
+                                chunk.trim_end(),
+                                &desc,
+                                HalfPoint(half_pt as u32),
+                                seg_dir,
+                                &spacing,
+                            );
+                            let cw = shaped_chunk.total_advance_emu.0.max(1);
+                            cur_max_half_pt = cur_max_half_pt.max(half_pt);
+                            if let Some(m) = shaped_chunk.line_metrics {
+                                cur_max_ascent = cur_max_ascent.max(m.baseline_emu.0);
+                                cur_max_line_h = cur_max_line_h.max(m.single_line_height_emu.0);
+                            }
+                            cur_line_w += cw;
+                            cur_line_runs.push(LaidRun {
+                                run_index: ri,
+                                text: chunk.trim_end().to_string(),
+                                font_family: font_family.clone(),
+                                half_pt,
+                                bold,
+                                italic,
+                                rgba,
+                                width_emu: cw,
+                                glyphs: shaped_chunk.glyphs,
+                            });
+                            flush_line(
+                                &mut laid_lines,
+                                &mut total_text_h,
+                                &mut cur_line_runs,
+                                &mut cur_line_w,
+                                &mut cur_max_half_pt,
+                                &mut cur_max_ascent,
+                                &mut cur_max_line_h,
+                            );
+                            chunk.clear();
+                            chunk.push_str(word);
+                        } else {
+                            chunk = candidate;
+                        }
+                    }
+                    if !chunk.is_empty() {
+                        let shaped_chunk = shaper.shape_run(
+                            &chunk,
+                            &desc,
+                            HalfPoint(half_pt as u32),
+                            seg_dir,
+                            &spacing,
+                        );
+                        let cw = shaped_chunk.total_advance_emu.0.max(1);
+                        cur_max_half_pt = cur_max_half_pt.max(half_pt);
+                        if let Some(m) = shaped_chunk.line_metrics {
+                            cur_max_ascent = cur_max_ascent.max(m.baseline_emu.0);
+                            cur_max_line_h = cur_max_line_h.max(m.single_line_height_emu.0);
+                        }
+                        cur_line_w += cw;
+                        cur_line_runs.push(LaidRun {
+                            run_index: ri,
+                            text: chunk,
+                            font_family: font_family.clone(),
+                            half_pt,
+                            bold,
+                            italic,
+                            rgba,
+                            width_emu: cw,
+                            glyphs: shaped_chunk.glyphs,
+                        });
+                    }
+                }
             }
-            para_w += run_w;
-            run_entries.push((
-                ri,
-                run.text.clone(),
-                font_family,
-                half_pt,
-                bold,
-                italic,
-                rgba,
-                run_w,
-                shaped.glyphs,
-            ));
         }
-        let em_emu = (max_half_pt as i64) * EMU_PER_HALF_PT;
-        let line_h_emu = if max_line_h_emu > 0 {
-            max_line_h_emu
-        } else {
-            (em_emu * 120) / 100
-        };
-        let ascent_emu = if max_ascent_emu > 0 {
-            max_ascent_emu
-        } else {
-            (em_emu * 85) / 100
-        };
-        total_text_h += line_h_emu;
-        laid.push(LaidPara {
-            para_idx: pi,
-            align: para.align.clone(),
-            line_h_emu,
-            ascent_emu,
-            total_w_emu: para_w.min(inner_w),
-            runs: run_entries,
-        });
+        flush_line(
+            &mut laid_lines,
+            &mut total_text_h,
+            &mut cur_line_runs,
+            &mut cur_line_w,
+            &mut cur_max_half_pt,
+            &mut cur_max_ascent,
+            &mut cur_max_line_h,
+        );
     }
 
     let mut cursor_y = match body.anchor {
@@ -230,36 +378,36 @@ fn emit_text_body(
         TextAnchor::Bottom => inner_y + (inner_h - total_text_h).max(0),
     };
 
-    for p in laid {
+    for p in laid_lines {
         let mut cursor_x = match p.align.as_deref() {
             Some("ctr") | Some("center") => inner_x + ((inner_w - p.total_w_emu).max(0) / 2),
             Some("r") | Some("right") => inner_x + (inner_w - p.total_w_emu).max(0),
+            None if p.base_dir == TextDirection::Rtl => inner_x + (inner_w - p.total_w_emu).max(0),
             _ => inner_x,
         };
         let baseline_y = Emu(cursor_y + p.ascent_emu);
-        for (ri, text, font_family, font_size_half_pt, bold, italic, rgba, run_w, glyphs) in p.runs
-        {
+        for r in p.runs {
             let run_rect = RectEmu {
                 x: Emu(cursor_x),
                 y: Emu(cursor_y),
-                width: Emu(run_w),
+                width: Emu(r.width_emu),
                 height: Emu(p.line_h_emu),
             };
             out.push(SlideCanvasCommand::DrawTextRun {
                 xml_shape_id,
                 paragraph_index: p.para_idx,
-                run_index: ri,
+                run_index: r.run_index,
                 rect_emu: run_rect,
                 baseline_y_emu: baseline_y,
-                text,
-                font_family,
-                font_size_half_pt,
-                bold,
-                italic,
-                rgba,
-                glyphs,
+                text: r.text,
+                font_family: r.font_family,
+                font_size_half_pt: r.half_pt,
+                bold: r.bold,
+                italic: r.italic,
+                rgba: r.rgba,
+                glyphs: r.glyphs,
             });
-            cursor_x += run_w;
+            cursor_x += r.width_emu;
         }
         cursor_y += p.line_h_emu;
     }

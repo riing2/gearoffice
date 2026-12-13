@@ -34,4 +34,7 @@ pub use ui_shell::{
     ModuleAccentPalette, RibbonTabModel, ShellDialogKind, ShellWindowState, StatusBarModel,
     TabStripItem,
 };
-pub use workspace::{NativeDocumentSession, NativeWorkspaceRouter, OpenedWorkspaceTab};
+pub use workspace::{
+    NativeDocumentSession, NativeSpreadsheetBackend, NativeWorkspaceRouter, OpenedWorkspaceTab,
+    TabViewState,
+};

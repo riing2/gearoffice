@@ -54,6 +54,10 @@ pub enum PresentationMutation {
         xml_shape_id: u32,
         rotation_60000ths: i32,
     },
+    /// Reorders `<p:sldId id="..." r:id="..."/>` entries inside `ppt/presentation.xml` (`<p:sldIdLst>`).
+    ReorderSlides {
+        new_slide_id_order: Vec<u32>,
+    },
 }
 
 #[derive(Clone, Debug, Default)]
@@ -109,19 +113,24 @@ pub fn save_presentation_changeset_lossless(
         return Err(PresentationFormatError::SignedPresentationBlocked);
     }
 
-    // Group mutations by target slide part path.
+    // Group mutations by target part path (slide parts + presentation.xml for structural ops).
     let mut by_part: HashMap<String, Vec<(usize, &PresentationMutation)>> = HashMap::new();
+    let mut reorder_ops: Vec<(usize, &[u32])> = Vec::new();
     for (idx, m) in changeset.mutations.iter().enumerate() {
-        let part = match m {
+        match m {
             PresentationMutation::ReplaceShapeText { slide_part, .. }
             | PresentationMutation::ReplaceRunText { slide_part, .. }
             | PresentationMutation::UpdateShapeTransform { slide_part, .. }
-            | PresentationMutation::UpdateShapeRotation { slide_part, .. } => slide_part.clone(),
-        };
-        by_part.entry(part).or_default().push((idx, m));
+            | PresentationMutation::UpdateShapeRotation { slide_part, .. } => {
+                by_part.entry(slide_part.clone()).or_default().push((idx, m));
+            }
+            PresentationMutation::ReorderSlides { new_slide_id_order } => {
+                reorder_ops.push((idx, new_slide_id_order.as_slice()));
+            }
+        }
     }
 
-    // Pre-patch and validate EVERY modified slide part BEFORE touching disk!
+    // Pre-patch and validate EVERY modified part BEFORE touching disk!
     let mut patched_parts: HashMap<String, Vec<u8>> = HashMap::new();
     let mut applied_all: Vec<usize> = Vec::new();
     for (part, ops) in &by_part {
@@ -137,6 +146,22 @@ pub fn save_presentation_changeset_lossless(
         })?;
         applied_all.extend(applied);
         patched_parts.insert(part.clone(), patched);
+    }
+
+    if !reorder_ops.is_empty() {
+        let pres_part = index.main_part.clone();
+        let raw = pkg.read_part_bytes(&pres_part)?;
+        let (_, final_order) = *reorder_ops.last().unwrap();
+        let patched = patch_presentation_slide_order(&raw, final_order, pkg.limits())?;
+        validate_xml_well_formed(&*patched, pkg.limits()).map_err(|e| {
+            PresentationFormatError::ValidationFailed(format!(
+                "patched {pres_part} invalid XML: {e}"
+            ))
+        })?;
+        for (idx, _) in &reorder_ops {
+            applied_all.push(*idx);
+        }
+        patched_parts.insert(pres_part, patched);
     }
 
     applied_all.sort_unstable();
@@ -267,6 +292,7 @@ fn patch_slide_xml(
                 entry.0.push(mid);
                 entry.1 = *rotation_60000ths;
             }
+            PresentationMutation::ReorderSlides { .. } => {}
         }
     }
 
@@ -441,4 +467,116 @@ fn write_tag(out: &mut Vec<u8>, name: &str, attrs: &[gear_ooxml::XmlAttr], empty
     } else {
         out.push(b'>');
     }
+}
+
+/// Losslessly reorders `<p:sldId id="..." r:id="..."/>` elements inside `<p:sldIdLst>` of
+/// `ppt/presentation.xml` while preserving every other element, namespace, and `<p:extLst>`.
+fn patch_presentation_slide_order(
+    raw: &[u8],
+    new_slide_id_order: &[u32],
+    limits: gear_ooxml::SecurityLimits,
+) -> Result<Vec<u8>, PresentationFormatError> {
+    let mut reader = XmlStreamReader::with_limits(raw, limits);
+    let mut out = Vec::with_capacity(raw.len() + 128);
+    let mut in_sld_id_lst = false;
+    let mut captured: HashMap<u32, (String, Vec<gear_ooxml::XmlAttr>)> = HashMap::new();
+    let mut found_list = false;
+
+    loop {
+        match reader.next_event()? {
+            XmlEvent::Eof => break,
+            XmlEvent::Start { qname, attrs, .. } => {
+                let loc = local_name_str(&qname);
+                if loc == "sldIdLst" {
+                    in_sld_id_lst = true;
+                    found_list = true;
+                    write_tag(&mut out, &qname, &attrs, false);
+                } else if in_sld_id_lst && loc == "sldId" {
+                    let id_val = attrs
+                        .iter()
+                        .find(|a| local_name_str(&a.name) == "id")
+                        .and_then(|a| a.value.parse::<u32>().ok())
+                        .ok_or_else(|| {
+                            PresentationFormatError::MutationOutOfRange(
+                                "presentation.xml <p:sldId> missing numeric id".into(),
+                            )
+                        })?;
+                    captured.insert(id_val, (qname, attrs));
+                } else {
+                    write_tag(&mut out, &qname, &attrs, false);
+                }
+            }
+            XmlEvent::Empty { qname, attrs, .. } => {
+                let loc = local_name_str(&qname);
+                if in_sld_id_lst && loc == "sldId" {
+                    let id_val = attrs
+                        .iter()
+                        .find(|a| local_name_str(&a.name) == "id")
+                        .and_then(|a| a.value.parse::<u32>().ok())
+                        .ok_or_else(|| {
+                            PresentationFormatError::MutationOutOfRange(
+                                "presentation.xml <p:sldId> missing numeric id".into(),
+                            )
+                        })?;
+                    captured.insert(id_val, (qname, attrs));
+                } else {
+                    write_tag(&mut out, &qname, &attrs, true);
+                }
+            }
+            XmlEvent::Text { raw } => {
+                if !in_sld_id_lst {
+                    out.extend_from_slice(&raw);
+                }
+            }
+            XmlEvent::CData { raw, .. } => {
+                if !in_sld_id_lst {
+                    out.extend_from_slice(b"<![CDATA[");
+                    out.extend_from_slice(&raw);
+                    out.extend_from_slice(b"]]>");
+                }
+            }
+            XmlEvent::Raw(raw) => {
+                if !in_sld_id_lst {
+                    out.extend_from_slice(&raw);
+                }
+            }
+            XmlEvent::End { qname, .. } => {
+                let loc = local_name_str(&qname);
+                if in_sld_id_lst && loc == "sldId" {
+                    // Handled when closing </p:sldIdLst>
+                } else if in_sld_id_lst && loc == "sldIdLst" {
+                    if captured.len() != new_slide_id_order.len() {
+                        return Err(PresentationFormatError::MutationOutOfRange(format!(
+                            "ReorderSlides count mismatch: package has {} slides, requested {}",
+                            captured.len(),
+                            new_slide_id_order.len()
+                        )));
+                    }
+                    for &sid in new_slide_id_order {
+                        let (qn, attrs) = captured.remove(&sid).ok_or_else(|| {
+                            PresentationFormatError::MutationOutOfRange(format!(
+                                "ReorderSlides unknown or duplicate slide id {sid}"
+                            ))
+                        })?;
+                        write_tag(&mut out, &qn, &attrs, true);
+                    }
+                    in_sld_id_lst = false;
+                    out.extend_from_slice(b"</");
+                    out.extend_from_slice(qname.as_bytes());
+                    out.push(b'>');
+                } else {
+                    out.extend_from_slice(b"</");
+                    out.extend_from_slice(qname.as_bytes());
+                    out.push(b'>');
+                }
+            }
+        }
+    }
+
+    if !found_list {
+        return Err(PresentationFormatError::MutationOutOfRange(
+            "presentation.xml has no <p:sldIdLst>".into(),
+        ));
+    }
+    Ok(out)
 }

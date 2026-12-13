@@ -3,10 +3,10 @@ name = "gear-app"
 version.workspace = true
 edition.workspace = true
 publish = false
-description = "GearApp 2.0 — Independent All-in-One GearOffice Native Application Entry Point (ZERO ibis-* dependencies)"
+description = "GearApp 3.0 — Independent All-in-One GearOffice Native GPUI Application Entry Point (ZERO ibis-* dependencies)"
 
 # Experimental independent native binary target (`GearOffice-native.exe`) coexisting safely with
-# legacy `ibis-office-app` (`GearOffice.exe`) until full build/UI verification cutover.
+# legacy `ibis-office-app` (`GearOffice.exe`) until all 4 domains reach verified GUI parity.
 [[bin]]
 name = "GearOffice-native"
 path = "src/main.rs"
@@ -17,3 +17,4 @@ gear-boost = { workspace = true }
 gear-shell = { workspace = true }
 gear-formats = { workspace = true }
 gear-ai-router = { workspace = true }
+gpui-kit = { workspace = true }

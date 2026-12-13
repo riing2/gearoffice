@@ -29,6 +29,9 @@ use crate::PdfViewerState;
 /// PDF document format driver.
 pub struct PdfDocument;
 
+/// Monotonic unique document identity for `PdfNativeTextureCache` (NEVER uses `file_size`!).
+static NEXT_PDF_NATIVE_DOC_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
 /// Per-window PDF viewer & interactive editing state held in `SlideEditor::format`.
 pub struct State {
     pub viewer: Arc<Mutex<PdfViewerState>>,
@@ -45,8 +48,12 @@ pub struct State {
     pub text_edit_open: bool,
     /// Explicit open error if the PDF could not be parsed, so we never silently render a blank white page.
     pub open_error: Option<String>,
+    /// Unique per-session document identity (prevents texture collisions across same-size PDFs).
+    pub native_doc_id: u64,
     /// Revision-aware, byte-budgeted GPU texture cache for GearPDF 3.3 native canvas painting (§2 & §5).
     pub native_tex_cache: Arc<Mutex<crate::native_canvas::PdfNativeTextureCache>>,
+    /// Deduplication set `(page_index, revision)` for background native display-list builds.
+    pub native_inflight: Arc<Mutex<std::collections::HashSet<(usize, u64)>>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -76,7 +83,9 @@ impl ibis_office_shell::format::GestureView for State {
             page_open: _,
             text_edit_open: _,
             open_error: _,
+            native_doc_id: _,
             native_tex_cache: _,
+            native_inflight: _,
             _subscriptions: _,
         } = self;
     }
@@ -393,7 +402,9 @@ impl FormatEditor for PdfDocument {
             page_open: false,
             text_edit_open: false,
             open_error,
+            native_doc_id: NEXT_PDF_NATIVE_DOC_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             native_tex_cache: Arc::new(Mutex::new(crate::native_canvas::PdfNativeTextureCache::default())),
+            native_inflight: Arc::new(Mutex::new(std::collections::HashSet::new())),
             _subscriptions: subscriptions,
         })
     }
@@ -1013,7 +1024,9 @@ impl FormatEditor for PdfDocument {
         let original_bytes_for_paint = editor.presentation().pdf_bytes.clone();
         #[cfg(not(target_family = "wasm"))]
         let native_pdf_for_paint = editor.native_pdf_session.clone();
+        let native_doc_id_paint = state.native_doc_id;
         let native_tex_cache_paint = state.native_tex_cache.clone();
+        let native_inflight_paint = state.native_inflight.clone();
         let ws_editor = cx.entity().downgrade();
         let prev_ws_bounds = editor.workspace_bounds;
 
@@ -1141,17 +1154,12 @@ impl FormatEditor for PdfDocument {
                                                     && rt.session.capabilities().native_render_supported
                                                 {
                                                     let rev = rt.session.revision;
-                                                    let doc_id = rt.session.doc.source_identity.file_size;
-                                                    if let Ok(dl) =
-                                                        ibis_office_shell::native_pdf::render_native_pdf_page_on_demand(
-                                                            &mut rt, idx, None,
-                                                        )
-                                                    {
+                                                    if let Some(dl) = rt.viewer.render_cache.get(idx, rev) {
                                                         let mut tex_cache = native_tex_cache_paint
                                                             .lock()
                                                             .expect("pdf native tex cache lock");
                                                         if crate::native_canvas::paint_gear_pdf_display_list(
-                                                            doc_id,
+                                                            native_doc_id_paint,
                                                             rev,
                                                             &dl,
                                                             point(px(x), px(y)),
@@ -1162,6 +1170,27 @@ impl FormatEditor for PdfDocument {
                                                         .is_ok()
                                                         {
                                                             painted_native = true;
+                                                        }
+                                                    } else {
+                                                        // Never block GPUI paint on heavy PDF interpretation:
+                                                        // schedule background display-list build once per (page, rev).
+                                                        let should_spawn = native_inflight_paint
+                                                            .lock()
+                                                            .map(|mut set| set.insert((idx, rev)))
+                                                            .unwrap_or(false);
+                                                        if should_spawn {
+                                                            let rt_bg = Arc::clone(rt_arc);
+                                                            let inflight_bg = Arc::clone(&native_inflight_paint);
+                                                            std::thread::spawn(move || {
+                                                                if let Ok(mut guard) = rt_bg.lock() {
+                                                                    let _ = ibis_office_shell::native_pdf::render_native_pdf_page_on_demand(
+                                                                        &mut guard, idx, None,
+                                                                    );
+                                                                }
+                                                                if let Ok(mut set) = inflight_bg.lock() {
+                                                                    set.remove(&(idx, rev));
+                                                                }
+                                                            });
                                                         }
                                                     }
                                                 }

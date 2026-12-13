@@ -126,6 +126,18 @@ impl DocumentLifecycleManager {
     /// Registers an opened file using content-first `gear_formats::detect_format_from_file`.
     pub fn register_opened_file(&mut self, path: &Path) -> std::io::Result<DocumentId> {
         let det = gear_formats::detect_format_from_file(path)?;
+        self.register_opened_metadata(path, det.domain, det.format, det.protection)
+    }
+
+    /// Registers an already-validated file after its authoritative native engine has opened.
+    /// Calling this ONLY after engine open succeeds prevents ghost documents on parse/password failure.
+    pub fn register_opened_metadata(
+        &mut self,
+        path: &Path,
+        domain: DocumentDomain,
+        format: SourceFormat,
+        protection: ProtectionState,
+    ) -> std::io::Result<DocumentId> {
         let len = std::fs::metadata(path).ok().map(|m| m.len());
         let id = DocumentId::next();
         let display_name = path
@@ -134,13 +146,13 @@ impl DocumentLifecycleManager {
             .unwrap_or_else(|| "Document".to_string());
         let rec = DocumentSessionRecord {
             id,
-            domain: det.domain,
-            source_format: det.format,
+            domain,
+            source_format: format,
             path: Some(path.to_path_buf()),
             display_name,
             revision: 0,
             dirty: false,
-            protection: det.protection,
+            protection,
             state: DocumentLifecycleState::Active,
             external_mod: ExternalModificationState::Unchanged,
             last_file_len: len,
@@ -149,10 +161,36 @@ impl DocumentLifecycleManager {
         self.active_id = Some(id);
         self.push_recent(RecentFileEntry {
             path: path.to_path_buf(),
-            format: det.format,
-            domain: det.domain,
+            format,
+            domain,
         });
         Ok(id)
+    }
+
+    pub fn active_id(&self) -> Option<DocumentId> {
+        self.active_id
+    }
+
+    pub fn set_active(&mut self, id: DocumentId) -> bool {
+        if self.sessions.contains_key(&id) {
+            self.active_id = Some(id);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn rename_display_name(&mut self, id: DocumentId, new_name: String) -> bool {
+        if let Some(s) = self.sessions.get_mut(&id) {
+            s.display_name = new_name;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn session_count(&self) -> usize {
+        self.sessions.len()
     }
 
     pub fn active(&self) -> Option<&DocumentSessionRecord> {
@@ -175,6 +213,7 @@ impl DocumentLifecycleManager {
     }
 
     pub fn mark_saved(&mut self, id: DocumentId, new_path: Option<PathBuf>) {
+        let mut recent_to_push = None;
         if let Some(s) = self.sessions.get_mut(&id) {
             if let Some(p) = new_path {
                 s.last_file_len = std::fs::metadata(&p).ok().map(|m| m.len());
@@ -182,12 +221,20 @@ impl DocumentLifecycleManager {
                     .file_name()
                     .map(|n| n.to_string_lossy().into_owned())
                     .unwrap_or_else(|| s.display_name.clone());
+                recent_to_push = Some(RecentFileEntry {
+                    path: p.clone(),
+                    format: s.source_format,
+                    domain: s.domain,
+                });
                 s.path = Some(p);
             } else if let Some(ref p) = s.path {
                 s.last_file_len = std::fs::metadata(p).ok().map(|m| m.len());
             }
             s.dirty = false;
             s.external_mod = ExternalModificationState::Unchanged;
+        }
+        if let Some(entry) = recent_to_push {
+            self.push_recent(entry);
         }
     }
 

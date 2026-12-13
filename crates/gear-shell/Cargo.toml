@@ -10,6 +10,8 @@ gear-core = { workspace = true }
 gear-formats = { workspace = true }
 gear-writer = { workspace = true }
 gear-spreadsheet = { workspace = true }
+gear-odf = { workspace = true }
+gear-presentation = { workspace = true }
 gear-presentation-model = { workspace = true }
 gear-presentation-formats = { workspace = true }
 gear-typography = { workspace = true }

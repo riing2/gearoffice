@@ -250,7 +250,7 @@ impl CommandRouter {
         let k = key.to_ascii_lowercase();
         let command_id = if ctrl_or_cmd && !alt {
             match k.as_str() {
-                "s" if shift => Some("file.save_as"),
+                "s" if shift => Some("file.save-as"),
                 "s" => Some("file.save"),
                 "z" if !ctx.in_text_input && shift => Some("edit.redo"),
                 "z" if !ctx.in_text_input => Some("edit.undo"),

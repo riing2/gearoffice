@@ -2987,6 +2987,7 @@ dependencies = [
  "gear-core",
  "gear-formats",
  "gear-shell",
+ "gpui-kit",
 ]
 
 [[package]]
@@ -3128,7 +3129,9 @@ dependencies = [
  "gear-ai-router",
  "gear-core",
  "gear-formats",
+ "gear-odf",
  "gear-pdf-ui",
+ "gear-presentation",
  "gear-presentation-formats",
  "gear-presentation-model",
  "gear-spreadsheet",
