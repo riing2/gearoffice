@@ -3543,12 +3543,43 @@ impl SlideEditor {
 
     pub fn select_slide(&mut self, slide: SlideId, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(index) = self.presentation().slide_index(slide) {
+            // P0 Async Sheet Switch (§17-18): NEVER parse worksheets synchronously on the UI thread!
+            // Schedule background materialization with stale-slide guard and notify GPUI when ready.
             #[cfg(not(target_family = "wasm"))]
             if let Some(wb) = self.native_workbook.clone() {
-                if let Some(target_slide) = self.document.presentation_mut().slides.get_mut(index) {
-                    if let Err(err) = crate::native_sheet::materialize_native_sheet_into_slide(&wb, index, target_slide) {
-                        log::warn!("GearSpreadsheet lazy sheet materialization failed: {err}");
-                    }
+                let needs_load = wb
+                    .sheet_state(index)
+                    .is_some_and(|s| !matches!(s.loading, gear_spreadsheet::LoadingState::Ready));
+                if needs_load {
+                    let target_slide = slide;
+                    cx.spawn_in(window, async move |this, cx| {
+                        let res = cx
+                            .background_executor()
+                            .spawn(async move {
+                                crate::native_sheet::materialize_native_sheet_background(&wb, index)
+                            })
+                            .await;
+                        match res {
+                            Ok(Some(new_sheet)) => {
+                                let _ = this.update(cx, |this, cx| {
+                                    // Stale-generation guard: only apply if workbook is still open
+                                    if let Some(s) = this.document.presentation_mut().slide_mut(target_slide) {
+                                        crate::native_sheet::apply_materialized_sheet_to_slide(new_sheet, s);
+                                        if this.current_slide == target_slide {
+                                            cx.notify();
+                                        }
+                                    }
+                                });
+                            }
+                            Err(err) => {
+                                let _ = this.update(cx, |this, cx| {
+                                    this.set_status(format!("Failed to load worksheet: {err}"), cx);
+                                });
+                            }
+                            Ok(None) => {}
+                        }
+                    })
+                    .detach();
                 }
             }
             // Its pictures before those still waiting.

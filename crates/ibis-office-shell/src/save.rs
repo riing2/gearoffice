@@ -351,7 +351,8 @@ impl SlideEditor {
                 } else {
                     gear_spreadsheet::SaveMode::SaveAsRebind
                 };
-                wb.save_lossless_with_mode(&path, mode)
+                let stats = wb
+                    .save_lossless_with_mode(&path, mode)
                     .map_err(|e| crate::i18n::format("file.cannot-write", &[("path", &path.display()), ("error", &e)]))?;
                 let name: SharedString = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default().into();
                 window.set_window_title(&format!("{name} - {}", crate::product::NAME));
@@ -361,7 +362,10 @@ impl SlideEditor {
                 self.opened_from_legacy = false;
                 self.watch.known = crate::file_watch::DiskStamp::stat(&path);
                 self.watch.asked = None;
-                self.document.mark_clean();
+                // P0 Save Integrity (§24): NEVER mark clean if newer mutations arrived during save!
+                if !stats.still_dirty_after_save {
+                    self.document.mark_clean();
+                }
                 self.last_autorecover_ms = crate::clock::unix_millis();
                 self.cleanup_active_autorecover_file();
                 self.is_recovered = false;

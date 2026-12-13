@@ -110,10 +110,15 @@ impl IndexedCellStore {
             .map(|pos| &ch.cells[pos])
     }
 
-    /// O(log C + viewport_cells) viewport query merging immutable source chunks + overlay
-    /// without duplicates and without scanning unrelated chunks!
-    pub fn query_rows(&self, first_row: u32, last_row: u32) -> Vec<StreamedCell> {
-        if first_row > last_row {
+    /// O(log C + viewport_cells) viewport query bounded by BOTH rows AND columns!
+    pub fn query_viewport(
+        &self,
+        first_row: u32,
+        last_row: u32,
+        first_col: u32,
+        last_col: u32,
+    ) -> Vec<StreamedCell> {
+        if first_row > last_row || first_col > last_col {
             return Vec::new();
         }
         let mut out = Vec::new();
@@ -127,16 +132,18 @@ impl IndexedCellStore {
                 if c.row > last_row {
                     break;
                 }
+                if c.col < first_col || c.col > last_col {
+                    continue;
+                }
                 if self.overlay.contains_key(&(c.row, c.col)) {
                     continue;
                 }
                 out.push(c.clone());
             }
         }
-        // Merge authoritative overlay entries in `[first_row..=last_row]`
         let mut inserted_overlay = false;
-        for (&(r, _c), ov) in self.overlay.range((first_row, 0)..=(last_row, u32::MAX)) {
-            if r >= first_row && r <= last_row {
+        for (&(r, c), ov) in self.overlay.range((first_row, 0)..=(last_row, u32::MAX)) {
+            if r >= first_row && r <= last_row && c >= first_col && c <= last_col {
                 if let OverlayCell::Present(cell) = ov {
                     out.push(cell.clone());
                     inserted_overlay = true;
@@ -147,6 +154,12 @@ impl IndexedCellStore {
             out.sort_by_key(|c| (c.row, c.col));
         }
         out
+    }
+
+    /// O(log C + viewport_cells) row-range query merging immutable source chunks + overlay
+    /// without duplicates and without scanning unrelated chunks!
+    pub fn query_rows(&self, first_row: u32, last_row: u32) -> Vec<StreamedCell> {
+        self.query_viewport(first_row, last_row, 0, u32::MAX)
     }
 
     /// Applies an authoritative mutation into the overlay (never corrupts immutable source chunks

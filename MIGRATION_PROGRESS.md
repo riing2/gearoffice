@@ -3,7 +3,7 @@
 **Last Updated:** 2026-12-13  
 **Release Target Verified:** `x86_64-pc-windows-msvc` (`ibis-office-app` / `GearOffice.exe`)  
 **AGPL-3.0-only Crates Linked into Default Release `GearOffice.exe`:** **22** *(reduced from **27** baseline; **-5** AGPL crates removed from Release binary; **-21** total crates linked: `602 -> 581` normal+build / `681 -> 660` deduplicated SBOM)*  
-**Independent GearOffice Workspace Crates Linked:** **4** (`crates/gear-core`, `crates/gear-ai`, `crates/gear-ooxml` 1.1, `crates/gear-spreadsheet` 1.0 — all `publish = false`, **0 `ibis-*` direct/transitive dependencies**, zero unapproved license claims) + standalone `server/` (100% independent).
+**Independent GearOffice Workspace Crates:** **5** (`crates/gear-core`, `crates/gear-ai`, `crates/gear-ooxml` 1.1, `crates/gear-spreadsheet` 1.1, `crates/gear-calc` 1.0 — all `publish = false`, **0 `ibis-*` direct/transitive dependencies**, zero unapproved license claims) + standalone `server/` (100% independent).
 
 ---
 

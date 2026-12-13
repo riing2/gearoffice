@@ -40,9 +40,13 @@ use gear_ooxml::{
 use crate::calc_boundary::{CalcDataSource, DependencyReadiness};
 use crate::cell::{CellError, CellValue, StreamedCell};
 use crate::changeset::{CellPatch, CellPatchValue, UndoRedoStack, UndoStep, WorksheetChangeSet};
+use crate::commands::{CellUndoItem, GearCommand, TransactionUndoStack, UndoTransaction};
 use crate::error::GearSpreadsheetError;
+use crate::metadata::{ColMeta, FreezePane, MergeRange, RowMeta, WorksheetLayoutMeta};
+use crate::numfmt::format_number;
 use crate::patch::{parse_a1_ref, patch_worksheet_xml_streaming};
 use crate::storage::{IndexedCellStore, RowChunk};
+use crate::styles::StyleRegistry;
 
 /// Visibility of a worksheet tab (ECMA-376 §18.18.68 `ST_SheetState`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -198,6 +202,7 @@ pub struct WorkbookCapability {
     pub eligible_for_native: bool,
     pub sheet_count: usize,
     pub has_vba: bool,
+    pub has_digital_signatures: bool,
     pub has_drawings_or_charts: bool,
     pub has_pivot_tables: bool,
     pub has_external_links: bool,
@@ -236,19 +241,23 @@ pub struct TargetedSaveStats {
 }
 
 /// Zero-allocation GearOOXML 1.1 streaming worksheet parser over any `R: BufRead`.
-pub fn stream_worksheet_from_reader<R: BufRead>(
+///
+/// Extracts typed cells AND sparse layout metadata (row heights, hidden rows, column widths,
+/// merged ranges, freeze panes, gridlines, and exact `max_occupied_row`/`max_occupied_col`).
+pub fn stream_worksheet_from_reader_with_layout<R: BufRead>(
     reader: R,
     shared_strings: &[Arc<str>],
     first_chunk_rows: usize,
     chunk_rows: usize,
     cancel: &CancellationToken,
     mut on_chunk: impl FnMut(RowChunk),
-) -> Result<(usize, WorksheetTrailingMeta), GearSpreadsheetError> {
+) -> Result<(usize, WorksheetTrailingMeta, WorksheetLayoutMeta), GearSpreadsheetError> {
     let mut xml_reader = XmlStreamReader::new(reader);
     let mut scratch = XmlScratch::new();
     let mut attr_buf = String::with_capacity(64);
 
     let mut meta = WorksheetTrailingMeta::default();
+    let mut layout = WorksheetLayoutMeta::default();
     let mut in_sheet_data = false;
     let mut in_row = false;
     let mut in_cell = false;
@@ -280,6 +289,53 @@ pub fn stream_worksheet_from_reader<R: BufRead>(
         match ev {
             BorrowedEvent::Eof => break,
             BorrowedEvent::Start { ns } if ns.is_spreadsheetml() => match scratch.local_name() {
+                "sheetView" => {
+                    for i in 0..scratch.attr_count() {
+                        if scratch.attr_name(i) == "showGridLines" {
+                            layout.show_gridlines = scratch.attr_raw_value(i) != "0";
+                        }
+                    }
+                }
+                "sheetFormatPr" => {
+                    for i in 0..scratch.attr_count() {
+                        match scratch.attr_name(i) {
+                            "defaultRowHeight" => {
+                                if let Ok(h) = scratch.attr_raw_value(i).parse::<f64>() {
+                                    layout.default_row_height_pt = h;
+                                }
+                            }
+                            "defaultColWidth" => {
+                                if let Ok(w) = scratch.attr_raw_value(i).parse::<f64>() {
+                                    layout.default_col_width_chars = w;
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                "col" => {
+                    let mut min_c = 0u32;
+                    let mut max_c = 0u32;
+                    let mut cm = ColMeta::default();
+                    for i in 0..scratch.attr_count() {
+                        let v = scratch.attr_raw_value(i);
+                        match scratch.attr_name(i) {
+                            "min" => min_c = v.parse::<u32>().unwrap_or(0),
+                            "max" => max_c = v.parse::<u32>().unwrap_or(0),
+                            "width" => cm.width_chars = v.parse::<f64>().ok(),
+                            "hidden" => cm.hidden = v == "1" || v == "true",
+                            "outlineLevel" => cm.outline_level = v.parse().unwrap_or(0),
+                            "collapsed" => cm.collapsed = v == "1" || v == "true",
+                            "style" => cm.style_idx = v.parse().ok(),
+                            _ => {}
+                        }
+                    }
+                    if min_c >= 1 && max_c >= min_c && (max_c - min_c) <= 16_384 {
+                        for c in min_c..=max_c {
+                            layout.cols.insert(c - 1, cm.clone());
+                        }
+                    }
+                }
                 "sheetData" => in_sheet_data = true,
                 "row" if in_sheet_data => {
                     if cancel.is_cancelled() {
@@ -288,13 +344,49 @@ pub fn stream_worksheet_from_reader<R: BufRead>(
                     in_row = true;
                     fallback_col = 0;
                     let mut r_val = total_rows as u32;
+                    let mut rm = RowMeta::default();
+                    let mut has_rm = false;
                     for i in 0..scratch.attr_count() {
-                        if scratch.attr_name(i) == "r" {
-                            if let Ok(n) = scratch.attr_raw_value(i).parse::<u32>() {
-                                r_val = n.saturating_sub(1);
+                        let v = scratch.attr_raw_value(i);
+                        match scratch.attr_name(i) {
+                            "r" => {
+                                if let Ok(n) = v.parse::<u32>() {
+                                    r_val = n.saturating_sub(1);
+                                }
                             }
-                            break;
+                            "ht" => {
+                                if let Ok(h) = v.parse::<f64>() {
+                                    rm.height_pt = Some(h);
+                                    has_rm = true;
+                                }
+                            }
+                            "hidden" if v == "1" || v == "true" => {
+                                rm.hidden = true;
+                                has_rm = true;
+                            }
+                            "outlineLevel" => {
+                                if let Ok(ol) = v.parse::<u8>() {
+                                    if ol > 0 {
+                                        rm.outline_level = ol;
+                                        has_rm = true;
+                                    }
+                                }
+                            }
+                            "collapsed" if v == "1" || v == "true" => {
+                                rm.collapsed = true;
+                                has_rm = true;
+                            }
+                            "s" => {
+                                if let Ok(si) = v.parse::<u32>() {
+                                    rm.style_idx = Some(si);
+                                    has_rm = true;
+                                }
+                            }
+                            _ => {}
                         }
+                    }
+                    if has_rm {
+                        layout.rows.insert(r_val, rm);
                     }
                     cur_row_num = r_val;
                     chunk_first_row = chunk_first_row.min(cur_row_num);
@@ -359,16 +451,35 @@ pub fn stream_worksheet_from_reader<R: BufRead>(
                 }
                 "t" if in_is => in_t = true,
                 "pane" => {
+                    let mut frozen = false;
+                    let mut x_split = 0u32;
+                    let mut y_split = 0u32;
                     for i in 0..scratch.attr_count() {
-                        if scratch.attr_name(i) == "state"
-                            && scratch.attr_raw_value(i).contains("frozen")
-                        {
-                            meta.has_freeze_panes = true;
-                            break;
+                        match scratch.attr_name(i) {
+                            "state" if scratch.attr_raw_value(i).contains("frozen") => frozen = true,
+                            "xSplit" => x_split = scratch.attr_raw_value(i).parse::<f64>().unwrap_or(0.0) as u32,
+                            "ySplit" => y_split = scratch.attr_raw_value(i).parse::<f64>().unwrap_or(0.0) as u32,
+                            _ => {}
+                        }
+                    }
+                    if frozen {
+                        meta.has_freeze_panes = true;
+                        layout.freeze_pane = Some(FreezePane {
+                            frozen_rows: y_split,
+                            frozen_cols: x_split,
+                        });
+                    }
+                }
+                "mergeCell" => {
+                    meta.merge_count += 1;
+                    for i in 0..scratch.attr_count() {
+                        if scratch.attr_name(i) == "ref" {
+                            if let Some(mr) = MergeRange::parse_a1(scratch.attr_raw_value(i)) {
+                                layout.merges.push(mr);
+                            }
                         }
                     }
                 }
-                "mergeCell" => meta.merge_count += 1,
                 "conditionalFormatting" => meta.has_conditional_formatting = true,
                 "dataValidation" => meta.has_data_validation = true,
                 "autoFilter" => meta.has_auto_filter = true,
@@ -378,6 +489,53 @@ pub fn stream_worksheet_from_reader<R: BufRead>(
                 _ => {}
             },
             BorrowedEvent::Empty { ns } if ns.is_spreadsheetml() => match scratch.local_name() {
+                "sheetView" => {
+                    for i in 0..scratch.attr_count() {
+                        if scratch.attr_name(i) == "showGridLines" {
+                            layout.show_gridlines = scratch.attr_raw_value(i) != "0";
+                        }
+                    }
+                }
+                "sheetFormatPr" => {
+                    for i in 0..scratch.attr_count() {
+                        match scratch.attr_name(i) {
+                            "defaultRowHeight" => {
+                                if let Ok(h) = scratch.attr_raw_value(i).parse::<f64>() {
+                                    layout.default_row_height_pt = h;
+                                }
+                            }
+                            "defaultColWidth" => {
+                                if let Ok(w) = scratch.attr_raw_value(i).parse::<f64>() {
+                                    layout.default_col_width_chars = w;
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                "col" => {
+                    let mut min_c = 0u32;
+                    let mut max_c = 0u32;
+                    let mut cm = ColMeta::default();
+                    for i in 0..scratch.attr_count() {
+                        let v = scratch.attr_raw_value(i);
+                        match scratch.attr_name(i) {
+                            "min" => min_c = v.parse::<u32>().unwrap_or(0),
+                            "max" => max_c = v.parse::<u32>().unwrap_or(0),
+                            "width" => cm.width_chars = v.parse::<f64>().ok(),
+                            "hidden" => cm.hidden = v == "1" || v == "true",
+                            "outlineLevel" => cm.outline_level = v.parse().unwrap_or(0),
+                            "collapsed" => cm.collapsed = v == "1" || v == "true",
+                            "style" => cm.style_idx = v.parse().ok(),
+                            _ => {}
+                        }
+                    }
+                    if min_c >= 1 && max_c >= min_c && (max_c - min_c) <= 16_384 {
+                        for c in min_c..=max_c {
+                            layout.cols.insert(c - 1, cm.clone());
+                        }
+                    }
+                }
                 "c" if in_row => {
                     let mut parsed_col = None;
                     for i in 0..scratch.attr_count() {
@@ -389,16 +547,35 @@ pub fn stream_worksheet_from_reader<R: BufRead>(
                     fallback_col = parsed_col.unwrap_or(fallback_col) + 1;
                 }
                 "pane" => {
+                    let mut frozen = false;
+                    let mut x_split = 0u32;
+                    let mut y_split = 0u32;
                     for i in 0..scratch.attr_count() {
-                        if scratch.attr_name(i) == "state"
-                            && scratch.attr_raw_value(i).contains("frozen")
-                        {
-                            meta.has_freeze_panes = true;
-                            break;
+                        match scratch.attr_name(i) {
+                            "state" if scratch.attr_raw_value(i).contains("frozen") => frozen = true,
+                            "xSplit" => x_split = scratch.attr_raw_value(i).parse::<f64>().unwrap_or(0.0) as u32,
+                            "ySplit" => y_split = scratch.attr_raw_value(i).parse::<f64>().unwrap_or(0.0) as u32,
+                            _ => {}
+                        }
+                    }
+                    if frozen {
+                        meta.has_freeze_panes = true;
+                        layout.freeze_pane = Some(FreezePane {
+                            frozen_rows: y_split,
+                            frozen_cols: x_split,
+                        });
+                    }
+                }
+                "mergeCell" => {
+                    meta.merge_count += 1;
+                    for i in 0..scratch.attr_count() {
+                        if scratch.attr_name(i) == "ref" {
+                            if let Some(mr) = MergeRange::parse_a1(scratch.attr_raw_value(i)) {
+                                layout.merges.push(mr);
+                            }
                         }
                     }
                 }
-                "mergeCell" => meta.merge_count += 1,
                 "conditionalFormatting" => meta.has_conditional_formatting = true,
                 "dataValidation" => meta.has_data_validation = true,
                 "autoFilter" => meta.has_auto_filter = true,
@@ -495,6 +672,7 @@ pub fn stream_worksheet_from_reader<R: BufRead>(
                     } else {
                         base_val
                     };
+                    layout.record_occupied(cur_row_num, cur_col_num);
                     chunk_cells.push(StreamedCell::from_typed(
                         cur_row_num,
                         cur_col_num,
@@ -533,7 +711,27 @@ pub fn stream_worksheet_from_reader<R: BufRead>(
         });
     }
 
-    Ok((total_rows, meta))
+    Ok((total_rows, meta, layout))
+}
+
+/// Backward-compatible streaming worksheet parser returning `(total_rows, trailing_meta)`.
+pub fn stream_worksheet_from_reader<R: BufRead>(
+    reader: R,
+    shared_strings: &[Arc<str>],
+    first_chunk_rows: usize,
+    chunk_rows: usize,
+    cancel: &CancellationToken,
+    on_chunk: impl FnMut(RowChunk),
+) -> Result<(usize, WorksheetTrailingMeta), GearSpreadsheetError> {
+    let (rows, meta, _layout) = stream_worksheet_from_reader_with_layout(
+        reader,
+        shared_strings,
+        first_chunk_rows,
+        chunk_rows,
+        cancel,
+        on_chunk,
+    )?;
+    Ok((rows, meta))
 }
 
 /// Per-worksheet slot with indexed sparse storage + authoritative mutation overlay.
@@ -551,6 +749,7 @@ pub struct WorksheetSlot {
     pub metadata_complete: bool,
     pub load_generation: u64,
     pub trailing_meta: WorksheetTrailingMeta,
+    pub layout_meta: WorksheetLayoutMeta,
     /// True indexed sparse cell storage + authoritative mutation overlay!
     pub store: IndexedCellStore,
     pub change_set: WorksheetChangeSet,
@@ -642,11 +841,15 @@ pub struct GearWorkbook {
     package: RwLock<PackageReader>,
     shared_strings_part: Option<String>,
     shared_strings: Mutex<Option<Arc<Vec<Arc<str>>>>>,
+    styles_part: Option<String>,
+    styles: Mutex<Option<Arc<StyleRegistry>>>,
+    date_1904: bool,
     slots: RwLock<Vec<WorksheetSlot>>,
     active_sheet: Mutex<usize>,
     /// Per-worksheet cancellation tokens (NEVER one global token that cancels unrelated dependencies!).
     sheet_cancels: Mutex<HashMap<u32, CancellationToken>>,
     undo_stack: Mutex<UndoRedoStack>,
+    tx_undo_stack: Mutex<TransactionUndoStack>,
     save_lock: Mutex<()>,
     save_state: Mutex<SaveState>,
     revision: DocumentRevisionGuard,
@@ -667,11 +870,14 @@ impl GearWorkbook {
 
         let mut rel_targets: HashMap<String, String> = HashMap::new();
         let mut shared_strings_part: Option<String> = None;
+        let mut styles_part: Option<String> = None;
         if let Ok(rels) = read_relationships(&package, &wb_part) {
             for r in rels {
                 if let Some(target) = r.resolve_target(&wb_part) {
                     if r.rel_type.ends_with("/sharedStrings") {
                         shared_strings_part = Some(target.clone());
+                    } else if r.rel_type.ends_with("/styles") {
+                        styles_part = Some(target.clone());
                     }
                     rel_targets.insert(r.id, target);
                 }
@@ -680,6 +886,9 @@ impl GearWorkbook {
         if shared_strings_part.is_none() && package.contains("xl/sharedStrings.xml") {
             shared_strings_part = Some("xl/sharedStrings.xml".to_string());
         }
+        if styles_part.is_none() && package.contains("xl/styles.xml") {
+            styles_part = Some("xl/styles.xml".to_string());
+        }
 
         // Parse workbook.xml using GearOOXML 1.1 zero-alloc streaming reader (zero roxmltree dep!).
         let wb_stream = package.open_entry_stream(&wb_part)?;
@@ -687,6 +896,7 @@ impl GearWorkbook {
         let mut scratch = XmlScratch::new();
         let mut val_buf = String::with_capacity(64);
         let mut active_tab = 0usize;
+        let mut date_1904 = false;
         let mut slots = Vec::new();
         let mut idx = 0usize;
 
@@ -697,6 +907,14 @@ impl GearWorkbook {
                     if ns.is_spreadsheetml() || ns == NamespaceId::NONE =>
                 {
                     match scratch.local_name() {
+                        "workbookPr" => {
+                            for i in 0..scratch.attr_count() {
+                                if scratch.attr_name(i) == "date1904" {
+                                    let v = scratch.attr_raw_value(i);
+                                    date_1904 = v == "1" || v.eq_ignore_ascii_case("true");
+                                }
+                            }
+                        }
                         "workbookView" => {
                             for i in 0..scratch.attr_count() {
                                 if scratch.attr_name(i) == "activeTab" {
@@ -753,6 +971,7 @@ impl GearWorkbook {
                                 metadata_complete: false,
                                 load_generation: 0,
                                 trailing_meta: WorksheetTrailingMeta::default(),
+                                layout_meta: WorksheetLayoutMeta::default(),
                                 store: IndexedCellStore::new(),
                                 change_set: WorksheetChangeSet::new(),
                                 row_count: 0,
@@ -776,10 +995,14 @@ impl GearWorkbook {
             package: RwLock::new(package),
             shared_strings_part,
             shared_strings: Mutex::new(None),
+            styles_part,
+            styles: Mutex::new(None),
+            date_1904,
             slots: RwLock::new(slots),
             active_sheet: Mutex::new(active_tab),
             sheet_cancels: Mutex::new(HashMap::new()),
             undo_stack: Mutex::new(UndoRedoStack::new()),
+            tx_undo_stack: Mutex::new(TransactionUndoStack::new()),
             save_lock: Mutex::new(()),
             save_state: Mutex::new(SaveState::Idle),
             revision: DocumentRevisionGuard::new(1),
@@ -791,11 +1014,14 @@ impl GearWorkbook {
         })
     }
 
-    /// Fast O(entries) capability check before any eager archive read (for `read_file.rs` routing).
+    /// Hardened O(entries) capability gate before any eager archive read (for `read_file.rs` routing).
     pub fn probe_native_capability(&self) -> WorkbookCapability {
         let pkg = self.package.read().unwrap();
         let entries = pkg.entries();
         let has_vba = entries.iter().any(|e| e.name.ends_with("vbaProject.bin"));
+        let has_digital_signatures = entries
+            .iter()
+            .any(|e| e.name.starts_with("_xmlsignatures/"));
         let has_drawings_or_charts = entries.iter().any(|e| {
             e.name.starts_with("xl/charts/") || e.name.starts_with("xl/drawings/")
         });
@@ -807,6 +1033,11 @@ impl GearWorkbook {
 
         let (eligible, reason) = if sheet_count == 0 {
             (false, "Workbook has zero worksheets".to_string())
+        } else if has_digital_signatures {
+            (
+                false,
+                "Contains XML Digital Signatures (legacy signature-aware path required)".to_string(),
+            )
         } else if has_pivot_tables {
             (
                 false,
@@ -833,11 +1064,106 @@ impl GearWorkbook {
             eligible_for_native: eligible,
             sheet_count,
             has_vba,
+            has_digital_signatures,
             has_drawings_or_charts,
             has_pivot_tables,
             has_external_links,
             reason,
         }
+    }
+
+    pub fn is_date_1904(&self) -> bool {
+        self.date_1904
+    }
+
+    /// Lazily parses `styles.xml` (resolved via workbook relationships) into [`StyleRegistry`].
+    pub fn styles(&self) -> Arc<StyleRegistry> {
+        let mut guard = self.styles.lock().unwrap();
+        if let Some(ref existing) = *guard {
+            return Arc::clone(existing);
+        }
+        let reg = if let Some(ref sp) = self.styles_part {
+            let pkg = self.package.read().unwrap().clone();
+            pkg.open_entry_stream(sp)
+                .ok()
+                .and_then(|s| StyleRegistry::parse_from_reader(s).ok())
+                .unwrap_or_default()
+        } else {
+            StyleRegistry::new()
+        };
+        let arc = Arc::new(reg);
+        *guard = Some(Arc::clone(&arc));
+        arc
+    }
+
+    /// Formats a cell's display text using its `style_idx` number format while preserving
+    /// underlying raw/typed values (e.g. `0.15` with `0%` -> `"15%"`, leading-zero text untouched).
+    pub fn format_cell_display(&self, cell: &StreamedCell) -> String {
+        match &cell.typed {
+            CellValue::Number { value, .. } => {
+                let styles = self.styles();
+                if let Some(code) = styles.num_fmt_code_for_xf(cell.style_idx) {
+                    format_number(*value, code, self.date_1904)
+                } else {
+                    cell.raw_value.clone()
+                }
+            }
+            CellValue::DateSerial { serial, is_1904 } => {
+                let styles = self.styles();
+                let code = styles
+                    .num_fmt_code_for_xf(cell.style_idx)
+                    .unwrap_or("yyyy-mm-dd");
+                format_number(*serial, code, *is_1904)
+            }
+            CellValue::Formula { cached, .. } => {
+                if let CellValue::Number { value, .. } = cached.as_ref() {
+                    let styles = self.styles();
+                    if let Some(code) = styles.num_fmt_code_for_xf(cell.style_idx) {
+                        return format_number(*value, code, self.date_1904);
+                    }
+                }
+                cached.display_text()
+            }
+            _ => cell.typed.display_text(),
+        }
+    }
+
+    /// Returns the sparse layout metadata (row heights, col widths, merges, freeze panes, max coords).
+    pub fn sheet_layout_meta(&self, index: usize) -> Option<WorksheetLayoutMeta> {
+        self.slots
+            .read()
+            .unwrap()
+            .get(index)
+            .map(|s| s.layout_meta.clone())
+    }
+
+    /// True maximum occupied row coordinate (0-based) — fixes sparse sheet truncation bug (§16)!
+    pub fn max_occupied_row(&self, index: usize) -> Option<u32> {
+        let slots = self.slots.read().unwrap();
+        let s = slots.get(index)?;
+        let from_layout = s.layout_meta.max_occupied_row;
+        let from_chunks = s.store.max_loaded_row();
+        let from_overlay = s.store.overlay.keys().next_back().map(|&(r, _)| r);
+        [from_layout, from_chunks, from_overlay]
+            .into_iter()
+            .flatten()
+            .max()
+    }
+
+    /// Column + row bounded viewport query (`O(log C + viewport_cells)`).
+    pub fn query_viewport(
+        &self,
+        sheet_index: usize,
+        first_row: u32,
+        last_row: u32,
+        first_col: u32,
+        last_col: u32,
+    ) -> Vec<StreamedCell> {
+        let slots = self.slots.read().unwrap();
+        slots
+            .get(sheet_index)
+            .map(|s| s.store.query_viewport(first_row, last_row, first_col, last_col))
+            .unwrap_or_default()
     }
 
     pub fn source_path(&self) -> PathBuf {
@@ -1138,7 +1464,7 @@ impl GearWorkbook {
         let mut total_cells = 0usize;
         let mut chunk_idx = 0usize;
 
-        let parse_res = stream_worksheet_from_reader(
+        let parse_res = stream_worksheet_from_reader_with_layout(
             stream,
             &shared,
             256,
@@ -1190,8 +1516,8 @@ impl GearWorkbook {
             },
         );
 
-        let (total_rows, trailing_meta) = match parse_res {
-            Ok(pair) => pair,
+        let (total_rows, trailing_meta, layout_meta) = match parse_res {
+            Ok(triple) => triple,
             Err(e) => {
                 let mut slots = self.slots.write().unwrap();
                 if let Some(s) = slots.get_mut(index) {
@@ -1220,6 +1546,7 @@ impl GearWorkbook {
             }
             s.row_count = total_rows;
             s.trailing_meta = trailing_meta.clone();
+            s.layout_meta = layout_meta;
             s.metadata_complete = true;
             s.resident = true;
             s.loading = LoadingState::Ready;
@@ -1450,6 +1777,246 @@ impl GearWorkbook {
             None => return Ok(false),
         };
         self.apply_cell_patch_internal(step.sheet_index, step.after_patch, false)?;
+        Ok(true)
+    }
+
+    /// Executes an authoritative [`GearCommand`] as a single atomic batch transaction (e.g.
+    /// `BatchSetCells` or `ClearRange` of 10,000 cells produces ONE `UndoTransaction`!).
+    pub fn execute_command(&self, cmd: GearCommand) -> Result<usize, GearSpreadsheetError> {
+        if self.closed.load(Ordering::Acquire) {
+            return Err(GearSpreadsheetError::WorkbookClosed);
+        }
+        match cmd {
+            GearCommand::SetCellValue {
+                sheet_index,
+                row,
+                col,
+                value,
+                style_override,
+            } => {
+                let before = self.get_cell(sheet_index, row, col);
+                let patch = CellPatch {
+                    row,
+                    col,
+                    value,
+                    style_override,
+                };
+                self.apply_cell_patch_internal(sheet_index, patch.clone(), false)?;
+                self.tx_undo_stack.lock().unwrap().push(UndoTransaction {
+                    label: "SetCellValue".to_string(),
+                    items: vec![CellUndoItem {
+                        sheet_index,
+                        row,
+                        col,
+                        before,
+                        after_patch: patch,
+                    }],
+                });
+                Ok(1)
+            }
+            GearCommand::ClearCell {
+                sheet_index,
+                row,
+                col,
+            } => self.execute_command(GearCommand::SetCellValue {
+                sheet_index,
+                row,
+                col,
+                value: CellPatchValue::Clear,
+                style_override: None,
+            }),
+            GearCommand::ClearRange {
+                sheet_index,
+                r0,
+                c0,
+                r1,
+                c1,
+            } => {
+                let existing = self.query_viewport(sheet_index, r0, r1, c0, c1);
+                let mut items = Vec::with_capacity(existing.len());
+                for cell in existing {
+                    let patch = CellPatch {
+                        row: cell.row,
+                        col: cell.col,
+                        value: CellPatchValue::Clear,
+                        style_override: None,
+                    };
+                    self.apply_cell_patch_internal(sheet_index, patch.clone(), false)?;
+                    items.push(CellUndoItem {
+                        sheet_index,
+                        row: cell.row,
+                        col: cell.col,
+                        before: Some(cell),
+                        after_patch: patch,
+                    });
+                }
+                let count = items.len();
+                self.tx_undo_stack.lock().unwrap().push(UndoTransaction {
+                    label: format!("ClearRange({count})"),
+                    items,
+                });
+                Ok(count)
+            }
+            GearCommand::BatchSetCells {
+                sheet_index,
+                patches,
+            } => {
+                let mut items = Vec::with_capacity(patches.len());
+                for patch in patches {
+                    let before = self.get_cell(sheet_index, patch.row, patch.col);
+                    self.apply_cell_patch_internal(sheet_index, patch.clone(), false)?;
+                    items.push(CellUndoItem {
+                        sheet_index,
+                        row: patch.row,
+                        col: patch.col,
+                        before,
+                        after_patch: patch,
+                    });
+                }
+                let count = items.len();
+                self.tx_undo_stack.lock().unwrap().push(UndoTransaction {
+                    label: format!("BatchSetCells({count})"),
+                    items,
+                });
+                Ok(count)
+            }
+            GearCommand::SetCellStyle {
+                sheet_index,
+                row,
+                col,
+                style_idx,
+            } => {
+                let prev = self.get_cell(sheet_index, row, col);
+                let val = prev
+                    .as_ref()
+                    .map(|c| Self::cell_to_patch_value(&c.typed))
+                    .unwrap_or(CellPatchValue::InlineString(String::new()));
+                self.execute_command(GearCommand::SetCellValue {
+                    sheet_index,
+                    row,
+                    col,
+                    value: val,
+                    style_override: Some(style_idx),
+                })
+            }
+            GearCommand::SetRowHeight {
+                sheet_index,
+                row,
+                height_pt,
+            } => {
+                let mut slots = self.slots.write().unwrap();
+                let s = slots
+                    .get_mut(sheet_index)
+                    .ok_or(GearSpreadsheetError::SheetOutOfRange(sheet_index))?;
+                s.layout_meta.rows.entry(row).or_default().height_pt = Some(height_pt);
+                Ok(1)
+            }
+            GearCommand::SetColumnWidth {
+                sheet_index,
+                col,
+                width_chars,
+            } => {
+                let mut slots = self.slots.write().unwrap();
+                let s = slots
+                    .get_mut(sheet_index)
+                    .ok_or(GearSpreadsheetError::SheetOutOfRange(sheet_index))?;
+                s.layout_meta.cols.entry(col).or_default().width_chars = Some(width_chars);
+                Ok(1)
+            }
+            GearCommand::HideRows {
+                sheet_index,
+                rows,
+                hidden,
+            } => {
+                let mut slots = self.slots.write().unwrap();
+                let s = slots
+                    .get_mut(sheet_index)
+                    .ok_or(GearSpreadsheetError::SheetOutOfRange(sheet_index))?;
+                let n = rows.len();
+                for r in rows {
+                    s.layout_meta.rows.entry(r).or_default().hidden = hidden;
+                }
+                Ok(n)
+            }
+            GearCommand::HideColumns {
+                sheet_index,
+                cols,
+                hidden,
+            } => {
+                let mut slots = self.slots.write().unwrap();
+                let s = slots
+                    .get_mut(sheet_index)
+                    .ok_or(GearSpreadsheetError::SheetOutOfRange(sheet_index))?;
+                let n = cols.len();
+                for c in cols {
+                    s.layout_meta.cols.entry(c).or_default().hidden = hidden;
+                }
+                Ok(n)
+            }
+        }
+    }
+
+    fn cell_to_patch_value(typed: &CellValue) -> CellPatchValue {
+        match typed {
+            CellValue::Blank => CellPatchValue::Clear,
+            CellValue::EmptyString => CellPatchValue::InlineString(String::new()),
+            CellValue::Text(s) | CellValue::RichText(s) => CellPatchValue::InlineString(s.to_string()),
+            CellValue::SharedString { index, .. } => CellPatchValue::SharedStringIndex(*index),
+            CellValue::Number { value, raw } => CellPatchValue::Numeric(
+                raw.as_ref()
+                    .map(|r| r.to_string())
+                    .unwrap_or_else(|| value.to_string()),
+            ),
+            CellValue::Boolean(b) => CellPatchValue::Boolean(*b),
+            CellValue::Error(e) => CellPatchValue::Error(e.as_str().to_string()),
+            CellValue::DateSerial { serial, .. } => CellPatchValue::Numeric(serial.to_string()),
+            CellValue::Formula { expr, cached, .. } => CellPatchValue::Formula {
+                formula: expr.to_string(),
+                cached_value: if cached.is_blank() {
+                    None
+                } else {
+                    Some(cached.display_text())
+                },
+                cached_is_string: cached.is_string_like(),
+            },
+        }
+    }
+
+    /// Reverts an entire atomic batch transaction in one step (revision-safe!).
+    pub fn undo_transaction(&self) -> Result<bool, GearSpreadsheetError> {
+        let tx = match self.tx_undo_stack.lock().unwrap().pop_undo() {
+            Some(t) => t,
+            None => return Ok(false),
+        };
+        for item in tx.items.into_iter().rev() {
+            let patch = match item.before {
+                None => CellPatch {
+                    row: item.row,
+                    col: item.col,
+                    value: CellPatchValue::Clear,
+                    style_override: None,
+                },
+                Some(prev) => CellPatch {
+                    row: item.row,
+                    col: item.col,
+                    value: Self::cell_to_patch_value(&prev.typed),
+                    style_override: Some(prev.style_idx),
+                },
+            };
+            self.apply_cell_patch_internal(item.sheet_index, patch, false)?;
+        }
+        Ok(true)
+    }
+
+    /// Re-applies an entire atomic batch transaction in one step (revision-safe!).
+    pub fn redo_transaction(&self) -> Result<bool, GearSpreadsheetError> {
+        let tx = match self.tx_undo_stack.lock().unwrap().pop_redo() {
+            Some(t) => t,
+            None => return Ok(false),
+        };
+        for item in tx.items {
+            self.apply_cell_patch_internal(item.sheet_index, item.after_patch, false)?;
+        }
         Ok(true)
     }
 

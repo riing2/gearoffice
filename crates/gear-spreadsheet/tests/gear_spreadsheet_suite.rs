@@ -358,3 +358,92 @@ fn indexed_cell_store_benchmark_and_incremental_memory_eviction() {
 
     let _ = std::fs::remove_file(&path);
 }
+
+#[test]
+fn gearspreadsheet_1_1_styles_numfmt_sparse_max_row_and_batch_undo_transaction() {
+    use gear_spreadsheet::{
+        CellPatch, CellPatchValue, GearCommand, StyleRegistry, excel_serial_to_ymd_hms,
+        format_number,
+    };
+
+    // 1. StyleRegistry + NumberFormat fidelity (0.15 -> "15%", 1900 serial 60 = Feb 29, 1900)
+    let styles_xml = r###"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <numFmts count="1"><numFmt numFmtId="164" formatCode="#,##0.00 &quot;VND&quot;"/></numFmts>
+  <fonts count="2">
+    <font><sz val="11"/><name val="Calibri"/></font>
+    <font><b/><sz val="13"/><color rgb="FF1F4E79"/><name val="Times New Roman"/></font>
+  </fonts>
+  <fills count="2">
+    <fill><patternFill patternType="none"/></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFFFF2CC"/></patternFill></fill>
+  </fills>
+  <borders count="1"><border/></borders>
+  <cellXfs count="3">
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="0"/>
+    <xf numFmtId="9" fontId="1" fillId="1" borderId="0" applyNumberFormat="1" applyFont="1" applyFill="1"/>
+    <xf numFmtId="164" fontId="0" fillId="0" borderId="0" applyNumberFormat="1"/>
+  </cellXfs>
+</styleSheet>"###;
+    let reg = StyleRegistry::parse_from_reader(styles_xml.as_bytes()).unwrap();
+    assert_eq!(reg.fonts.len(), 2);
+    assert!(reg.font_for_xf(1).unwrap().bold);
+    assert_eq!(reg.num_fmt_code_for_xf(1), Some("0%"));
+    assert_eq!(format_number(0.15, "0%", false), "15%");
+    assert_eq!(format_number(1250000.5, r###"#,##0.00 "VND""###, false), "1,250,000.50 VND");
+    assert_eq!(excel_serial_to_ymd_hms(60.0, false), (1900, 2, 29, 0, 0, 0));
+
+    // 2. Sparse worksheet (A1 and A500000 only): max_occupied_row MUST be 499_999 (NOT row_count=2!)
+    let sparse_xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <sheetViews><sheetView showGridLines="1"><pane ySplit="1" xSplit="2" state="frozen"/></sheetView></sheetViews>
+  <cols><col min="1" max="1" width="24.5"/></cols>
+  <sheetData>
+    <row r="1" ht="28"><c r="A1" t="inlineStr"><is><t>Top</t></is></c></row>
+    <row r="500000"><c r="A500000" t="inlineStr"><is><t>FarBottom</t></is></c></row>
+  </sheetData>
+  <mergeCells count="1"><mergeCell ref="A1:C1"/></mergeCells>
+</worksheet>"#
+        .to_string();
+
+    let path = tmp_path("sparse_fidelity.xlsx");
+    let _ = std::fs::remove_file(&path);
+    std::fs::write(&path, build_multi_sheet_xlsx(&[("Sparse", sparse_xml)])).unwrap();
+
+    let wb = GearWorkbook::open(&path, 32 * 1024 * 1024).unwrap();
+    wb.activate_sheet(0).unwrap();
+    assert_eq!(wb.max_occupied_row(0), Some(499_999));
+    let meta = wb.sheet_layout_meta(0).unwrap();
+    assert_eq!(meta.row_height_pt(0), 28.0);
+    assert_eq!(meta.col_width_chars(0), 24.5);
+    assert_eq!(meta.merges.len(), 1);
+    assert!(meta.covered_by_merge(0, 1).is_some());
+    assert_eq!(meta.freeze_pane.unwrap().frozen_rows, 1);
+    assert_eq!(meta.freeze_pane.unwrap().frozen_cols, 2);
+    assert_eq!(wb.get_cell(0, 499_999, 0).unwrap().raw_value, "FarBottom");
+
+    // 3. Atomic Batch Command Transaction: 500 edits -> ONE undo_transaction reverts ALL 500!
+    let patches: Vec<CellPatch> = (0..500u32)
+        .map(|i| CellPatch {
+            row: i,
+            col: 2,
+            value: CellPatchValue::Numeric((i * 2).to_string()),
+            style_override: None,
+        })
+        .collect();
+    assert_eq!(
+        wb.execute_command(GearCommand::BatchSetCells {
+            sheet_index: 0,
+            patches,
+        })
+        .unwrap(),
+        500
+    );
+    assert_eq!(wb.get_cell(0, 499, 2).unwrap().raw_value, "998");
+    assert!(wb.undo_transaction().unwrap());
+    assert!(wb.get_cell(0, 499, 2).is_none());
+    assert!(wb.redo_transaction().unwrap());
+    assert_eq!(wb.get_cell(0, 499, 2).unwrap().raw_value, "998");
+
+    let _ = std::fs::remove_file(&path);
+}

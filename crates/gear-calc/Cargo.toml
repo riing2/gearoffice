@@ -1,0 +1,12 @@
+# Copyright (c) 2026 GearOffice Contributors (2Gear).
+# Internal independent crate — license to be finalized by the project owner.
+
+[package]
+name = "gear-calc"
+description = "Independent native Excel-compatible calculation engine for GearOffice: formula lexer, recursive-descent AST parser, Excel coercion rules, extensible function registry, range-aware dependency graph, circular reference detection, and incremental recalculation."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+gear-core.workspace = true
