@@ -2991,6 +2991,32 @@ impl SlideEditor {
             return false;
         }
 
+        let max_r0 = max_pop_row.saturating_sub(crate::native_sheet::NATIVE_VIEWPORT_WINDOW_ROWS - 1);
+        let target_r0 = if needs_v {
+            vis_top_row.saturating_sub(128).min(max_r0)
+        } else {
+            0
+        };
+        let target_r1 = target_r0
+            .saturating_add(crate::native_sheet::NATIVE_VIEWPORT_WINDOW_ROWS - 1)
+            .min(max_pop_row.max(target_r0));
+
+        let max_c0 = max_pop_col.saturating_sub(crate::native_sheet::NATIVE_VIEWPORT_WINDOW_COLS - 1);
+        let target_c0 = if needs_h {
+            vis_left_col.saturating_sub(16).min(max_c0)
+        } else {
+            0
+        };
+        let target_c1 = target_c0
+            .saturating_add(crate::native_sheet::NATIVE_VIEWPORT_WINDOW_COLS - 1)
+            .min(max_pop_col.max(target_c0));
+
+        // No-op guard: if the target window matches the already projected window, do NOT rebuild
+        // the Sheet or trigger another frame refresh (prevents per-frame scroll lock!).
+        if (target_r0, target_r1, target_c0, target_c1) == (win_r0, win_r1, win_c0, win_c1) {
+            return false;
+        }
+
         // Flush any user edits in the outgoing viewport window BEFORE swapping (§3 & §4)!
         // NEVER ignore flush errors: abort viewport swap and report error so ZERO edits are lost!
         if let Some(slide) = self.document.presentation().slide(self.current_slide) {
@@ -3015,24 +3041,6 @@ impl SlideEditor {
             }
         }
 
-        let target_r0 = if needs_v {
-            vis_top_row.saturating_sub(128).min(max_pop_row)
-        } else {
-            0
-        };
-        let target_r1 = target_r0
-            .saturating_add(crate::native_sheet::NATIVE_VIEWPORT_WINDOW_ROWS - 1)
-            .min(max_pop_row.max(target_r0));
-
-        let target_c0 = if needs_h {
-            vis_left_col.saturating_sub(16).min(max_pop_col)
-        } else {
-            0
-        };
-        let target_c1 = target_c0
-            .saturating_add(crate::native_sheet::NATIVE_VIEWPORT_WINDOW_COLS - 1)
-            .min(max_pop_col.max(target_c0));
-
         match crate::native_sheet::refresh_native_viewport_window(
             &session,
             sheet_idx,
@@ -3052,8 +3060,9 @@ impl SlideEditor {
                         applied_win.2,
                         applied_win.3,
                     );
-                    // Preserve exact scroll offset so GPUI never jumps back to top!
-                    self.workspace_scroll.set_offset(cur_scroll);
+                    // Logical `shape.frame` is invariant across viewport swaps, so NEVER overwrite
+                    // `workspace_scroll.set_offset(cur_scroll)` here — doing so fights active
+                    // scrollbar drags, wheel deltas, and smooth-scroll ticks!
                     cx.notify();
                     return true;
                 }
@@ -4755,9 +4764,19 @@ impl SlideEditor {
             self.apply_zoom_at(Some(next_zoom), anchor, false, window, cx);
             keep_animating |= still_animating;
         } else if let Some((min_off, max_off)) = self.smooth_scroll_bounds() {
-            if let Some((next_offset, still_animating)) = self.smooth_scroll.tick(min_off, max_off) {
-                self.workspace_scroll.set_offset(next_offset);
-                keep_animating |= still_animating;
+            if self.smooth_scroll.is_animating() {
+                let actual = self.workspace_scroll.offset();
+                let expected = self.smooth_scroll.current_offset();
+                let dx = (f32::from(actual.x) - f32::from(expected.x)).abs();
+                let dy = (f32::from(actual.y) - f32::from(expected.y)).abs();
+                if dx > 2.0 || dy > 2.0 {
+                    // External scroll (scrollbar thumb drag, Home/End, Page Up/Down, Name Box)
+                    // took control — yield immediately so the spring NEVER snaps scroll back!
+                    self.smooth_scroll.cancel(actual);
+                } else if let Some((next_offset, still_animating)) = self.smooth_scroll.tick(min_off, max_off) {
+                    self.workspace_scroll.set_offset(next_offset);
+                    keep_animating |= still_animating;
+                }
             }
         }
         if self.sidebar_open {

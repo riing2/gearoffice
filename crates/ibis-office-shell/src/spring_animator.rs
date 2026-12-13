@@ -456,6 +456,11 @@ impl SmoothScrollState {
         self.x.is_animating() || self.y.is_animating()
     }
 
+    /// Last offset produced by this spring animator (used to detect external scrollbar drags).
+    pub fn current_offset(&self) -> Point<Pixels> {
+        gpui_kit::point(gpui_kit::px(self.x.value()), gpui_kit::px(self.y.value()))
+    }
+
     /// Accumulates a scroll delta onto the target scroll offset while preserving
     /// mid-flight velocity. Returns `true` if scrolling is active.
     pub fn add_delta(

@@ -34,3 +34,16 @@
 |---|---|---|---|---|---|---|---|
 | Slides, masters, layouts, themes, shapes, tables, images, speaker notes | `ibis-office-pptx` + `ibis-formats` | VERIFIED | VERIFIED | VERIFIED | VERIFIED | VERIFIED | Untouched by Excel engine migration |
 | Animations, transitions, embedded media | `ibis-office-pptx` + `ibis-formats` | VERIFIED | VERIFIED | PARTIAL | VERIFIED | VERIFIED | Preserved on round-trip |
+
+
+---
+
+## GearWriter Formats 1.0 + GearTypography 1.0 Status (2026-12-13 — Source-Only, `NOT VERIFIED`)
+
+| Capability | Engine | READ | RENDER | EDIT | SAVE | ROUNDTRIP | MS WORD INTEROP | Verification |
+|---|---|---|---|---|---|---|---|---|
+| DOCX / DOCM / DOTX / DOTM OPC Package & Relationships | `gear-writer-formats` | Implemented | Legacy fallback | Targeted changeset | Implemented (atomic) | Implemented (byte-preserving untouched parts) | Pending MS Word check | `NOT VERIFIED` (no build/test run) |
+| Word Styles (`docDefaults`, `basedOn`, Theme fonts/colors) | `gear-writer-formats` | Implemented | Legacy fallback | Partial (run/para direct) | Targeted XML | Preserved | Pending MS Word check | `NOT VERIFIED` |
+| Numbering, Settings, Headers/Footers, Notes, Comments, Bookmarks, SDTs | `gear-writer-formats` | Implemented | Legacy fallback | Preserved untouched | Byte-for-byte preserved | Preserved | Pending MS Word check | `NOT VERIFIED` |
+| DOCM VBA Payload (`vbaProject.bin`) & Digital Signature Guard | `gear-writer-formats` | Implemented | N/A | Blocked unless acknowledged (signed) | Preserved verbatim (VBA) | Preserved | Pending MS Word check | `NOT VERIFIED` |
+| Native Font Discovery, OpenType Metrics, HarfRust Shaping, Vietnamese NFC/NFD, UAX #14 Line Break | `gear-typography` | N/A | Foundation + measurement consumer | Grapheme-safe caret/delete | N/A | N/A | Pending MS Word metric diff | `NOT VERIFIED` |

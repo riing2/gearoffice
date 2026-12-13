@@ -1,0 +1,19 @@
+# Copyright (c) 2026 GearOffice Contributors (2Gear).
+# Internal independent crate — license to be finalized by the project owner.
+
+[package]
+name = "gear-writer-formats"
+description = "Independent WordprocessingML (DOCX/DOCM/DOTX/DOTM) reader and lossless targeted writer for GearOffice."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+gear-core.workspace = true
+gear-model-primitives.workspace = true
+gear-ooxml.workspace = true
+gear-writer-model.workspace = true
+
+[dev-dependencies]
+crc32fast = "1.5"
+flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }

@@ -113,3 +113,16 @@ All 9 submodules in `.gitmodules` point to `https://github.com/ibisjp/*.git`, wh
 | `crates/ibis-office-shell/icons/material/*` | **THIRD_PARTY** | `Apache-2.0` (Material Symbols / Icons) | Permissive |
 | `crates/ibis-office-shell/logo/png/*` | **UPSTREAM** | Copyright ibis inc. | Legacy upstream assets (`linux_desktop.rs` still references `ibisOffice_icon_win_48px_transparent.png`) |
 | `test/editing/*`, `test/compat/*` | **UNKNOWN / UPSTREAM** | Mixed upstream test fixtures | Not shipped in `GearOffice.exe`; keep out of release distributions |
+
+
+---
+
+## GearWriter Formats 1.0 + GearTypography 1.0 Provenance Update (2026-12-13)
+
+| Crate / Module | Classification | Direct `ibis-*` Dependencies | Third-Party Dependencies (License) | Notes |
+|---|---|---|---|---|
+| `crates/gear-writer-formats` | `INDEPENDENT` | **0** (`gear-core`, `gear-model-primitives`, `gear-ooxml`, `gear-writer-model`) | None (dev-only: `crc32fast`, `flate2` MIT/Apache-2.0) | Clean-room WordprocessingML reader & targeted lossless writer based on ECMA-376 Part 1 §17 & OPC. |
+| `crates/gear-typography` | `INDEPENDENT` | **0** (`gear-core`, `gear-model-primitives`) | `fontdb` (MIT), `ttf-parser` (MIT/Apache-2.0), `harfrust` (MIT), `unicode-segmentation` (MIT/Apache-2.0), `unicode-linebreak` (Apache-2.0), `unicode-bidi` (MIT/Apache-2.0) | Clean-room typography, font discovery, OpenType metrics, shaping, Vietnamese NFC/NFD grapheme safety, and UAX #14 line breaking. |
+| `crates/ibis-office-shell/src/native_writer.rs` | `DERIVATIVE` (shell integration) | Hosted inside AGPL `ibis-office-shell` | — | Low-risk production consumer bridging `read_file.rs` to `gear-writer-formats` and `gear-typography`. |
+
+> **Legal Notice:** `LICENSE`, `NOTICE`, and existing AGPL-3.0-only headers remain untouched. `GearOffice.exe` still links legacy `ibis-*` crates and has NOT been relicensed.

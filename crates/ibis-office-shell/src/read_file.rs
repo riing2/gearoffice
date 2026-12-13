@@ -72,6 +72,9 @@ fn read_file_unguarded(path: &std::path::Path, password: Option<&str>) -> Result
         if let Some(ods_res) = crate::native_sheet::try_open_native_ods(path) {
             return ods_res;
         }
+        // GearWriter Formats 1.0 + GearTypography 1.0 production read-only inspection hook
+        // for DOCX/DOCM/DOTX/DOTM (preserves legacy Word editor rendering & pagination untouched).
+        let _native_word_inspection = crate::native_writer::inspect_word_document_native(path);
     }
     let lazy_workbook = progressive_structure_preview(path);
     let mut data = std::fs::read(path).map_err(|e| e.to_string())?;
