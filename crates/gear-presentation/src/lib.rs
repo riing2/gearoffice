@@ -13,7 +13,10 @@ pub mod slideshow;
 #[cfg(test)]
 mod tests;
 
-pub use canvas::{SlideCanvasCommand, SlideDisplayList, render_slide_to_display_list};
+pub use canvas::{
+    SlideCanvasCommand, SlideDisplayList, apply_slideshow_animation_to_display_list,
+    render_slide_to_display_list,
+};
 pub use session::{NativePresentationSession, PresentationCommand};
 pub use shortcuts::{PptShortcutAction, PptShortcutModifiers, resolve_ppt_shortcut};
 pub use slideshow::{

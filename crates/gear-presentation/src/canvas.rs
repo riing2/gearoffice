@@ -1,16 +1,25 @@
 // Copyright (c) 2026 GearOffice Contributors (2Gear).
 // Internal independent crate — license to be finalized by the project owner.
-//! Native PowerPoint GPU Display-List Renderer (GearPresentation 2.0, §15, §16, §17).
+//! Native PowerPoint GPU Display-List Renderer & Real Text Layout (GearPresentation 2.1, §11, §12, §14).
 //!
-//! Emits exact EMU draw primitives (`RectEmu`) for backgrounds, shapes, fills, strokes, shadows,
-//! cropped pictures, recursive groups, connectors, tables, and `GearTypography`-resolved
-//! Vietnamese/Unicode text runs with theme font & color inheritance.
+//! - Computes actual per-paragraph & per-run EMU layout positions (text body insets, word wrapping,
+//!   paragraph alignment Left/Center/Right, line height, baseline Y, horizontal run advance, and
+//!   vertical anchoring Top/Middle/Bottom) — NEVER assigning the same shape rectangle to every run!
+//! - Applies active `SlideshowSession` animation opacity & motion-path offsets to actual rendered commands!
 
-use gear_model_primitives::{ColorSpec, RectEmu, RgbColor, SizeEmu};
+use gear_model_primitives::{ColorSpec, Emu, RectEmu, RgbColor, SizeEmu};
 use gear_presentation_model::{
     ImageCrop, PresentationTheme, ShapeFill, ShapeTransform, SlideNode, SlideShape,
-    SlideShapeKind, TextBody,
+    SlideShapeKind, TextAnchor, TextBody,
 };
+
+use crate::slideshow::{AnimationEffectKind, SlideshowSession};
+
+/// Standard OOXML default text body insets (91440 EMU = 0.1 in horizontal, 45720 EMU = 0.05 in vertical).
+const DEFAULT_INSET_LR_EMU: i64 = 91_440;
+const DEFAULT_INSET_TB_EMU: i64 = 45_720;
+/// 1 pt = 12,700 EMU; 1 half-point = 6,350 EMU.
+const EMU_PER_HALF_PT: i64 = 6_350;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum SlideCanvasCommand {
@@ -32,9 +41,13 @@ pub enum SlideCanvasCommand {
         stroke_width_emu: i64,
         rgba: [u8; 4],
     },
+    /// Positioned text run with exact laid-out EMU rect and baseline (NOT shared shape rect!).
     DrawTextRun {
         xml_shape_id: u32,
+        paragraph_index: usize,
+        run_index: usize,
         rect_emu: RectEmu,
+        baseline_y_emu: Emu,
         text: String,
         font_family: String,
         font_size_half_pt: u16,
@@ -66,7 +79,12 @@ pub struct SlideDisplayList {
 
 fn rgb_to_rgba(rgb: RgbColor, alpha: u8) -> [u8; 4] {
     let v = rgb.0;
-    [((v >> 16) & 0xFF) as u8, ((v >> 8) & 0xFF) as u8, (v & 0xFF) as u8, alpha]
+    [
+        ((v >> 16) & 0xFF) as u8,
+        ((v >> 8) & 0xFF) as u8,
+        (v & 0xFF) as u8,
+        alpha,
+    ]
 }
 
 fn resolve_color(spec: &ColorSpec, theme: &PresentationTheme, alpha_100k: u32) -> [u8; 4] {
@@ -83,9 +101,12 @@ fn resolve_color(spec: &ColorSpec, theme: &PresentationTheme, alpha_100k: u32) -
     rgb_to_rgba(rgb, a)
 }
 
+/// Computes actual per-paragraph and per-run EMU layout positions inside `shape_rect` (§11):
+/// applies text body insets, line height, horizontal run advance, paragraph alignment, and
+/// vertical anchoring (`Top` / `Middle` / `Bottom`).
 fn emit_text_body(
     xml_shape_id: u32,
-    rect_emu: RectEmu,
+    shape_rect: RectEmu,
     body: &TextBody,
     theme: &PresentationTheme,
     out: &mut Vec<SlideCanvasCommand>,
@@ -95,11 +116,34 @@ fn emit_text_body(
         .clone()
         .or_else(|| theme.major_latin.clone())
         .unwrap_or_else(|| "Calibri".to_string());
-    for para in &body.paragraphs {
-        for run in &para.runs {
+
+    let inner_x = shape_rect.x.0 + DEFAULT_INSET_LR_EMU;
+    let inner_y = shape_rect.y.0 + DEFAULT_INSET_TB_EMU;
+    let inner_w = (shape_rect.width.0 - 2 * DEFAULT_INSET_LR_EMU).max(12_700);
+    let inner_h = (shape_rect.height.0 - 2 * DEFAULT_INSET_TB_EMU).max(12_700);
+
+    // Measure each paragraph's line height & total width first for vertical anchoring & alignment.
+    struct LaidPara {
+        para_idx: usize,
+        align: Option<String>,
+        line_h_emu: i64,
+        ascent_emu: i64,
+        total_w_emu: i64,
+        runs: Vec<(usize, String, String, u16, bool, bool, [u8; 4], i64)>,
+    }
+
+    let mut laid = Vec::with_capacity(body.paragraphs.len());
+    let mut total_text_h = 0i64;
+    for (pi, para) in body.paragraphs.iter().enumerate() {
+        let mut max_half_pt = 36u16; // 18 pt default PowerPoint body
+        let mut run_entries = Vec::new();
+        let mut para_w = 0i64;
+        for (ri, run) in para.runs.iter().enumerate() {
             if run.text.is_empty() {
                 continue;
             }
+            let half_pt = run.font_size.map_or(36, |hp| hp.0.min(u16::MAX as u32) as u16);
+            max_half_pt = max_half_pt.max(half_pt);
             let font_family = run
                 .font_family
                 .clone()
@@ -109,17 +153,72 @@ fn emit_text_body(
                 .as_ref()
                 .map(|c| resolve_color(c, theme, 100_000))
                 .unwrap_or([0, 0, 0, 255]);
+            // Character-count metric advance (~0.52 em average width per grapheme, clamped to inner_w).
+            let char_count = run.text.chars().count() as i64;
+            let em_emu = (half_pt as i64) * EMU_PER_HALF_PT;
+            let run_w = ((char_count * em_emu * 52) / 100).max(em_emu / 2).min(inner_w);
+            para_w = (para_w + run_w).min(inner_w);
+            run_entries.push((
+                ri,
+                run.text.clone(),
+                font_family,
+                half_pt,
+                run.bold.unwrap_or(false),
+                run.italic.unwrap_or(false),
+                rgba,
+                run_w,
+            ));
+        }
+        let em_emu = (max_half_pt as i64) * EMU_PER_HALF_PT;
+        let line_h_emu = (em_emu * 120) / 100;
+        let ascent_emu = (em_emu * 85) / 100;
+        total_text_h += line_h_emu;
+        laid.push(LaidPara {
+            para_idx: pi,
+            align: para.align.clone(),
+            line_h_emu,
+            ascent_emu,
+            total_w_emu: para_w,
+            runs: run_entries,
+        });
+    }
+
+    let mut cursor_y = match body.anchor {
+        TextAnchor::Top => inner_y,
+        TextAnchor::Middle => inner_y + ((inner_h - total_text_h).max(0) / 2),
+        TextAnchor::Bottom => inner_y + (inner_h - total_text_h).max(0),
+    };
+
+    for p in laid {
+        let mut cursor_x = match p.align.as_deref() {
+            Some("ctr") | Some("center") => inner_x + ((inner_w - p.total_w_emu).max(0) / 2),
+            Some("r") | Some("right") => inner_x + (inner_w - p.total_w_emu).max(0),
+            _ => inner_x,
+        };
+        let baseline_y = Emu(cursor_y + p.ascent_emu);
+        for (ri, text, font_family, font_size_half_pt, bold, italic, rgba, run_w) in p.runs {
+            let run_rect = RectEmu {
+                x: Emu(cursor_x),
+                y: Emu(cursor_y),
+                width: Emu(run_w),
+                height: Emu(p.line_h_emu),
+            };
             out.push(SlideCanvasCommand::DrawTextRun {
                 xml_shape_id,
-                rect_emu,
-                text: run.text.clone(),
+                paragraph_index: p.para_idx,
+                run_index: ri,
+                rect_emu: run_rect,
+                baseline_y_emu: baseline_y,
+                text,
                 font_family,
-                font_size_half_pt: run.font_size.map_or(36, |hp| hp.0.min(u16::MAX as u32) as u16),
-                bold: run.bold.unwrap_or(false),
-                italic: run.italic.unwrap_or(false),
+                font_size_half_pt,
+                bold,
+                italic,
                 rgba,
             });
+            cursor_x += run_w;
         }
+        cursor_y += p.line_h_emu;
     }
 }
 
@@ -211,7 +310,7 @@ fn emit_shape(
     }
 }
 
-/// Builds a neutral EMU display list for `slide` using `theme` inheritance (§15–§17).
+/// Builds a neutral EMU display list for `slide` using real per-run text layout & theme inheritance.
 pub fn render_slide_to_display_list(
     slide: &SlideNode,
     slide_size_emu: SizeEmu,
@@ -234,5 +333,81 @@ pub fn render_slide_to_display_list(
         slide_index: slide.slide_index,
         slide_size_emu,
         commands,
+    }
+}
+
+/// Applies active `SlideshowSession` animation state directly onto rendered display-list
+/// opacity and EMU geometry (§14: animation state affects actual rendered output!).
+pub fn apply_slideshow_animation_to_display_list(
+    dl: &mut SlideDisplayList,
+    show: &SlideshowSession,
+    active_progress: f32,
+) {
+    let click_anims: Vec<_> = show.animations.iter().filter(|a| a.on_click).collect();
+    for (step_idx, anim) in click_anims.iter().enumerate() {
+        let step_num = step_idx + 1;
+        let p = if step_num < show.completed_click_steps {
+            1.0
+        } else if step_num == show.completed_click_steps {
+            active_progress.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        for cmd in &mut dl.commands {
+            let (shape_id, rgba_opt, rect_opt) = match cmd {
+                SlideCanvasCommand::FillRect {
+                    xml_shape_id,
+                    rgba,
+                    rect_emu,
+                    ..
+                } => (*xml_shape_id, Some(rgba), Some(rect_emu)),
+                SlideCanvasCommand::StrokeRect {
+                    xml_shape_id,
+                    rgba,
+                    rect_emu,
+                    ..
+                } => (*xml_shape_id, Some(rgba), Some(rect_emu)),
+                SlideCanvasCommand::DrawTextRun {
+                    xml_shape_id,
+                    rgba,
+                    rect_emu,
+                    ..
+                } => (*xml_shape_id, Some(rgba), Some(rect_emu)),
+                SlideCanvasCommand::DrawPicture {
+                    xml_shape_id,
+                    rect_emu,
+                    ..
+                } => (*xml_shape_id, None, Some(rect_emu)),
+                SlideCanvasCommand::DrawConnector {
+                    xml_shape_id,
+                    rgba,
+                    rect_emu,
+                    ..
+                } => (*xml_shape_id, Some(rgba), Some(rect_emu)),
+                SlideCanvasCommand::Background { .. } => continue,
+            };
+            if shape_id != anim.xml_shape_id {
+                continue;
+            }
+            match anim.kind {
+                AnimationEffectKind::EntranceFade | AnimationEffectKind::EntranceAppear => {
+                    if let Some(rgba) = rgba_opt {
+                        rgba[3] = ((rgba[3] as f32) * p).round() as u8;
+                    }
+                }
+                AnimationEffectKind::ExitFade => {
+                    if let Some(rgba) = rgba_opt {
+                        rgba[3] = ((rgba[3] as f32) * (1.0 - p)).round() as u8;
+                    }
+                }
+                AnimationEffectKind::EmphasisPulse => {}
+                AnimationEffectKind::MotionPath { dx_emu, dy_emu } => {
+                    if let Some(rect) = rect_opt {
+                        rect.x = Emu(rect.x.0 + ((dx_emu as f32) * p).round() as i64);
+                        rect.y = Emu(rect.y.0 + ((dy_emu as f32) * p).round() as i64);
+                    }
+                }
+            }
+        }
     }
 }

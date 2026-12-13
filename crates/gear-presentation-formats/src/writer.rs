@@ -33,11 +33,26 @@ pub enum PresentationMutation {
         xml_shape_id: u32,
         new_text: String,
     },
+    /// Run-aware rich text replacement: patches ONLY `(paragraph_index, run_index)` inside
+    /// `xml_shape_id`, preserving all sibling runs, `<a:rPr>` formatting, and hyperlinks (§3).
+    ReplaceRunText {
+        slide_part: String,
+        xml_shape_id: u32,
+        paragraph_index: usize,
+        run_index: usize,
+        new_text: String,
+    },
     /// Updates exact EMU `<a:off>` & `<a:ext>` of shape `xml_shape_id` on `slide_part`.
     UpdateShapeTransform {
         slide_part: String,
         xml_shape_id: u32,
         rect_emu: RectEmu,
+    },
+    /// Updates `rot="..."` (1/60,000th degree) on `<a:xfrm>` of `xml_shape_id` (§10).
+    UpdateShapeRotation {
+        slide_part: String,
+        xml_shape_id: u32,
+        rotation_60000ths: i32,
     },
 }
 
@@ -99,7 +114,9 @@ pub fn save_presentation_changeset_lossless(
     for (idx, m) in changeset.mutations.iter().enumerate() {
         let part = match m {
             PresentationMutation::ReplaceShapeText { slide_part, .. }
-            | PresentationMutation::UpdateShapeTransform { slide_part, .. } => slide_part.clone(),
+            | PresentationMutation::ReplaceRunText { slide_part, .. }
+            | PresentationMutation::UpdateShapeTransform { slide_part, .. }
+            | PresentationMutation::UpdateShapeRotation { slide_part, .. } => slide_part.clone(),
         };
         by_part.entry(part).or_default().push((idx, m));
     }
@@ -197,8 +214,11 @@ fn patch_slide_xml(
     ops: &[(usize, &PresentationMutation)],
     limits: gear_ooxml::SecurityLimits,
 ) -> Result<(Vec<u8>, Vec<usize>), PresentationFormatError> {
-    let mut text_ops: HashMap<u32, (usize, &str)> = HashMap::new();
-    let mut xfrm_ops: HashMap<u32, (usize, RectEmu)> = HashMap::new();
+    // Coalesce multiple mutations targeting the same (shape, para, run) / transform / rotation
+    // while recording all coalesced mutation IDs so completeness verification stays exact.
+    let mut run_text_ops: HashMap<(u32, usize, usize), (Vec<usize>, &str)> = HashMap::new();
+    let mut xfrm_ops: HashMap<u32, (Vec<usize>, RectEmu)> = HashMap::new();
+    let mut rot_ops: HashMap<u32, (Vec<usize>, i32)> = HashMap::new();
     for &(mid, m) in ops {
         match m {
             PresentationMutation::ReplaceShapeText {
@@ -206,14 +226,46 @@ fn patch_slide_xml(
                 new_text,
                 ..
             } => {
-                text_ops.insert(*xml_shape_id, (mid, new_text.as_str()));
+                let entry = run_text_ops
+                    .entry((*xml_shape_id, 0, 0))
+                    .or_insert_with(|| (Vec::new(), new_text.as_str()));
+                entry.0.push(mid);
+                entry.1 = new_text.as_str();
+            }
+            PresentationMutation::ReplaceRunText {
+                xml_shape_id,
+                paragraph_index,
+                run_index,
+                new_text,
+                ..
+            } => {
+                let entry = run_text_ops
+                    .entry((*xml_shape_id, *paragraph_index, *run_index))
+                    .or_insert_with(|| (Vec::new(), new_text.as_str()));
+                entry.0.push(mid);
+                entry.1 = new_text.as_str();
             }
             PresentationMutation::UpdateShapeTransform {
                 xml_shape_id,
                 rect_emu,
                 ..
             } => {
-                xfrm_ops.insert(*xml_shape_id, (mid, *rect_emu));
+                let entry = xfrm_ops
+                    .entry(*xml_shape_id)
+                    .or_insert_with(|| (Vec::new(), *rect_emu));
+                entry.0.push(mid);
+                entry.1 = *rect_emu;
+            }
+            PresentationMutation::UpdateShapeRotation {
+                xml_shape_id,
+                rotation_60000ths,
+                ..
+            } => {
+                let entry = rot_ops
+                    .entry(*xml_shape_id)
+                    .or_insert_with(|| (Vec::new(), *rotation_60000ths));
+                entry.0.push(mid);
+                entry.1 = *rotation_60000ths;
             }
         }
     }
@@ -221,7 +273,9 @@ fn patch_slide_xml(
     let mut reader = XmlStreamReader::with_limits(std::io::Cursor::new(xml_bytes), limits);
     let mut out = Vec::with_capacity(xml_bytes.len() + 128);
     let mut cur_shape_id: Option<u32> = None;
-    let mut text_emitted = false;
+    let mut in_tx_body = false;
+    let mut para_idx: Option<usize> = None;
+    let mut run_idx: Option<usize> = None;
     let mut in_t = false;
     let mut skip_t = false;
     let mut applied: HashSet<usize> = HashSet::new();
@@ -239,22 +293,54 @@ fn patch_slide_xml(
                 let loc = local_name_str(&qname);
                 if loc == "sp" || loc == "pic" {
                     cur_shape_id = None;
-                    text_emitted = false;
+                    in_tx_body = false;
+                    para_idx = None;
+                    run_idx = None;
                 } else if loc == "cNvPr" {
                     for a in &attrs {
                         if local_name_str(&a.name) == "id" {
                             cur_shape_id = a.value.parse::<u32>().ok();
                         }
                     }
-                } else if loc == "t" {
-                    if let Some(sid) = cur_shape_id {
-                        if let Some(&(mid, new_txt)) = text_ops.get(&sid) {
+                } else if loc == "txBody" {
+                    in_tx_body = true;
+                    para_idx = None;
+                    run_idx = None;
+                } else if in_tx_body && loc == "p" {
+                    para_idx = Some(para_idx.map_or(0, |n| n + 1));
+                    run_idx = None;
+                } else if in_tx_body && loc == "r" {
+                    run_idx = Some(run_idx.map_or(0, |n| n + 1));
+                } else if loc == "xfrm" && cur_shape_id.is_some() {
+                    if let Some((mids, rot)) = rot_ops.get(&cur_shape_id.unwrap()) {
+                        out.push(b'<');
+                        out.extend_from_slice(qname.as_bytes());
+                        for a in &attrs {
+                            if local_name_str(&a.name) != "rot" {
+                                out.push(b' ');
+                                out.extend_from_slice(a.name.as_bytes());
+                                out.extend_from_slice(b"=\"");
+                                out.extend_from_slice(escape_xml_text(&a.value).as_bytes());
+                                out.push(b'"');
+                            }
+                        }
+                        if *rot != 0 {
+                            out.extend_from_slice(format!(" rot=\"{rot}\"").as_bytes());
+                        }
+                        out.push(b'>');
+                        for &m in mids {
+                            applied.insert(m);
+                        }
+                        continue;
+                    }
+                } else if in_tx_body && loc == "t" {
+                    if let (Some(sid), Some(pi), Some(ri)) = (cur_shape_id, para_idx, run_idx) {
+                        if let Some((mids, new_txt)) = run_text_ops.get(&(sid, pi, ri)) {
                             in_t = true;
                             write_tag(&mut out, &qname, &attrs, false);
-                            if !text_emitted {
-                                out.extend_from_slice(escape_xml_text(new_txt).as_bytes());
-                                text_emitted = true;
-                                applied.insert(mid);
+                            out.extend_from_slice(escape_xml_text(new_txt).as_bytes());
+                            for &m in mids {
+                                applied.insert(m);
                             }
                             skip_t = true;
                             continue;
@@ -273,7 +359,7 @@ fn patch_slide_xml(
                     }
                     write_tag(&mut out, &qname, &attrs, true);
                 } else if (loc == "off" || loc == "ext") && cur_shape_id.is_some() {
-                    if let Some(&(mid, rect)) = xfrm_ops.get(&cur_shape_id.unwrap()) {
+                    if let Some((mids, rect)) = xfrm_ops.get(&cur_shape_id.unwrap()) {
                         out.push(b'<');
                         out.extend_from_slice(qname.as_bytes());
                         if loc == "off" {
@@ -285,7 +371,9 @@ fn patch_slide_xml(
                                 format!(" cx=\"{}\" cy=\"{}\"/>", rect.width.0, rect.height.0)
                                     .as_bytes(),
                             );
-                            applied.insert(mid);
+                            for &m in mids {
+                                applied.insert(m);
+                            }
                         }
                         continue;
                     }
@@ -301,7 +389,9 @@ fn patch_slide_xml(
             }
             XmlEvent::End { qname, .. } => {
                 let loc = local_name_str(&qname);
-                if loc == "t" && in_t {
+                if loc == "txBody" {
+                    in_tx_body = false;
+                } else if loc == "t" && in_t {
                     in_t = false;
                     skip_t = false;
                 } else if loc == "sp" || loc == "pic" {

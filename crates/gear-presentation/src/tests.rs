@@ -156,11 +156,11 @@ fn gear_presentation_2_0_progressive_100_slides_edit_undo_after_save_and_vba_pre
         SlideCanvasCommand::DrawTextRun { text, .. } if text == "Tiêu đề Tiếng Việt Slide 1"
     )));
 
-    // 3. Edit text + Move shape -> Save -> Undo AFTER Save -> dirty state accurate!
+    // 3. Edit text (A -> B) + Move + Rotate -> Save -> Undo -> Save -> Reopen (actual A!) -> Redo -> Save -> Reopen (actual B!)
     sess.execute(PresentationCommand::EditShapeText {
         slide_index: 0,
         xml_shape_id: 2,
-        new_text: "Báo cáo GearPresentation 2.0".to_string(),
+        new_text: "Báo cáo GearPresentation 2.1".to_string(),
     })
     .unwrap();
     sess.execute(PresentationCommand::MoveOrResizeShape {
@@ -174,32 +174,84 @@ fn gear_presentation_2_0_progressive_100_slides_edit_undo_after_save_and_vba_pre
         },
     })
     .unwrap();
+    sess.execute(PresentationCommand::RotateShape {
+        slide_index: 0,
+        xml_shape_id: 2,
+        rotation_60000ths: 900_000, // 15 degrees
+    })
+    .unwrap();
     assert!(sess.is_dirty());
+    // Delta history stays tiny (< 4 KiB) on a 100-slide deck — NEVER clones 100 slides!
+    assert!(
+        sess.history_memory_bytes() < 4096,
+        "delta history must stay compact, got {} bytes",
+        sess.history_memory_bytes()
+    );
 
-    let rep = sess.save_transactional(Some(&dst)).expect("save pptm");
-    assert!(rep.preserved_vba, "vbaProject.bin must be preserved byte-for-byte");
-    assert!(!sess.is_dirty(), "clean immediately after save");
+    // Save #1 -> disk has B
+    let rep1 = sess.save_transactional(Some(&dst)).expect("save 1 pptm");
+    assert!(rep1.preserved_vba, "vbaProject.bin must be preserved byte-for-byte");
+    assert!(!sess.is_dirty(), "clean immediately after save 1");
     assert!(sess.can_undo(), "Undo history MUST be preserved after Save!");
 
-    // Undo after Save marks dirty; Redo back to checkpoint marks clean!
-    assert!(sess.undo());
-    assert!(sess.is_dirty());
-    assert!(sess.redo());
+    // Undo all 3 edits AFTER Save #1 -> Save #2 -> Reopen -> MUST be actual original A on disk!
+    assert!(sess.undo()); // undo rotate
+    assert!(sess.undo()); // undo move
+    assert!(sess.undo()); // undo text (back to A!)
+    assert!(sess.is_dirty(), "Undo past saved checkpoint must mark dirty");
+    sess.save_transactional(None).expect("save 2 after undo");
     assert!(!sess.is_dirty());
 
-    // Reopen saved file and verify edited text + untouched slide 99!
-    let mut reopened = NativePresentationSession::open(&dst).expect("reopen");
-    reopened.select_slide(99).expect("lazy load slide 99");
-    let dl0 = render_slide_to_display_list(&reopened.doc.slides[0], reopened.doc.slide_size, &reopened.doc.theme);
-    let dl99 = render_slide_to_display_list(&reopened.doc.slides[99], reopened.doc.slide_size, &reopened.doc.theme);
+    let reopened_a = NativePresentationSession::open(&dst).expect("reopen after undo+save");
+    let dl_a = render_slide_to_display_list(
+        &reopened_a.doc.slides[0],
+        reopened_a.doc.slide_size,
+        &reopened_a.doc.theme,
+    );
+    assert!(
+        dl_a.commands.iter().any(|c| matches!(
+            c,
+            SlideCanvasCommand::DrawTextRun { text, .. } if text == "Tiêu đề Tiếng Việt Slide 1"
+        )),
+        "reopened PPTM after Undo+Save MUST contain actual original text A on disk!"
+    );
+
+    // Redo text edit -> Save #3 -> Reopen -> MUST be actual B on disk + slide 99 untouched!
+    assert!(sess.redo());
+    assert!(sess.is_dirty());
+    sess.save_transactional(None).expect("save 3 after redo");
+    let mut reopened_b = NativePresentationSession::open(&dst).expect("reopen after redo+save");
+    reopened_b.select_slide(99).expect("lazy load slide 99");
+    let dl0 = render_slide_to_display_list(&reopened_b.doc.slides[0], reopened_b.doc.slide_size, &reopened_b.doc.theme);
+    let dl99 = render_slide_to_display_list(&reopened_b.doc.slides[99], reopened_b.doc.slide_size, &reopened_b.doc.theme);
     assert!(dl0.commands.iter().any(|c| matches!(
         c,
-        SlideCanvasCommand::DrawTextRun { text, .. } if text == "Báo cáo GearPresentation 2.0"
+        SlideCanvasCommand::DrawTextRun { text, .. } if text == "Báo cáo GearPresentation 2.1"
     )));
     assert!(dl99.commands.iter().any(|c| matches!(
         c,
         SlideCanvasCommand::DrawTextRun { text, .. } if text == "Tiêu đề Tiếng Việt Slide 100"
     )));
+
+    // Verify Slideshow animation actually transforms rendered SlideDisplayList opacity!
+    let mut show = SlideshowSession::new(100);
+    show.start_from_first();
+    show.set_slide_animations(vec![SlideAnimationEntry {
+        xml_shape_id: 2,
+        kind: AnimationEffectKind::EntranceFade,
+        delay_ms: 0,
+        duration_ms: 400,
+        on_click: true,
+    }]);
+    let mut dl_anim = dl0.clone();
+    crate::apply_slideshow_animation_to_display_list(&mut dl_anim, &show, 0.0);
+    assert!(
+        dl_anim.commands.iter().any(|c| matches!(
+            c,
+            SlideCanvasCommand::DrawTextRun { xml_shape_id: 2, rgba, .. } if rgba[3] == 0
+        )),
+        "before entrance click, animated shape opacity must be 0"
+    );
 
     let _ = std::fs::remove_file(&src);
     let _ = std::fs::remove_file(&dst);

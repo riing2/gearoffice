@@ -18,6 +18,7 @@ use ibis_pdf::{PdfContainer, Result};
 pub mod editor;
 pub mod engine;
 pub mod font_fidelity;
+pub mod native_canvas;
 pub mod render;
 pub mod sign;
 pub mod stream_edit;
