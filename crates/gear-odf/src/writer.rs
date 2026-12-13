@@ -323,34 +323,10 @@ fn validate_staged_ods_package(tmp_ods: &Path) -> Result<(), OdfError> {
 }
 
 fn atomic_replace_from_staged(tmp_ods: &Path, dst_ods: &Path) -> Result<(), OdfError> {
-    if !dst_ods.exists() {
-        return std::fs::rename(tmp_ods, dst_ods).map_err(OdfError::Io);
-    }
-    #[cfg(windows)]
-    {
-        // Move existing destination to a unique sibling backup, rename staged file into place,
-        // and strictly check rollback error if the rename fails (NEVER silently ignore rollback!).
-        let backup = unique_sibling_tmp(dst_ods);
-        std::fs::rename(dst_ods, &backup)?;
-        match std::fs::rename(tmp_ods, dst_ods) {
-            Ok(()) => {
-                let _ = std::fs::remove_file(&backup);
-                Ok(())
-            }
-            Err(replace_err) => match std::fs::rename(&backup, dst_ods) {
-                Ok(()) => Err(OdfError::Io(replace_err)),
-                Err(rollback_err) => Err(OdfError::Package(format!(
-                    "Atomic replace failed ({replace_err}) AND rollback from backup '{}' failed ({rollback_err}); original file preserved at '{}'",
-                    backup.display(),
-                    backup.display()
-                ))),
-            },
-        }
-    }
-    #[cfg(not(windows))]
-    {
-        std::fs::rename(tmp_ods, dst_ods).map_err(OdfError::Io)
-    }
+    // True OS-level atomic replacement (`ReplaceFileW` with `REPLACEFILE_WRITE_THROUGH` on Windows
+    // NTFS, `rename` on Unix): eliminates the two-step rename crash window and preserves `dst_ods`
+    // byte-for-byte if replacement fails!
+    gear_core::atomic_write::replace_file(tmp_ods, dst_ods).map_err(OdfError::Io)
 }
 
 /// Lossless, True-Streaming, Transactional ODS Patcher (`gear-odf` 1.1).

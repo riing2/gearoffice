@@ -1120,7 +1120,22 @@ pub fn try_open_native_xlsx(path: &Path) -> Option<Result<crate::read_file::Load
         let mut slide = Slide::new(presentation.new_slide_id());
         slide.name = Some(snap.name.clone());
         slide.size = Some(EmuSize::new(1, 1));
-        let frame = EmuRect::new(0, 0, sheet.columns.iter().sum(), sheet.rows.iter().sum());
+        let max_r_logical = wb_arc.max_occupied_row(idx).unwrap_or(99) as i64;
+        let max_c_logical = wb_arc
+            .sheet_layout_meta(idx)
+            .and_then(|l| l.max_occupied_col)
+            .unwrap_or(25) as i64;
+        let frame_w = sheet
+            .columns
+            .iter()
+            .sum::<i64>()
+            .max((max_c_logical + 26) * col_w);
+        let frame_h = sheet
+            .rows
+            .iter()
+            .sum::<i64>()
+            .max((max_r_logical + 100) * row_h);
+        let frame = EmuRect::new(0, 0, frame_w, frame_h);
         let slide_id = slide.id;
         let shape = Shape {
             id: presentation.new_shape_id(),
@@ -1403,10 +1418,20 @@ pub fn flush_viewport_edits_into_native_session(
                         None => Err(format!("ODS sheet index {} out of range", e.sheet_index)),
                     };
                     if let Err(err) = apply_res {
+                        let mut rollback_failures = 0usize;
                         for &prev_sheet_idx in applied_sheets.iter().rev() {
-                            if let Some(prev_sh) = odf.sheets.get_mut(prev_sheet_idx) {
-                                let _ = prev_sh.store.undo();
+                            let undone = odf
+                                .sheets
+                                .get_mut(prev_sheet_idx)
+                                .is_some_and(|prev_sh| prev_sh.store.undo());
+                            if !undone {
+                                rollback_failures += 1;
                             }
+                        }
+                        if rollback_failures > 0 {
+                            return Err(format!(
+                                "ODS batch mutation failed ({err}) AND {rollback_failures} rollback undo step(s) failed"
+                            ));
                         }
                         return Err(err);
                     }

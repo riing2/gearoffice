@@ -61,7 +61,7 @@ fn unique_sibling_temp(parent: &Path, target: &Path) -> io::Result<PathBuf> {
 }
 
 #[cfg(windows)]
-fn replace_file(tmp: &Path, target: &Path) -> io::Result<()> {
+pub fn replace_file(tmp: &Path, target: &Path) -> io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
 
     if !target.exists() {
@@ -106,7 +106,7 @@ fn replace_file(tmp: &Path, target: &Path) -> io::Result<()> {
 }
 
 #[cfg(not(windows))]
-fn replace_file(tmp: &Path, target: &Path) -> io::Result<()> {
+pub fn replace_file(tmp: &Path, target: &Path) -> io::Result<()> {
     fs::rename(tmp, target)
 }
 

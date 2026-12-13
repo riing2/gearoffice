@@ -3740,6 +3740,35 @@ impl SlideEditor {
 
     pub fn select_slide(&mut self, slide: SlideId, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(index) = self.presentation().slide_index(slide) {
+            // Flush any pending edits on the outgoing projected native sheet BEFORE switching tabs
+            // so edits are NEVER lost across sheet switches!
+            #[cfg(not(target_family = "wasm"))]
+            if slide != self.current_slide {
+                if let Some(session) = self.native_session.clone() {
+                    if let Some(prev_idx) = self.presentation().slide_index(self.current_slide) {
+                        if let Some(prev_slide) = self.document.presentation().slide(self.current_slide) {
+                            if let Some(prev_sheet) = prev_slide.shapes.iter().find_map(|sh| {
+                                if let ibis_doc_model::ShapeKind::Sheet(s) = &sh.kind {
+                                    Some(s)
+                                } else {
+                                    None
+                                }
+                            }) {
+                                if let Err(err) = crate::native_sheet::flush_viewport_edits_into_native_session(
+                                    &session,
+                                    prev_idx,
+                                    prev_sheet,
+                                ) {
+                                    self.set_status(
+                                        format!("Failed to preserve edits before switching sheet: {err}"),
+                                        cx,
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             // P0 Async Sheet Switch (§12 / §17-18): NEVER parse worksheets synchronously on the UI thread!
             // Schedule background materialization with duplicate-task & stale-workbook guards.
             #[cfg(not(target_family = "wasm"))]
