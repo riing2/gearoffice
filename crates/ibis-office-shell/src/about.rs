@@ -15,8 +15,8 @@ use gpui_kit::*;
 use crate::i18n;
 
 /// What a derivative must show (NOTICE): the line and where the link goes.
-pub const POWERED_BY: &str = "Powered by ibisOffice";
-pub const PROJECT_URL: &str = "https://github.com/ibisjp/ibis-office";
+pub const POWERED_BY: &str = "";
+pub const PROJECT_URL: &str = "";
 
 /// The blue of the start view's links (`start_view.rs`): the 「新しいバージョンがあります。」 button.
 const UPDATE_LINK_COLOR: u32 = 0x0f6cbd;

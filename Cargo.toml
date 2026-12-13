@@ -1,37 +1,7 @@
 [workspace]
 resolver = "3"
-default-members = ["crates/gear-app"]
-members = [
-    "crates/gear-core",
-    "crates/gear-ooxml",
-    "crates/gear-odf",
-    "crates/gear-model-primitives",
-    "crates/gear-writer-model",
-    "crates/gear-writer-formats",
-    "crates/gear-typography",
-    "crates/gear-layout",
-    "crates/gear-render",
-    "crates/gear-writer",
-    "crates/gear-presentation-model",
-    "crates/gear-presentation-formats",
-    "crates/gear-presentation",
-    "crates/gear-pdf",
-    "crates/gear-pdf-ui",
-    "crates/gear-formats",
-    "crates/gear-shell",
-    "crates/gear-boost",
-    "crates/gear-app",
-    "crates/gear-spreadsheet",
-    "crates/gear-calc",
-    "crates/gear-ai",
-    "crates/gear-ai-transport",
-    "crates/gear-ai-writer",
-    "crates/gear-ai-spreadsheet",
-    "crates/gear-ai-router",
-    "crates/gear-ai-ui",
-]
-# The GPUI forks under forks/ are separate Apache-2.0 packages patched in below, not members.
-# Legacy ibis-* crates are excluded from the zero-ibis production workspace graph.
+members = ["crates/gear-core", "crates/gear-ooxml", "crates/gear-odf", "crates/gear-model-primitives", "crates/gear-writer-model", "crates/gear-writer-formats", "crates/gear-typography", "crates/gear-layout", "crates/gear-render", "crates/gear-writer", "crates/gear-presentation-model", "crates/gear-presentation-formats", "crates/gear-presentation", "crates/gear-pdf", "crates/gear-pdf-ui", "crates/gear-formats", "crates/gear-shell", "crates/gear-boost", "crates/gear-app", "crates/gear-spreadsheet", "crates/gear-calc", "crates/gear-ai", "crates/gear-ai-transport", "crates/gear-ai-writer", "crates/gear-ai-spreadsheet", "crates/gear-ai-router", "crates/gear-ai-ui", "crates/ibis-calc", "crates/ibis-m-lang", "crates/ibis-office-base", "crates/ibis-office-macros", "crates/ibis-office-render", "crates/ibis-office-shell", "crates/ibis-office-docx", "crates/ibis-office-pptx", "crates/ibis-office-xlsx", "crates/ibis-doc-model", "crates/ibis-ooxml", "crates/gpui-ios", "crates/gpui-android", "crates/j2k-rs", "crates/ibis-xps", "crates/ibis-xdw", "crates/ibis-xdw-read", "crates/ibis-ofd", "crates/ibis-office-pdf", "crates/ibis-pdf", "crates/ibis-emf", "crates/ibis-eot", "crates/ibis-imgdiff", "crates/ibis-formats", "crates/ibis-odf", "crates/ibis-jtd", "crates/ibis-office-updater", "crates/ibis-appimage", "crates/ibis-office-app", "tools/ibis-bench", "crates/ibis-doc-service", "crates/ibis-mcp", "tools/ibis-font-subsetter"]
+# The GPUI forks under forks/ are separate packages patched in below, not members.
 exclude = ["forks"]
 
 [workspace.package]
@@ -66,7 +36,29 @@ gear-ai-writer = { path = "crates/gear-ai-writer" }
 gear-ai-spreadsheet = { path = "crates/gear-ai-spreadsheet" }
 gear-ai-router = { path = "crates/gear-ai-router" }
 gear-ai-ui = { path = "crates/gear-ai-ui" }
-# gpui-kit pins the exact gpui-pre snapshot it was built against (Apache-2.0).
+ibis-calc = { path = "crates/ibis-calc" }
+ibis-m-lang = { path = "crates/ibis-m-lang" }
+ibis-office-base = { path = "crates/ibis-office-base" }
+ibis-office-macros = { path = "crates/ibis-office-macros" }
+ibis-office-render = { path = "crates/ibis-office-render" }
+ibis-office-shell = { path = "crates/ibis-office-shell" }
+ibis-office-docx = { path = "crates/ibis-office-docx" }
+ibis-office-xlsx = { path = "crates/ibis-office-xlsx" }
+ibis-office-pptx = { path = "crates/ibis-office-pptx" }
+ibis-doc-model = { path = "crates/ibis-doc-model" }
+ibis-formats = { path = "crates/ibis-formats" }
+ibis-odf = { path = "crates/ibis-odf" }
+ibis-jtd = { path = "crates/ibis-jtd" }
+ibis-doc-service = { path = "crates/ibis-doc-service" }
+ibis-mcp = { path = "crates/ibis-mcp" }
+ibis-ooxml = { path = "crates/ibis-ooxml" }
+j2k-rs = { path = "crates/j2k-rs" }
+ibis-ofd = { path = "crates/ibis-ofd" }
+ibis-xps = { path = "crates/ibis-xps" }
+ibis-xdw = { path = "crates/ibis-xdw" }
+ibis-emf = { path = "crates/ibis-emf" }
+ibis-eot = { path = "crates/ibis-eot" }
+# gpui-kit pins the exact gpui-pre snapshot it was built against.
 gpui-kit = "=0.6.6"
 
 # ibisOffice's forks of gpui-pre 0.3.6 (Apache-2.0): gpui-pre adds
@@ -132,6 +124,22 @@ opt-level = 3
 opt-level = 3
 [profile.release.package.gear-app]
 opt-level = 3
+[profile.release.package.ibis-calc]
+opt-level = 3
+[profile.release.package.ibis-pdf]
+opt-level = 3
+[profile.release.package.ibis-ooxml]
+opt-level = 3
+[profile.release.package.ibis-doc-model]
+opt-level = 3
+[profile.release.package.ibis-formats]
+opt-level = 3
+[profile.release.package.ibis-office-render]
+opt-level = 3
+[profile.release.package.ibis-emf]
+opt-level = 3
+[profile.release.package.j2k-rs]
+opt-level = 3
 [profile.release.package.flate2]
 opt-level = 3
 [profile.release.package.miniz_oxide]
@@ -149,6 +157,8 @@ opt-level = 3
 [profile.release.package.skrifa]
 opt-level = 3
 [profile.release.package.harfrust]
+opt-level = 3
+[profile.release.package.krilla]
 opt-level = 3
 [profile.release.package.resvg]
 opt-level = 3

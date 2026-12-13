@@ -5,9 +5,10 @@ edition.workspace = true
 publish = false
 description = "GearOffice — Zero-ibis Native All-in-One Office Suite (Rust + GPUI, ZERO ibis-* dependencies)"
 
-# Sole production desktop executable target (`GearOffice.exe`).
+# Experimental independent native binary target (`GearOffice-native.exe`) coexisting safely with
+# `ibis-office-app` (`GearOffice.exe`).
 [[bin]]
-name = "GearOffice"
+name = "GearOffice-native"
 path = "src/main.rs"
 
 [dependencies]
