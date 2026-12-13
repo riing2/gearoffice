@@ -87,6 +87,19 @@ pub fn edit_native_pdf_text_object(
     Ok(outcome)
 }
 
+/// Renders a single visible page on demand via GearPDF 3.0's `GearPdfNativeRenderer`
+/// with bounded LRU caching and cooperative cancellation (§3 & §4).
+#[cfg(not(target_family = "wasm"))]
+pub fn render_native_pdf_page_on_demand(
+    rt: &mut NativePdfRuntime,
+    page_index: usize,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+) -> Result<std::sync::Arc<gear_pdf::GearPdfPageDisplayList>, PdfError> {
+    let rev = rt.session.revision;
+    rt.viewer
+        .render_page_cached(&rt.session.doc, page_index, rev, cancel)
+}
+
 #[cfg(not(target_family = "wasm"))]
 pub fn save_native_pdf_changeset(
     src_path: &Path,

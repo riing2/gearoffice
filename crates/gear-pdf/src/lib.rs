@@ -11,6 +11,7 @@ pub mod error;
 pub mod limits;
 pub mod reader;
 pub mod redaction;
+pub mod render;
 pub mod text;
 pub mod writer;
 
@@ -26,6 +27,9 @@ pub use limits::{PdfSecurityLimits, PdfSourceIdentity};
 pub use reader::{PdfDocument, decode_stream};
 pub use redaction::{
     RedactionPlan, RedactionReport, RedactionTarget, apply_redaction_and_rewrite_transactional,
+};
+pub use render::{
+    GearPdfDrawOp, GearPdfNativeRenderer, GearPdfPageDisplayList, GearPdfPathSeg, GearPdfTextGlyph,
 };
 pub use text::{
     EditableTextObject, ExtractedTextRun, ToUnicodeMap, encode_replacement_text,

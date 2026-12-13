@@ -16,6 +16,6 @@ mod tests;
 pub use ocr::{LocalOcrAdapter, LocalOcrPageResult, LocalOcrPolicy};
 pub use session::{NativePdfSession, PdfEditOutcome, PdfPrivacyPolicy};
 pub use viewer::{
-    BoundedPageCache, PdfPrintPageSpec, PdfSearchHit, PdfTextSelection, PdfViewMode,
-    PdfViewerController,
+    BoundedDisplayListCache, BoundedPageCache, PdfPrintPageSpec, PdfSearchHit, PdfTextSelection,
+    PdfViewMode, PdfViewerController,
 };

@@ -8,8 +8,13 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::ops::RangeInclusive;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
-use gear_pdf::{EditableTextObject, PdfDocument, PdfOutlineItem, PdfRect, extract_editable_text_objects};
+use gear_pdf::{
+    EditableTextObject, GearPdfPageDisplayList, PdfDocument, PdfError, PdfOutlineItem, PdfRect,
+    extract_editable_text_objects,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PdfViewMode {
@@ -45,6 +50,78 @@ struct CachedPageEntry {
     revision: u64,
     text_objects: Vec<EditableTextObject>,
     estimated_bytes: usize,
+}
+
+/// Byte-budgeted LRU cache for rendered `GearPdfPageDisplayList` snapshots (GearPDF 3.0, §4).
+#[derive(Debug)]
+pub struct BoundedDisplayListCache {
+    max_bytes: usize,
+    current_bytes: usize,
+    entries: HashMap<usize, (u64, Arc<GearPdfPageDisplayList>, usize)>,
+    lru_order: VecDeque<usize>,
+}
+
+impl BoundedDisplayListCache {
+    pub fn new(max_bytes: usize) -> Self {
+        Self {
+            max_bytes: max_bytes.max(256 * 1024),
+            current_bytes: 0,
+            entries: HashMap::new(),
+            lru_order: VecDeque::new(),
+        }
+    }
+
+    pub fn current_bytes(&self) -> usize {
+        self.current_bytes
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    pub fn get(&mut self, page_index: usize, expected_revision: u64) -> Option<Arc<GearPdfPageDisplayList>> {
+        let hit = self
+            .entries
+            .get(&page_index)
+            .filter(|(rev, _, _)| *rev == expected_revision)
+            .map(|(_, dl, _)| dl.clone())?;
+        self.lru_order.retain(|&p| p != page_index);
+        self.lru_order.push_back(page_index);
+        Some(hit)
+    }
+
+    pub fn insert(&mut self, page_index: usize, revision: u64, dl: Arc<GearPdfPageDisplayList>) {
+        self.invalidate_page(page_index);
+        let est = dl.approx_memory_bytes.max(1024);
+        while self.current_bytes + est > self.max_bytes {
+            let Some(oldest) = self.lru_order.pop_front() else {
+                break;
+            };
+            if let Some((_, _, bytes)) = self.entries.remove(&oldest) {
+                self.current_bytes = self.current_bytes.saturating_sub(bytes);
+            }
+        }
+        self.current_bytes += est;
+        self.entries.insert(page_index, (revision, dl, est));
+        self.lru_order.push_back(page_index);
+    }
+
+    pub fn invalidate_page(&mut self, page_index: usize) {
+        if let Some((_, _, bytes)) = self.entries.remove(&page_index) {
+            self.current_bytes = self.current_bytes.saturating_sub(bytes);
+        }
+        self.lru_order.retain(|&p| p != page_index);
+    }
+
+    pub fn clear(&mut self) {
+        self.entries.clear();
+        self.lru_order.clear();
+        self.current_bytes = 0;
+    }
 }
 
 /// Byte-budgeted LRU cache for decoded page text objects / render artifacts (§2).
@@ -156,6 +233,8 @@ pub struct PdfViewerController {
     pub active_page_index: usize,
     pub selection: Option<PdfTextSelection>,
     pub cache: BoundedPageCache,
+    /// Bounded LRU cache for lazily rendered native `GearPdfPageDisplayList` pages (GearPDF 3.0, §4).
+    pub render_cache: BoundedDisplayListCache,
 }
 
 impl Default for PdfViewerController {
@@ -170,11 +249,29 @@ impl Default for PdfViewerController {
             active_page_index: 0,
             selection: None,
             cache: BoundedPageCache::new(32 * 1024 * 1024),
+            render_cache: BoundedDisplayListCache::new(32 * 1024 * 1024),
         }
     }
 }
 
 impl PdfViewerController {
+    /// Lazily renders and caches ONLY the requested page without altering `scroll_y_pt` (§4).
+    pub fn render_page_cached(
+        &mut self,
+        doc: &PdfDocument,
+        page_index: usize,
+        revision: u64,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<Arc<GearPdfPageDisplayList>, PdfError> {
+        if let Some(hit) = self.render_cache.get(page_index, revision) {
+            return Ok(hit);
+        }
+        let dl = Arc::new(doc.render_page_native(page_index, cancel)?);
+        if !dl.cancelled {
+            self.render_cache.insert(page_index, revision, dl.clone());
+        }
+        Ok(dl)
+    }
     pub fn set_zoom_percent(&mut self, zoom: f64) {
         self.zoom_percent = zoom.clamp(25.0, 500.0);
     }

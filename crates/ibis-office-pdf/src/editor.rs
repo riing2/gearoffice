@@ -753,6 +753,30 @@ impl FormatEditor for PdfDocument {
             return false;
         }
         let m = &keystroke.modifiers;
+        // Explicit PDF keyboard Undo / Redo (Ctrl+Z, Ctrl+Y, Ctrl+Shift+Z) routed directly to the
+        // authoritative PDF editing session so shortcuts never misfire into shell slide history!
+        if !in_field && (m.control || m.platform) && !m.alt {
+            if !m.shift && keystroke.key.eq_ignore_ascii_case("z") {
+                let changed = editor
+                    .format_state::<State>()
+                    .is_some_and(|s| s.session.lock().expect("pdf session lock").undo());
+                if changed {
+                    sync_live_pdf_from_session(editor, cx);
+                }
+                return true;
+            }
+            if (!m.shift && keystroke.key.eq_ignore_ascii_case("y"))
+                || (m.shift && keystroke.key.eq_ignore_ascii_case("z"))
+            {
+                let changed = editor
+                    .format_state::<State>()
+                    .is_some_and(|s| s.session.lock().expect("pdf session lock").redo());
+                if changed {
+                    sync_live_pdf_from_session(editor, cx);
+                }
+                return true;
+            }
+        }
         // Ctrl+P / Cmd+P always opens Print directly with the edited PDF bytes.
         if !in_field && (m.control || m.platform) && !m.alt && !m.shift && keystroke.key == "p" {
             editor.print(window, cx);

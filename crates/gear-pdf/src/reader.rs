@@ -12,6 +12,8 @@
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use flate2::read::ZlibDecoder;
 
@@ -20,6 +22,7 @@ use crate::cos::{
 };
 use crate::error::PdfError;
 use crate::limits::{PdfSecurityLimits, PdfSourceIdentity};
+use crate::render::{GearPdfNativeRenderer, GearPdfPageDisplayList};
 
 #[derive(Clone, Debug)]
 pub struct PdfDocument {
@@ -38,17 +41,29 @@ pub struct PdfDocument {
     pub metadata: PdfMetadata,
     pub pages: Vec<PdfPageIndexEntry>,
     pub capabilities: PdfCapabilityGate,
-    raw_bytes: Vec<u8>,
+    raw_bytes: Arc<[u8]>,
+    password: Option<String>,
 }
 
 impl PdfDocument {
     /// Opens a PDF progressively: parses header, xref chain, catalog, metadata, and page index
     /// WITHOUT decoding page content streams or embedded images (§4).
     pub fn open(path: &Path) -> Result<Self, PdfError> {
-        Self::open_with_limits(path, PdfSecurityLimits::default())
+        Self::open_with_password(path, None, PdfSecurityLimits::default())
     }
 
     pub fn open_with_limits(path: &Path, limits: PdfSecurityLimits) -> Result<Self, PdfError> {
+        Self::open_with_password(path, None, limits)
+    }
+
+    /// Opens a PDF with optional user password, supporting classic XRef tables, PDF 1.5+ XRef
+    /// streams, Hybrid XRef, Object Streams (`/ObjStm`), and password-protected PDFs (§2 & §3).
+    /// NEVER bypasses encryption permissions when password is missing or invalid.
+    pub fn open_with_password(
+        path: &Path,
+        password: Option<&str>,
+        limits: PdfSecurityLimits,
+    ) -> Result<Self, PdfError> {
         let source_identity = PdfSourceIdentity::capture(path)?;
         if source_identity.file_size > limits.max_file_bytes {
             return Err(PdfError::SecurityLimit(format!(
@@ -56,11 +71,11 @@ impl PdfDocument {
                 source_identity.file_size, limits.max_file_bytes
             )));
         }
-        let raw_bytes = std::fs::read(path)?;
-        if !raw_bytes.starts_with(b"%PDF-") {
+        let raw_vec = std::fs::read(path)?;
+        if !raw_vec.starts_with(b"%PDF-") {
             return Err(PdfError::Malformed("missing %PDF- header".to_string()));
         }
-        let version = raw_bytes
+        let version = raw_vec
             .iter()
             .skip(5)
             .take(8)
@@ -68,10 +83,85 @@ impl PdfDocument {
             .copied()
             .collect::<Vec<u8>>();
         let version = String::from_utf8_lossy(&version).trim().to_string();
+        let raw_bytes: Arc<[u8]> = Arc::from(raw_vec);
 
         let startxref_offset = find_startxref(&raw_bytes)?;
-        let (xref_offsets, trailer, rev_count) =
-            parse_xref_chain(&raw_bytes, startxref_offset, limits)?;
+        let classic_res = parse_xref_chain(&raw_bytes, startxref_offset, limits);
+
+        // PDF 1.5+ XRef streams, Object Streams (/ObjStm), or encrypted PDFs with valid password:
+        // handled independently via `GearPdfNativeRenderer` (hayro-syntax + hayro-interpret, Apache-2.0).
+        let (xref_offsets, trailer, rev_count) = match classic_res {
+            Ok(parsed) => parsed,
+            Err(classic_err) => {
+                let renderer = GearPdfNativeRenderer::open(raw_bytes.clone(), password).map_err(
+                    |render_err| match render_err {
+                        PdfError::Encrypted(_) => render_err,
+                        _ => classic_err,
+                    },
+                )?;
+                let mut pages = Vec::with_capacity(renderer.page_count());
+                for idx in 0..renderer.page_count() {
+                    let (w, h) = renderer.page_dimensions(idx).unwrap_or((612.0, 792.0));
+                    pages.push(PdfPageIndexEntry {
+                        page_index: idx,
+                        page_ref: ObjRef { obj_num: (idx as u32) + 1, gen_num: 0 },
+                        media_box: PdfRect {
+                            llx: 0.0,
+                            lly: 0.0,
+                            urx: w as f64,
+                            ury: h as f64,
+                        },
+                        crop_box: None,
+                        rotate_degrees: 0,
+                        content_refs: Vec::new(),
+                        has_annotations: false,
+                    });
+                }
+                let has_sigs = raw_bytes.windows(10).any(|w| w == b"/ByteRange")
+                    || raw_bytes.windows(10).any(|w| w == b"/SigFlags ");
+                let has_js = raw_bytes.windows(11).any(|w| w == b"/OpenAction")
+                    || raw_bytes.windows(11).any(|w| w == b"/JavaScript");
+                let has_acroform = raw_bytes.windows(9).any(|w| w == b"/AcroForm");
+                let is_encrypted = raw_bytes.windows(8).any(|w| w == b"/Encrypt");
+                let mut unsupported_reasons = Vec::new();
+                if has_sigs {
+                    unsupported_reasons.push("document contains digital signatures".to_string());
+                }
+                if has_js {
+                    unsupported_reasons
+                        .push("JavaScript/OpenAction detected and disabled by security policy".to_string());
+                }
+                return Ok(Self {
+                    path: path.to_path_buf(),
+                    version,
+                    source_identity,
+                    limits,
+                    xref_offsets: HashMap::new(),
+                    trailer_size: 0,
+                    root_ref: ObjRef { obj_num: 1, gen_num: 0 },
+                    pages_root_ref: None,
+                    info_ref: None,
+                    encrypt_ref: None,
+                    startxref_offset,
+                    incremental_revision_count: 1,
+                    metadata: PdfMetadata::default(),
+                    pages,
+                    capabilities: PdfCapabilityGate {
+                        native_read_supported: true,
+                        native_render_supported: true,
+                        native_edit_supported: false,
+                        native_save_supported: false,
+                        is_encrypted,
+                        has_digital_signatures: has_sigs,
+                        has_javascript_or_actions: has_js,
+                        has_acroform,
+                        unsupported_reasons,
+                    },
+                    raw_bytes,
+                    password: password.map(ToString::to_string),
+                });
+            }
+        };
 
         let trailer_size = trailer
             .dict_get("Size")
@@ -81,9 +171,62 @@ impl PdfDocument {
         let is_encrypted = trailer.dict_get("Encrypt").is_some();
         if is_encrypted {
             // Security requirement (§3): never bypass encryption without valid credentials!
-            return Err(PdfError::Encrypted(
-                "PDF is encrypted (/Encrypt present); password authentication required".to_string(),
-            ));
+            if password.is_none_or(str::is_empty) {
+                return Err(PdfError::Encrypted(
+                    "PDF is encrypted (/Encrypt present); password authentication required"
+                        .to_string(),
+                ));
+            }
+            let renderer = GearPdfNativeRenderer::open(raw_bytes.clone(), password)?;
+            let mut pages = Vec::with_capacity(renderer.page_count());
+            for idx in 0..renderer.page_count() {
+                let (w, h) = renderer.page_dimensions(idx).unwrap_or((612.0, 792.0));
+                pages.push(PdfPageIndexEntry {
+                    page_index: idx,
+                    page_ref: ObjRef { obj_num: (idx as u32) + 1, gen_num: 0 },
+                    media_box: PdfRect {
+                        llx: 0.0,
+                        lly: 0.0,
+                        urx: w as f64,
+                        ury: h as f64,
+                    },
+                    crop_box: None,
+                    rotate_degrees: 0,
+                    content_refs: Vec::new(),
+                    has_annotations: false,
+                });
+            }
+            return Ok(Self {
+                path: path.to_path_buf(),
+                version,
+                source_identity,
+                limits,
+                xref_offsets,
+                trailer_size,
+                root_ref: ObjRef { obj_num: 1, gen_num: 0 },
+                pages_root_ref: None,
+                info_ref: None,
+                encrypt_ref,
+                startxref_offset,
+                incremental_revision_count: rev_count,
+                metadata: PdfMetadata::default(),
+                pages,
+                capabilities: PdfCapabilityGate {
+                    native_read_supported: true,
+                    native_render_supported: true,
+                    native_edit_supported: false,
+                    native_save_supported: false,
+                    is_encrypted: true,
+                    has_digital_signatures: false,
+                    has_javascript_or_actions: false,
+                    has_acroform: false,
+                    unsupported_reasons: vec![
+                        "encrypted PDF opened with user password (read/render only)".to_string(),
+                    ],
+                },
+                raw_bytes,
+                password: password.map(ToString::to_string),
+            });
         }
 
         let root_ref = trailer
@@ -91,6 +234,9 @@ impl PdfDocument {
             .and_then(CosObject::as_ref)
             .ok_or_else(|| PdfError::Malformed("trailer missing /Root reference".to_string()))?;
         let info_ref = trailer.dict_get("Info").and_then(CosObject::as_ref);
+        // Honest capability gate (§3): only enable native_render_supported when GearPdfNativeRenderer
+        // actually parses the document cleanly!
+        let native_render_ok = GearPdfNativeRenderer::open(raw_bytes.clone(), password).is_ok();
 
         let mut doc = Self {
             path: path.to_path_buf(),
@@ -109,7 +255,7 @@ impl PdfDocument {
             pages: Vec::new(),
             capabilities: PdfCapabilityGate {
                 native_read_supported: true,
-                native_render_supported: false,
+                native_render_supported: native_render_ok,
                 native_edit_supported: true,
                 native_save_supported: true,
                 is_encrypted: false,
@@ -119,6 +265,7 @@ impl PdfDocument {
                 unsupported_reasons: Vec::new(),
             },
             raw_bytes,
+            password: password.map(ToString::to_string),
         };
 
         // Detect JavaScript / OpenAction / AcroForm / Digital Signatures safely without executing!
@@ -170,6 +317,22 @@ impl PdfDocument {
 
     pub fn raw_bytes(&self) -> &[u8] {
         &self.raw_bytes
+    }
+
+    /// Shared immutable source bytes (zero-copy clone for lazy rendering & viewer caching).
+    pub fn shared_bytes(&self) -> Arc<[u8]> {
+        self.raw_bytes.clone()
+    }
+
+    /// Lazily renders a single page into a neutral `GearPdfPageDisplayList` using
+    /// `GearPdfNativeRenderer` (`hayro-interpret` 0.7, Apache-2.0) with cooperative cancellation.
+    pub fn render_page_native(
+        &self,
+        page_index: usize,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<GearPdfPageDisplayList, PdfError> {
+        let renderer = GearPdfNativeRenderer::open(self.raw_bytes.clone(), self.password.as_deref())?;
+        renderer.render_page(page_index, cancel)
     }
 
     pub fn page_count(&self) -> usize {

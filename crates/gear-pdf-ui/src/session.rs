@@ -65,7 +65,17 @@ pub struct NativePdfSession {
 impl NativePdfSession {
     /// Opens a PDF progressively via `gear_pdf::PdfDocument::open`.
     pub fn open(path: &Path) -> Result<Self, PdfError> {
-        let doc = PdfDocument::open(path)?;
+        Self::open_with_password(path, None)
+    }
+
+    /// Opens a PDF progressively with an optional user password (supports XRef streams,
+    /// Object Streams, and password-protected PDFs without bypassing permissions).
+    pub fn open_with_password(path: &Path, password: Option<&str>) -> Result<Self, PdfError> {
+        let doc = PdfDocument::open_with_password(
+            path,
+            password,
+            gear_pdf::PdfSecurityLimits::default(),
+        )?;
         Ok(Self {
             path: path.to_path_buf(),
             doc,
@@ -76,6 +86,15 @@ impl NativePdfSession {
             invalidated_pages: HashSet::new(),
             privacy: PdfPrivacyPolicy::default(),
         })
+    }
+
+    /// Lazily renders `page_index` via `GearPdfNativeRenderer` with cooperative cancellation.
+    pub fn render_page_native(
+        &self,
+        page_index: usize,
+        cancel: Option<&std::sync::atomic::AtomicBool>,
+    ) -> Result<gear_pdf::GearPdfPageDisplayList, PdfError> {
+        self.doc.render_page_native(page_index, cancel)
     }
 
     pub fn capabilities(&self) -> &PdfCapabilityGate {

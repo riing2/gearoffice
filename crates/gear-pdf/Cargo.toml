@@ -12,3 +12,5 @@ publish.workspace = true
 gear-core.workspace = true
 gear-model-primitives.workspace = true
 flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
+hayro-interpret = { version = "0.7", features = ["embed-fonts", "embed-cmaps"] }
+kurbo = "0.13"
