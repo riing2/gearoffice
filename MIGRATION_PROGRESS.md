@@ -3,7 +3,7 @@
 **Last Updated:** 2026-12-13  
 **Release Target Verified:** `x86_64-pc-windows-msvc` (`ibis-office-app` / `GearOffice.exe`)  
 **AGPL-3.0-only Crates Linked into Default Release `GearOffice.exe`:** **22** *(reduced from **27** baseline; **-5** AGPL crates removed from Release binary; **-21** total crates linked: `602 -> 581` normal+build / `681 -> 660` deduplicated SBOM)*  
-**Independent GearOffice Workspace Crates:** **5** (`crates/gear-core`, `crates/gear-ai`, `crates/gear-ooxml` 1.1, `crates/gear-spreadsheet` 1.1, `crates/gear-calc` 1.0 — all `publish = false`, **0 `ibis-*` direct/transitive dependencies**, zero unapproved license claims) + standalone `server/` (100% independent).
+**Independent GearOffice Workspace Crates:** **7** (`crates/gear-core`, `crates/gear-ai`, `crates/gear-ooxml` 1.1, `crates/gear-spreadsheet` 1.2, `crates/gear-calc` 1.2, `crates/gear-model-primitives` 1.0, `crates/gear-writer-model` 1.0 — all `publish = false`, **0 `ibis-*` direct/transitive dependencies**, zero unapproved license claims) + standalone `server/` (100% independent).
 
 ---
 
@@ -23,11 +23,11 @@
 | `ibis-pdf` | `gear-pdf` (permissive PDFium / `hayro` + `krilla`) | DERIVATIVE | **SPECIFICATION READY** | Active PDF open/recover/password/native edit passing | `pdf_open_and_edit_acceptance` **5/5 PASS**, `pdf_native_edit_suite` **16/16 PASS** | `AGPL-3.0-only` | Phase E clean-room COS + parser replacement |
 | `ibis-office-pdf` | `gear-pdf-ui` | DERIVATIVE | **NOT STARTED** | — | PASS | `AGPL-3.0-only` | Depends on `gear-pdf` + `gear-shell` |
 | `ibis-xps` | Optional feature / `gear-xps` | UPSTREAM | **NOT STARTED** | — | PASS | `AGPL-3.0-only` | Phase E |
-| `ibis-ooxml` | `gear-ooxml` | DERIVATIVE | **SPECIFICATION READY** | — | `p0_data_integrity` PASS | `AGPL-3.0-only` | Phase F clean-room OPC/ZIP/XML DOM |
+| `ibis-ooxml` | `gear-ooxml` 1.1 | DERIVATIVE | **IMPLEMENTING (PROD XLSX)** | Streaming ZIP/XML/OPC + CRC32 + lossless save | `gear_ooxml_suite` **4/4 PASS** (0 `ibis-*`) | `AGPL-3.0-only` | Expand to full DOCX/PPTX production paths |
 | `j2k-rs` | Permissive third-party (`hayro-jpeg2000`) | UPSTREAM | **NOT STARTED** | — | — | `AGPL-3.0-only` | Phase F swap in `ibis-formats` |
 | `ibis-m-lang` | Optional feature / `gear-calc` | UPSTREAM | **NOT STARTED** | — | — | `AGPL-3.0-only` | Phase F |
-| `ibis-calc` | `gear-calc` | DERIVATIVE | **SPECIFICATION READY** | 51+ functions, 100k-row sparse perf passing | `p1_excel_compat` **5/5 PASS**, `core_foundation_perf` PASS | `AGPL-3.0-only` | Phase F clean-room calc engine |
-| `ibis-doc-model` | `gear-model` | DERIVATIVE | **SPECIFICATION READY** | — | PASS | `AGPL-3.0-only` | Phase F core hub |
+| `ibis-calc` | `gear-calc` 1.2 (`CalculationSession`) | DERIVATIVE | **IMPLEMENTING (PROD XLSX)** | Live cross-sheet `CalculationSession`, binary `XLOOKUP`, `NA()`, 48+ fns | `gear_calc_accuracy_lab` **4/4 PASS** (0 `ibis-*`) | `AGPL-3.0-only` | Expand function coverage + dynamic arrays |
+| `ibis-doc-model` | `gear-model-primitives` 1.0 + `gear-writer-model` 1.0 | DERIVATIVE | **IMPLEMENTING** | Exact EMU/Twip/HalfPoint + flow-based Word model + lossless `.docm` slice | `gear_writer_model_suite` **3/3 PASS** (0 `ibis-*`) | `AGPL-3.0-only` | Layout/renderer integration + PPTX model |
 | `ibis-formats` | `gear-formats` | DERIVATIVE | **IMPLEMENTING** *(Phase B: 5 upstream `sounds/ibis/*.ogg` replaced by independent DSP synthesis)* | All 18 transition WAVs PASS | `transition_sounds` **1/1 PASS**, `spreadsheet_multisheet_fill_suite` **5/5 PASS** | `AGPL-3.0-only` | Phase F–G clean-room OOXML readers/writers |
 | `ibis-odf` | Optional feature / `gear-odf` | UPSTREAM | **NOT STARTED** | — | — | `AGPL-3.0-only` | Phase G |
 | `ibis-emf` | `gear-metafile` | UPSTREAM | **NOT STARTED** | — | — | `AGPL-3.0-only` | Phase G |

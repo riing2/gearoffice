@@ -1,0 +1,12 @@
+# Copyright (c) 2026 GearOffice Contributors (2Gear).
+# Internal independent crate — license to be finalized by the project owner.
+
+[package]
+name = "gear-model-primitives"
+description = "Independent shared neutral document primitives for GearOffice: exact Office unit system (EMU/Twip/Point/HalfPoint), geometry, color/theme references, stable node identities, and revision tokens."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+gear-core.workspace = true

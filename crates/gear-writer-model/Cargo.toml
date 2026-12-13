@@ -1,0 +1,18 @@
+# Copyright (c) 2026 GearOffice Contributors (2Gear).
+# Internal independent crate — license to be finalized by the project owner.
+
+[package]
+name = "gear-writer-model"
+description = "Independent flow-based WordprocessingML document model and lossless DOCX vertical slice (reader + targeted paragraph patcher) for GearOffice."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+gear-core.workspace = true
+gear-model-primitives.workspace = true
+gear-ooxml.workspace = true
+
+[dev-dependencies]
+crc32fast = "1.5"
+flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }

@@ -24,7 +24,9 @@
 | `crates/gear-ai` | Yes | **INDEPENDENT** | 0 | 0 | 6 | Internal (`publish=false`, license pending owner decision) |
 | `crates/gear-ooxml` | Yes | **INDEPENDENT** | 0 | 0 | 7 | Internal (`publish=false`, license pending owner decision; 0 `ibis-*` deps) |
 | `crates/gear-spreadsheet` | Yes | **INDEPENDENT** | 0 | 0 | 12 | Internal (`publish=false`, license pending owner decision; 0 `ibis-*` deps) |
-| `crates/gear-calc` | Yes (workspace) | **INDEPENDENT** | 0 | 0 | 9 | Internal (`publish=false`, license pending owner decision; 0 `ibis-*` deps) |
+| `crates/gear-calc` | Yes (production `native_sheet.rs`) | **INDEPENDENT** | 0 | 0 | 10 | Internal (`publish=false`, license pending owner decision; 0 `ibis-*` deps) |
+| `crates/gear-model-primitives` | Yes (workspace) | **INDEPENDENT** | 0 | 0 | 1 | Internal (`publish=false`, license pending owner decision; 0 `ibis-*` deps) |
+| `crates/gear-writer-model` | Yes (workspace) | **INDEPENDENT** | 0 | 0 | 3 | Internal (`publish=false`, license pending owner decision; 0 `ibis-*` deps) |
 | `crates/ibis-office-base` | Yes | **DERIVATIVE** | 4 | 4 | 4 | `AGPL-3.0-only` |
 | `crates/ibis-office-app` | Yes | **DERIVATIVE** | 146 | 8 | 0 | `AGPL-3.0-only` |
 | `crates/ibis-office-shell` | Yes | **DERIVATIVE** | 161 | 41 | 5 | `AGPL-3.0-only` |

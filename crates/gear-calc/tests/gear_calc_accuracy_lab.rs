@@ -314,3 +314,97 @@ fn gearcalc_1_1_xlookup_all_modes_ref_translation_and_dense_100k_bench() {
     assert_num(res, 50_000.0);
     println!("GEARCALC_1_1_DENSE_100K_SUMIF | 100,000 populated rows = {ms:.2} ms");
 }
+
+#[test]
+fn gearcalc_1_2_live_cross_sheet_session_na_and_binary_xlookup() {
+    use gear_calc::{CalcMode, CalculationSession, CellAddr};
+
+    // 1. NA() function & XLOOKUP binary search (search_mode = 2 asc / -2 desc) + invalid modes
+    let mut wb = MockWorkbook::new(&["Sheet1", "Sheet2", "Sheet3"]);
+    let eng = GearCalcEngine::new();
+    assert_eq!(
+        eng.evaluate_formula(&wb, 0, 0, 0, "=NA()"),
+        CalcValue::Error(CalcError::Na)
+    );
+
+    // Ascending sorted 10,000 rows in Sheet1!A1:A10000 -> B1:B10000
+    for r in 0..10_000u32 {
+        wb.set(0, r, 0, CalcValue::Number((r * 10) as f64));
+        wb.set(0, r, 1, CalcValue::Number((r * 100) as f64));
+    }
+    // Descending sorted 5 rows in Sheet1!C1:C5 = [500, 400, 300, 200, 100] -> D1:D5
+    for (i, val) in [500.0, 400.0, 300.0, 200.0, 100.0].iter().enumerate() {
+        wb.set(0, i as u32, 2, CalcValue::Number(*val));
+        wb.set(0, i as u32, 3, CalcValue::Number(*val * 2.0));
+    }
+
+    // Binary ascending exact, next-smaller (-1), next-larger (1)
+    assert_num(
+        eng.evaluate_formula(&wb, 0, 0, 5, r#"=XLOOKUP(75000, A1:A10000, B1:B10000, -1, 0, 2)"#),
+        750_000.0,
+    );
+    assert_num(
+        eng.evaluate_formula(&wb, 0, 0, 5, r#"=XLOOKUP(75005, A1:A10000, B1:B10000, -1, -1, 2)"#),
+        750_000.0,
+    );
+    assert_num(
+        eng.evaluate_formula(&wb, 0, 0, 5, r#"=XLOOKUP(75005, A1:A10000, B1:B10000, -1, 1, 2)"#),
+        750_100.0,
+    );
+    // Binary descending exact & next-smaller (-1)
+    assert_num(
+        eng.evaluate_formula(&wb, 0, 0, 5, r#"=XLOOKUP(300, C1:C5, D1:D5, -1, 0, -2)"#),
+        600.0,
+    );
+    assert_num(
+        eng.evaluate_formula(&wb, 0, 0, 5, r#"=XLOOKUP(250, C1:C5, D1:D5, -1, -1, -2)"#),
+        400.0,
+    );
+    // Invalid match_mode (99) & search_mode (0) MUST return #VALUE!
+    assert_eq!(
+        eng.evaluate_formula(&wb, 0, 0, 5, r#"=XLOOKUP(300, C1:C5, D1:D5, -1, 99, 1)"#),
+        CalcValue::Error(CalcError::Value)
+    );
+    assert_eq!(
+        eng.evaluate_formula(&wb, 0, 0, 5, r#"=XLOOKUP(300, C1:C5, D1:D5, -1, 0, 0)"#),
+        CalcValue::Error(CalcError::Value)
+    );
+    // Mismatched dimensions MUST return #VALUE!
+    assert_eq!(
+        eng.evaluate_formula(&wb, 0, 0, 5, r#"=XLOOKUP(300, C1:C5, D1:D3)"#),
+        CalcValue::Error(CalcError::Value)
+    );
+
+    // 2. Live 3-sheet CalculationSession: Sheet1!A1 -> Sheet2!A1 (=Sheet1!A1*2) -> Sheet3!A1 (=Sheet2!A1+50)
+    let mut wb3 = MockWorkbook::new(&["Sheet1", "Sheet2", "Sheet3"]);
+    wb3.set(0, 0, 0, CalcValue::Number(100.0));
+
+    let resolve = |opt: Option<&str>| match opt {
+        Some("Sheet1") => Some(0),
+        Some("Sheet2") => Some(1),
+        Some("Sheet3") => Some(2),
+        _ => None,
+    };
+    let s1_a1 = CellAddr { sheet: 0, row: 0, col: 0 };
+    let s2_a1 = CellAddr { sheet: 1, row: 0, col: 0 };
+    let s3_a1 = CellAddr { sheet: 2, row: 0, col: 0 };
+
+    let mut sess = CalculationSession::new(CalcMode::Automatic);
+    sess.register_formula(s2_a1, "=Sheet1!A1*2", resolve).unwrap();
+    sess.register_formula(s3_a1, "=Sheet2!A1+50", resolve).unwrap();
+
+    // First wave: Sheet1!A1 = 100 -> Sheet2!A1 = 200, Sheet3!A1 = 250 in ONE topological pass!
+    let rep1 = sess.on_cells_changed(&[s1_a1], &wb3);
+    assert_eq!(rep1.evaluated.len(), 2);
+    assert_eq!(rep1.evaluated[0].0, s2_a1);
+    assert_num(rep1.evaluated[0].1.clone(), 200.0);
+    assert_eq!(rep1.evaluated[1].0, s3_a1);
+    assert_num(rep1.evaluated[1].1.clone(), 250.0);
+
+    // Mutate Sheet1!A1 = 200 -> Sheet2!A1 = 400, Sheet3!A1 = 450!
+    wb3.set(0, 0, 0, CalcValue::Number(200.0));
+    let rep2 = sess.on_cells_changed(&[s1_a1], &wb3);
+    assert_eq!(rep2.evaluated.len(), 2);
+    assert_num(rep2.evaluated[0].1.clone(), 400.0);
+    assert_num(rep2.evaluated[1].1.clone(), 450.0);
+}

@@ -21,7 +21,8 @@ pub mod workbook;
 pub use calc_boundary::{CalcDataSource, CalcOutcome, CalcProvider, DependencyReadiness};
 pub use cell::{CellError, CellValue, StreamedCell};
 pub use changeset::{
-    CellPatch, CellPatchValue, UndoRedoStack, UndoStep, VersionedCellPatch, WorksheetChangeSet,
+    CellPatch, CellPatchValue, FormulaCache, UndoRedoStack, UndoStep, VersionedCellPatch,
+    WorksheetChangeSet,
 };
 pub use commands::{CellUndoItem, GearCommand, TransactionUndoStack, UndoTransaction};
 pub use error::GearSpreadsheetError;

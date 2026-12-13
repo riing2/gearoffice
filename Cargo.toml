@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/gear-core", "crates/gear-ooxml", "crates/gear-spreadsheet", "crates/gear-calc", "crates/gear-ai", "crates/gear-ai-transport", "crates/gear-ai-writer", "crates/gear-ai-spreadsheet", "crates/gear-ai-router", "crates/gear-ai-ui", "crates/ibis-calc", "crates/ibis-m-lang", "crates/ibis-office-base", "crates/ibis-office-macros", "crates/ibis-office-render", "crates/ibis-office-shell", "crates/ibis-office-docx", "crates/ibis-office-pptx", "crates/ibis-office-xlsx", "crates/ibis-doc-model", "crates/ibis-ooxml", "crates/gpui-ios", "crates/gpui-android", "crates/j2k-rs", "crates/ibis-xps", "crates/ibis-xdw", "crates/ibis-xdw-read", "crates/ibis-ofd", "crates/ibis-office-pdf", "crates/ibis-pdf", "crates/ibis-emf", "crates/ibis-eot", "crates/ibis-imgdiff", "crates/ibis-formats", "crates/ibis-odf", "crates/ibis-jtd", "crates/ibis-office-updater", "crates/ibis-appimage", "crates/ibis-office-app", "tools/ibis-bench", "crates/ibis-doc-service", "crates/ibis-mcp", "tools/ibis-font-subsetter"]
+members = ["crates/gear-core", "crates/gear-ooxml", "crates/gear-model-primitives", "crates/gear-writer-model", "crates/gear-spreadsheet", "crates/gear-calc", "crates/gear-ai", "crates/gear-ai-transport", "crates/gear-ai-writer", "crates/gear-ai-spreadsheet", "crates/gear-ai-router", "crates/gear-ai-ui", "crates/ibis-calc", "crates/ibis-m-lang", "crates/ibis-office-base", "crates/ibis-office-macros", "crates/ibis-office-render", "crates/ibis-office-shell", "crates/ibis-office-docx", "crates/ibis-office-pptx", "crates/ibis-office-xlsx", "crates/ibis-doc-model", "crates/ibis-ooxml", "crates/gpui-ios", "crates/gpui-android", "crates/j2k-rs", "crates/ibis-xps", "crates/ibis-xdw", "crates/ibis-xdw-read", "crates/ibis-ofd", "crates/ibis-office-pdf", "crates/ibis-pdf", "crates/ibis-emf", "crates/ibis-eot", "crates/ibis-imgdiff", "crates/ibis-formats", "crates/ibis-odf", "crates/ibis-jtd", "crates/ibis-office-updater", "crates/ibis-appimage", "crates/ibis-office-app", "tools/ibis-bench", "crates/ibis-doc-service", "crates/ibis-mcp", "tools/ibis-font-subsetter"]
 # The GPUI forks under forks/ are separate packages patched in below, not members.
 exclude = ["forks"]
 
@@ -12,6 +12,8 @@ publish = false
 [workspace.dependencies]
 gear-core = { path = "crates/gear-core" }
 gear-ooxml = { path = "crates/gear-ooxml" }
+gear-model-primitives = { path = "crates/gear-model-primitives" }
+gear-writer-model = { path = "crates/gear-writer-model" }
 gear-spreadsheet = { path = "crates/gear-spreadsheet" }
 gear-calc = { path = "crates/gear-calc" }
 gear-ai = { path = "crates/gear-ai" }
@@ -75,6 +77,10 @@ opt-level = 3
 [profile.release.package.gear-spreadsheet]
 opt-level = 3
 [profile.release.package.gear-calc]
+opt-level = 3
+[profile.release.package.gear-model-primitives]
+opt-level = 3
+[profile.release.package.gear-writer-model]
 opt-level = 3
 [profile.release.package.ibis-calc]
 opt-level = 3

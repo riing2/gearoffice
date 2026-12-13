@@ -1377,7 +1377,11 @@ pub fn to_xlsx(data: &[u8]) -> Result<Vec<u8>, Error> {
                     }
                     x.push('>');
                     for (col_index, cell_xml) in &cells {
-                        x.push_str(&cell_xml.replacen(&format!("r=\"{}{}\"", column_letters(*col_index), row + 1), &format!("r=\"{}{}\"", column_letters(*col_index), index + 1), 1));
+                        if k == 0 {
+                            x.push_str(cell_xml);
+                        } else {
+                            x.push_str(&cell_xml.replacen(&format!("r=\"{}{}\"", column_letters(*col_index), row + 1), &format!("r=\"{}{}\"", column_letters(*col_index), index + 1), 1));
+                        }
                         if budget_cells == 0 {
                             return Err(bad("セルが多すぎます"));
                         }
@@ -1408,7 +1412,10 @@ pub fn to_xlsx(data: &[u8]) -> Result<Vec<u8>, Error> {
         if !cols.is_empty() {
             xml.push_str(&format!("<cols>{cols}</cols>"));
         }
-        xml.push_str(&format!("<sheetData>{rows_xml}</sheetData>"));
+        xml.push_str("<sheetData>");
+        xml.push_str(&rows_xml);
+        drop(rows_xml);
+        xml.push_str("</sheetData>");
         if !merges.is_empty() {
             xml.push_str(&format!("<mergeCells count=\"{}\">", merges.len()));
             for m in &merges {

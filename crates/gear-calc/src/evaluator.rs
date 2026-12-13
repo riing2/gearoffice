@@ -84,6 +84,7 @@ impl FunctionRegistry {
             ("NOT", 1, Some(1), false),
             ("TRUE", 0, Some(0), false),
             ("FALSE", 0, Some(0), false),
+            ("NA", 0, Some(0), false),
             ("IFS", 2, None, false),
             // Group C – Conditional Aggregation (6)
             ("SUMIF", 2, Some(3), false),
@@ -601,6 +602,7 @@ impl GearCalcEngine {
             // === GROUP B: LOGICAL ===
             "TRUE" => CalcValue::Boolean(true),
             "FALSE" => CalcValue::Boolean(false),
+            "NA" => CalcValue::Error(CalcError::Na),
             "NOT" => {
                 let v = self.eval_expr(source, sh, row, col, &args[0], visiting);
                 match coerce_scalar_bool(&v) {
@@ -996,10 +998,19 @@ impl GearCalcEngine {
                     Ok(t) => t,
                     Err(e) => return e,
                 };
-                let (rs, rr0, rc0, _, _) = match self.resolve_range(source, sh, rr) {
+                let (rs, rr0, rc0, rr1, rc1) = match self.resolve_range(source, sh, rr) {
                     Ok(t) => t,
                     Err(e) => return e,
                 };
+                // Validate lookup/return dimensions along the search axis (§9).
+                let is_vert = lc0 == lc1;
+                if is_vert {
+                    if (lr1 - lr0) != (rr1 - rr0) {
+                        return CalcValue::Error(CalcError::Value);
+                    }
+                } else if (lc1 - lc0) != (rc1 - rc0) {
+                    return CalcValue::Error(CalcError::Value);
+                }
                 let match_mode = if args.len() >= 5 {
                     let mv = self.eval_expr(source, sh, row, col, &args[4], visiting);
                     if mv.is_blank() || matches!(mv, CalcValue::EmptyString) {
@@ -1013,6 +1024,9 @@ impl GearCalcEngine {
                 } else {
                     0
                 };
+                if !matches!(match_mode, 0 | -1 | 1 | 2) {
+                    return CalcValue::Error(CalcError::Value);
+                }
                 let search_mode = if args.len() >= 6 {
                     let sv = self.eval_expr(source, sh, row, col, &args[5], visiting);
                     if sv.is_blank() || matches!(sv, CalcValue::EmptyString) {
@@ -1026,14 +1040,73 @@ impl GearCalcEngine {
                 } else {
                     1
                 };
+                if !matches!(search_mode, 1 | -1 | 2 | -2) {
+                    return CalcValue::Error(CalcError::Value);
+                }
                 let mut cells = match source.get_populated_range(ls, lr0, lc0, lr1, lc1) {
                     Ok(c) => c,
                     Err(p) => return CalcValue::PendingDependency(p),
                 };
-                if search_mode == -1 || search_mode == -2 {
+
+                // True O(log N) binary search when search_mode is 2 (ascending) or -2 (descending)!
+                if (search_mode == 2 || search_mode == -2) && match_mode != 2 {
+                    let asc = search_mode == 2;
+                    let mut lo = 0usize;
+                    let mut hi = cells.len();
+                    let mut found_idx: Option<usize> = None;
+                    let mut best_approx_idx: Option<usize> = None;
+                    while lo < hi {
+                        let mid = lo + (hi - lo) / 2;
+                        let ord = match compare_excel(&cells[mid].2, &needle) {
+                            Ok(o) => o,
+                            Err(_) => break,
+                        };
+                        match ord {
+                            std::cmp::Ordering::Equal => {
+                                found_idx = Some(mid);
+                                break;
+                            }
+                            std::cmp::Ordering::Less => {
+                                if match_mode == -1 {
+                                    best_approx_idx = Some(mid);
+                                }
+                                if asc {
+                                    lo = mid + 1;
+                                } else {
+                                    hi = mid;
+                                }
+                            }
+                            std::cmp::Ordering::Greater => {
+                                if match_mode == 1 {
+                                    best_approx_idx = Some(mid);
+                                }
+                                if asc {
+                                    hi = mid;
+                                } else {
+                                    lo = mid + 1;
+                                }
+                            }
+                        }
+                    }
+                    if let Some(idx) = found_idx.or(best_approx_idx) {
+                        let (r_cur, c_cur, _) = cells[idx];
+                        let (tr, tc) = if is_vert {
+                            (rr0 + (r_cur - lr0), rc0)
+                        } else {
+                            (rr0, rc0 + (c_cur - lc0))
+                        };
+                        return source.get_cell_value(rs, tr, tc);
+                    }
+                    return if args.len() >= 4 {
+                        self.eval_expr(source, sh, row, col, &args[3], visiting)
+                    } else {
+                        CalcValue::Error(CalcError::Na)
+                    };
+                }
+
+                if search_mode == -1 {
                     cells.reverse();
                 }
-                let is_vert = lc0 == lc1;
                 let mut best_approx: Option<(u32, u32, CalcValue)> = None;
 
                 for (r_cur, c_cur, v) in cells {

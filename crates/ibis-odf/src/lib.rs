@@ -11,6 +11,7 @@
 mod enhanced_geometry;
 mod odf;
 mod ods;
+mod ods_stream;
 mod ods_write;
 pub mod odp;
 mod odp_anim;
@@ -28,6 +29,7 @@ use ibis_doc_model::Presentation;
 use ibis_formats::{CsvProgressiveChunk, Error, Opened, Source};
 
 pub use odp::to_pptx as odp_to_pptx;
+pub use ods_stream::{is_large_ods_file, stream_ods_file_to_xlsx};
 pub use odt::{export_docx_to_odt, export_odt, import_odt, import_odt_to_docx_bytes, is_odt};
 
 /// Whether `data` is an OpenDocument spreadsheet, presentation or text document.

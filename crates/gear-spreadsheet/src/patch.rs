@@ -144,13 +144,35 @@ fn write_patched_cell<W: Write + ?Sized>(
             cached_is_string,
         } => {
             let t_attr = if *cached_is_string { " t=\"str\"" } else { "" };
+            let clean_formula = formula.strip_prefix('=').unwrap_or(formula);
             write!(
                 out,
                 "<{c_tag} r=\"{a1}\"{style_attr}{t_attr}><{f_tag}>{}</{f_tag}>",
-                escape_xml_text(formula)
+                escape_xml_text(clean_formula)
             )?;
             if let Some(cv) = cached_value {
                 write!(out, "<{v_tag}>{}</{v_tag}>", escape_xml_text(cv))?;
+            }
+            write!(out, "</{c_tag}>")
+        }
+        CellPatchValue::TypedFormula { formula, cache } => {
+            use crate::changeset::FormulaCache;
+            let (t_attr, v_opt): (&str, Option<String>) = match cache {
+                FormulaCache::Missing | FormulaCache::Stale | FormulaCache::Pending => ("", None),
+                FormulaCache::Number(n) => ("", Some(n.clone())),
+                FormulaCache::Text(s) => (" t=\"str\"", Some(s.clone())),
+                FormulaCache::EmptyString => (" t=\"str\"", Some(String::new())),
+                FormulaCache::Boolean(b) => (" t=\"b\"", Some(if *b { "1" } else { "0" }.to_string())),
+                FormulaCache::Error(e) => (" t=\"e\"", Some(e.clone())),
+            };
+            let clean_formula = formula.strip_prefix('=').unwrap_or(formula);
+            write!(
+                out,
+                "<{c_tag} r=\"{a1}\"{style_attr}{t_attr}><{f_tag}>{}</{f_tag}>",
+                escape_xml_text(clean_formula)
+            )?;
+            if let Some(cv) = v_opt {
+                write!(out, "<{v_tag}>{}</{v_tag}>", escape_xml_text(&cv))?;
             }
             write!(out, "</{c_tag}>")
         }

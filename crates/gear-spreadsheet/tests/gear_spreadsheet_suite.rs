@@ -447,3 +447,83 @@ fn gearspreadsheet_1_1_styles_numfmt_sparse_max_row_and_batch_undo_transaction()
 
     let _ = std::fs::remove_file(&path);
 }
+
+#[test]
+fn gearspreadsheet_typed_formula_cache_ooxml_serialization_roundtrip() {
+    use gear_ooxml::PackageReader;
+    use gear_spreadsheet::{CellPatch, CellPatchValue, FormulaCache};
+
+    let src = tmp_path("typed_formula_src.xlsx");
+    let dst = tmp_path("typed_formula_dst.xlsx");
+    let _ = std::fs::remove_file(&src);
+    let _ = std::fs::remove_file(&dst);
+
+    let s1 = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1"><v>10</v></c></row></sheetData></worksheet>"#.to_string();
+    std::fs::write(&src, build_multi_sheet_xlsx(&[("Calc", s1)])).unwrap();
+
+    let wb = GearWorkbook::open(&src, 16 * 1024 * 1024).unwrap();
+    wb.activate_sheet(0).unwrap();
+
+    // Patch all 6 FormulaCache variants: Number, Boolean, Error, Text, EmptyString, Missing
+    let patches = [
+        (0, 1, "=1+2", FormulaCache::Number("3".to_string())),
+        (0, 2, "=10>5", FormulaCache::Boolean(true)),
+        (0, 3, "=1/0", FormulaCache::Error("#DIV/0!".to_string())),
+        (0, 4, r#"=IF(A1>0,"Đạt","Không đạt")"#, FormulaCache::Text("Đạt".to_string())),
+        (0, 5, r#"=IF(A1=0,"",A1)"#, FormulaCache::EmptyString),
+        (0, 6, "=UNKNOWN_FUTURE_FN(A1)", FormulaCache::Missing),
+    ];
+    for (r, c, f, cache) in patches {
+        wb.apply_cell_patch(
+            0,
+            CellPatch {
+                row: r,
+                col: c,
+                value: CellPatchValue::TypedFormula {
+                    formula: f.to_string(),
+                    cache,
+                },
+                style_override: None,
+            },
+        )
+        .unwrap();
+    }
+    wb.save_lossless(&dst).unwrap();
+
+    // 1. Inspect raw OOXML XML to prove exact `t="b"`, `t="e"`, `t="str"`, and omitted `<v>` for Missing!
+    let pkg = PackageReader::open(&dst).unwrap();
+    let xml = String::from_utf8(pkg.read_part_bytes("xl/worksheets/sheet1.xml").unwrap()).unwrap();
+    assert!(xml.contains(r#"<c r="B1"><f>1+2</f><v>3</v></c>"#), "xml={xml}");
+    assert!(xml.contains(r#"<c r="C1" t="b"><f>10&gt;5</f><v>1</v></c>"#), "xml={xml}");
+    assert!(xml.contains(r#"<c r="D1" t="e"><f>1/0</f><v>#DIV/0!</v></c>"#), "xml={xml}");
+    assert!(xml.contains(r#"<c r="E1" t="str"><f>IF(A1&gt;0,"Đạt","Không đạt")</f><v>Đạt</v></c>"#), "xml={xml}");
+    assert!(xml.contains(r#"<c r="F1" t="str"><f>IF(A1=0,"",A1)</f><v></v></c>"#), "xml={xml}");
+    assert!(xml.contains(r#"<c r="G1"><f>UNKNOWN_FUTURE_FN(A1)</f></c>"#), "Missing cache must omit <v>! xml={xml}");
+
+    // 2. Reopen via GearWorkbook and verify every typed variant round-trips accurately!
+    let wb2 = GearWorkbook::open(&dst, 16 * 1024 * 1024).unwrap();
+    wb2.activate_sheet(0).unwrap();
+    assert!(matches!(
+        wb2.get_cell(0, 0, 2).unwrap().typed,
+        CellValue::Formula { ref cached, .. } if matches!(cached.as_ref(), CellValue::Boolean(true))
+    ));
+    assert!(matches!(
+        wb2.get_cell(0, 0, 3).unwrap().typed,
+        CellValue::Formula { ref cached, .. } if matches!(cached.as_ref(), CellValue::Error(_))
+    ));
+    assert!(matches!(
+        wb2.get_cell(0, 0, 4).unwrap().typed,
+        CellValue::Formula { ref cached, .. } if matches!(cached.as_ref(), CellValue::Text(s) if s.as_ref() == "Đạt")
+    ));
+    assert!(matches!(
+        wb2.get_cell(0, 0, 5).unwrap().typed,
+        CellValue::Formula { ref cached, .. } if matches!(cached.as_ref(), CellValue::EmptyString)
+    ));
+    assert!(matches!(
+        wb2.get_cell(0, 0, 6).unwrap().typed,
+        CellValue::Formula { ref cached, .. } if matches!(cached.as_ref(), CellValue::Blank)
+    ));
+
+    let _ = std::fs::remove_file(&src);
+    let _ = std::fs::remove_file(&dst);
+}

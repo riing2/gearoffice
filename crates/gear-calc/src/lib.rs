@@ -12,6 +12,7 @@ pub mod error;
 pub mod evaluator;
 pub mod lexer;
 pub mod parser;
+pub mod session;
 pub mod translate;
 pub mod value;
 
@@ -25,5 +26,6 @@ pub use error::CalcError;
 pub use evaluator::{EvalDataSource, FunctionMeta, FunctionRegistry, GearCalcEngine};
 pub use lexer::{Token, tokenize};
 pub use parser::parse_formula;
+pub use session::{CacheEntryState, CalcMode, CalculationSession, RecalcReport};
 pub use translate::shift_formula_references;
 pub use value::CalcValue;

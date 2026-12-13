@@ -11,6 +11,40 @@ use std::collections::BTreeMap;
 
 use crate::cell::{CellError, CellValue, StreamedCell};
 
+/// Exact typed formula cached result (P0 Fix §5): preserves full OOXML cell type
+/// semantics (`t="b"`, `t="e"`, `t="str"`, numeric, empty string, or omitted `<v>`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FormulaCache {
+    Missing,
+    Stale,
+    Pending,
+    Number(String),
+    Text(String),
+    EmptyString,
+    Boolean(bool),
+    Error(String),
+}
+
+impl FormulaCache {
+    pub fn to_cell_value(&self) -> CellValue {
+        match self {
+            Self::Missing | Self::Stale | Self::Pending => CellValue::Blank,
+            Self::EmptyString => CellValue::EmptyString,
+            Self::Text(s) => CellValue::Text(std::sync::Arc::from(s.as_str())),
+            Self::Number(raw) => CellValue::Number {
+                value: raw.parse::<f64>().unwrap_or(0.0),
+                raw: Some(std::sync::Arc::from(raw.as_str())),
+            },
+            Self::Boolean(b) => CellValue::Boolean(*b),
+            Self::Error(e) => CellValue::Error(CellError::from_code(e)),
+        }
+    }
+
+    pub fn is_stale_or_missing(&self) -> bool {
+        matches!(self, Self::Missing | Self::Stale | Self::Pending)
+    }
+}
+
 /// Exact typed cell mutation payload for lossless XML patching and overlay storage.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CellPatchValue {
@@ -26,11 +60,17 @@ pub enum CellPatchValue {
     Boolean(bool),
     /// Error (`<c r="..." t="e"><v>#REF!</v></c>`).
     Error(String),
-    /// Formula with optional cached value (`<c r="..."><f>...</f><v>...</v></c>`).
+    /// Formula with optional cached value (backward-compatible struct variant).
     Formula {
         formula: String,
         cached_value: Option<String>,
         cached_is_string: bool,
+    },
+    /// Formula with exact typed [`FormulaCache`] (`Number`, `Text`, `EmptyString`, `Boolean`,
+    /// `Error`, `Missing`, `Stale`, `Pending`).
+    TypedFormula {
+        formula: String,
+        cache: FormulaCache,
     },
 }
 
@@ -81,6 +121,12 @@ impl CellPatchValue {
                     is_shared: false,
                 }
             }
+            Self::TypedFormula { formula, cache } => CellValue::Formula {
+                expr: std::sync::Arc::from(formula.as_str()),
+                cached: Box::new(cache.to_cell_value()),
+                cache_stale: cache.is_stale_or_missing(),
+                is_shared: false,
+            },
         }
     }
 }

@@ -7,6 +7,8 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
+gear-ooxml.workspace = true
 ibis-calc.workspace = true
 ibis-doc-model.workspace = true
 ibis-formats.workspace = true

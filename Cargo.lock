@@ -2990,6 +2990,13 @@ name = "gear-core"
 version = "0.8.0"
 
 [[package]]
+name = "gear-model-primitives"
+version = "0.8.0"
+dependencies = [
+ "gear-core",
+]
+
+[[package]]
 name = "gear-ooxml"
 version = "0.8.0"
 dependencies = [
@@ -3005,6 +3012,17 @@ dependencies = [
  "crc32fast",
  "flate2",
  "gear-core",
+ "gear-ooxml",
+]
+
+[[package]]
+name = "gear-writer-model"
+version = "0.8.0"
+dependencies = [
+ "crc32fast",
+ "flate2",
+ "gear-core",
+ "gear-model-primitives",
  "gear-ooxml",
 ]
 
@@ -4422,6 +4440,8 @@ dependencies = [
 name = "ibis-odf"
 version = "0.8.0"
 dependencies = [
+ "flate2",
+ "gear-ooxml",
  "ibis-calc",
  "ibis-doc-model",
  "ibis-formats",

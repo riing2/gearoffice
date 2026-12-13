@@ -63,10 +63,14 @@ fn read_file_unguarded(path: &std::path::Path, password: Option<&str>) -> Result
     let read_t0 = crate::clock::Instant::now();
     ibis_formats::progress::clear_stage_detail();
     // GearSpreadsheet 1.0 Production Vertical Slice: capability-gated native open BEFORE any
-    // eager `std::fs::read(path)`! Falls through cleanly to legacy path if unsupported.
+    // eager `std::fs::read(path)`! Handles both native `.xlsx`/`.xlsm` and large `.ods` files
+    // via zero-DOM streaming conversion. Falls through cleanly to legacy path if unsupported.
     if password.is_none() {
         if let Some(native_res) = crate::native_sheet::try_open_native_xlsx(path) {
             return native_res;
+        }
+        if let Some(ods_res) = crate::native_sheet::try_open_large_ods(path) {
+            return ods_res;
         }
     }
     let lazy_workbook = progressive_structure_preview(path);

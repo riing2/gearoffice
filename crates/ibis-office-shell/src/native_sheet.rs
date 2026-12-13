@@ -24,11 +24,15 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 #[cfg(not(target_family = "wasm"))]
-use gear_calc::{CalcError as GearCalcError, CalcValue as GearCalcVal, EvalDataSource, GearCalcEngine};
+use gear_calc::{
+    CalcError as GearCalcError, CalcMode, CalcValue as GearCalcVal, CalculationSession, CellAddr,
+    EvalDataSource, GearCalcEngine,
+};
 #[cfg(not(target_family = "wasm"))]
 use gear_spreadsheet::{
-    CellPatch, CellPatchValue, CellValue as GearCellValue, ColorRef, GearWorkbook, LoadingState,
-    StreamedCell, StyleRegistry, ThemePalette, WorksheetLayoutMeta, WorksheetVisibility,
+    CellPatch, CellPatchValue, CellValue as GearCellValue, ColorRef, FormulaCache, GearWorkbook,
+    LoadingState, StreamedCell, StyleRegistry, ThemePalette, WorksheetLayoutMeta,
+    WorksheetVisibility,
 };
 #[cfg(not(target_family = "wasm"))]
 use ibis_doc_model::{
@@ -47,6 +51,8 @@ pub struct NativeWorkbookSession {
     pub workbook_id: u64,
     pub wb: Arc<GearWorkbook>,
     pub calc: Arc<GearCalcEngine>,
+    /// Per-workbook live cross-sheet calculation session (GearCalc 1.2).
+    pub calc_session: Mutex<CalculationSession>,
     /// Tracks which `(sheet_idx -> load_generation)` have actually been projected into the UI.
     /// Sheets NOT in this map are placeholders and MUST NEVER participate in deletion sync!
     projected_sheets: Mutex<HashMap<usize, u64>>,
@@ -59,6 +65,7 @@ impl NativeWorkbookSession {
             workbook_id: NEXT_NATIVE_WORKBOOK_ID.fetch_add(1, Ordering::Relaxed),
             wb,
             calc: Arc::new(GearCalcEngine::new()),
+            calc_session: Mutex::new(CalculationSession::new(CalcMode::Automatic)),
             projected_sheets: Mutex::new(HashMap::new()),
         }
     }
@@ -144,8 +151,46 @@ impl<'a> EvalDataSource for GearWorkbookCalcBridge<'a> {
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
+fn calc_val_to_formula_cache(val: &GearCalcVal) -> Option<FormulaCache> {
+    match val {
+        GearCalcVal::Number(n) => Some(FormulaCache::Number(n.to_string())),
+        GearCalcVal::Boolean(b) => Some(FormulaCache::Boolean(*b)),
+        GearCalcVal::Text(s) => {
+            if s.is_empty() {
+                Some(FormulaCache::EmptyString)
+            } else {
+                Some(FormulaCache::Text(s.to_string()))
+            }
+        }
+        GearCalcVal::EmptyString => Some(FormulaCache::EmptyString),
+        GearCalcVal::Blank => Some(FormulaCache::Number("0".to_string())),
+        GearCalcVal::Error(e) => Some(FormulaCache::Error(e.as_str().to_string())),
+        GearCalcVal::PendingDependency(_) => None,
+    }
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn formula_cache_matches_existing(existing: &GearCellValue, cache: &FormulaCache) -> bool {
+    let inner = match existing {
+        GearCellValue::Formula { cached, .. } => cached.as_ref(),
+        other => other,
+    };
+    match (inner, cache) {
+        (GearCellValue::Number { value, .. }, FormulaCache::Number(s)) => s
+            .parse::<f64>()
+            .map(|b| value.to_bits() == b.to_bits())
+            .unwrap_or(false),
+        (GearCellValue::Boolean(a), FormulaCache::Boolean(b)) => a == b,
+        (GearCellValue::EmptyString, FormulaCache::EmptyString) => true,
+        (GearCellValue::Text(a), FormulaCache::Text(b)) => a.as_ref() == b.as_str(),
+        (GearCellValue::Error(a), FormulaCache::Error(b)) => a.as_str() == b.as_str(),
+        _ => false,
+    }
+}
+
 /// Evaluates supported formulas on `sheet_idx` via independent `GearCalcEngine`, updating
-/// cached values in `GearWorkbook` while preserving unsupported / `PendingDependency` formulas!
+/// typed `FormulaCache` values in `GearWorkbook` while preserving unsupported / `PendingDependency` formulas!
 #[cfg(not(target_family = "wasm"))]
 pub fn recalculate_sheet_with_gear_calc(
     wb: &GearWorkbook,
@@ -171,16 +216,10 @@ pub fn recalculate_sheet_with_gear_calc(
         ) {
             continue;
         }
-        let (cached_str, cached_is_str) = match val {
-            GearCalcVal::Number(n) => (Some(n.to_string()), false),
-            GearCalcVal::Boolean(b) => (Some(if b { "1" } else { "0" }.to_string()), false),
-            GearCalcVal::Text(s) => (Some(s.to_string()), true),
-            GearCalcVal::EmptyString => (Some(String::new()), true),
-            GearCalcVal::Blank => (Some("0".to_string()), false),
-            GearCalcVal::Error(e) => (Some(e.as_str().to_string()), false),
-            GearCalcVal::PendingDependency(_) => continue,
+        let Some(cache) = calc_val_to_formula_cache(&val) else {
+            continue;
         };
-        if cached_str.as_deref() == Some(cell.raw_value.as_str()) {
+        if formula_cache_matches_existing(&cell.typed, &cache) {
             continue;
         }
         let _ = wb.apply_cell_patch(
@@ -188,10 +227,9 @@ pub fn recalculate_sheet_with_gear_calc(
             CellPatch {
                 row: cell.row,
                 col: cell.col,
-                value: CellPatchValue::Formula {
+                value: CellPatchValue::TypedFormula {
                     formula: expr.clone(),
-                    cached_value: cached_str,
-                    cached_is_string: cached_is_str,
+                    cache,
                 },
                 style_override: Some(cell.style_idx),
             },
@@ -455,6 +493,41 @@ pub fn build_sheet_from_native(
     }
 }
 
+/// Attempts to open a large `.ods` file (`content.xml >= 4 MiB`) via zero-DOM streaming
+/// conversion (`ibis_odf::stream_ods_file_to_xlsx`) into a temp `.xlsx` backed by
+/// `GearWorkbook` (eliminating multi-GB RAM spikes on large multi-sheet ODS workbooks!).
+#[cfg(not(target_family = "wasm"))]
+pub fn try_open_large_ods(path: &Path) -> Option<Result<crate::read_file::Loaded, String>> {
+    if !ibis_odf::is_large_ods_file(path, 4 * 1024 * 1024) {
+        return None;
+    }
+    let t0 = crate::clock::Instant::now();
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("ods_import");
+    let tmp_xlsx = std::env::temp_dir().join(format!(
+        "gearoffice_ods_stream_{}_{}_{}.xlsx",
+        std::process::id(),
+        NEXT_NATIVE_WORKBOOK_ID.fetch_add(1, Ordering::Relaxed),
+        stem
+    ));
+    if let Err(e) = ibis_odf::stream_ods_file_to_xlsx(path, &tmp_xlsx) {
+        let _ = std::fs::remove_file(&tmp_xlsx);
+        log::warn!(
+            "GearOffice streaming ODS open failed for {}: {e}; falling back to legacy",
+            path.display()
+        );
+        return None;
+    }
+    let conv_ms = t0.elapsed().as_secs_f64() * 1000.0;
+    eprintln!(
+        "GearOffice timing: streaming ODS->XLSX (ZERO DOM) completed in {conv_ms:.1} ms for {}",
+        path.display()
+    );
+    try_open_native_xlsx(&tmp_xlsx)
+}
+
 /// Attempts to open an `.xlsx`/`.xlsm` workbook via the independent native `GearWorkbook`
 /// engine WITHOUT reading the full file via `std::fs::read`.
 #[cfg(not(target_family = "wasm"))]
@@ -671,6 +744,7 @@ pub fn sync_and_recalc_native_session(
 
         let mut seen_coords: HashSet<(u32, u32)> = HashSet::with_capacity(sheet.cells.len());
         let mut sheet_mutated = false;
+        let mut changed_addrs: Vec<CellAddr> = Vec::new();
 
         for cell in sheet.cells.iter() {
             seen_coords.insert((cell.row, cell.column));
@@ -679,8 +753,13 @@ pub fn sync_and_recalc_native_session(
                 Some(prev) => {
                     let val_same = match (&prev.typed, &cell.value) {
                         (GearCellValue::Number { value: a, .. }, ModelCellValue::Number(b)) => {
-                            (a - b).abs() < 1e-12
+                            a.to_bits() == b.to_bits()
                         }
+                        (GearCellValue::DateSerial { serial: a, .. }, ModelCellValue::Number(b)) => {
+                            a.to_bits() == b.to_bits()
+                        }
+                        (GearCellValue::Boolean(a), ModelCellValue::Bool(b)) => a == b,
+                        (GearCellValue::EmptyString, ModelCellValue::Text(b)) => b.is_empty(),
                         _ => {
                             prev.raw_value == cell.text
                                 || wb.format_cell_display(prev) == cell.text
@@ -698,17 +777,22 @@ pub fn sync_and_recalc_native_session(
                 continue;
             }
             let patch_val = if let Some(ref f) = cell.formula {
-                let raw_cached = match &cell.value {
-                    ModelCellValue::Number(n) => Some(n.to_string()),
-                    ModelCellValue::Bool(b) => Some(if *b { "1" } else { "0" }.to_string()),
-                    ModelCellValue::Text(s) => Some(s.clone()),
-                    ModelCellValue::Error(_) => Some(cell.text.clone()),
-                    ModelCellValue::Empty => None,
+                let cache = match &cell.value {
+                    ModelCellValue::Number(n) => FormulaCache::Number(n.to_string()),
+                    ModelCellValue::Bool(b) => FormulaCache::Boolean(*b),
+                    ModelCellValue::Text(s) => {
+                        if s.is_empty() {
+                            FormulaCache::EmptyString
+                        } else {
+                            FormulaCache::Text(s.clone())
+                        }
+                    }
+                    ModelCellValue::Error(_) => FormulaCache::Error(cell.text.clone()),
+                    ModelCellValue::Empty => FormulaCache::Missing,
                 };
-                CellPatchValue::Formula {
+                CellPatchValue::TypedFormula {
                     formula: f.clone(),
-                    cached_value: raw_cached,
-                    cached_is_string: matches!(cell.kind, CellKind::Text),
+                    cache,
                 }
             } else {
                 match &cell.value {
@@ -729,6 +813,11 @@ pub fn sync_and_recalc_native_session(
                 },
             )
             .map_err(|e| e.to_string())?;
+            changed_addrs.push(CellAddr {
+                sheet: sheet_idx,
+                row: cell.row,
+                col: cell.column,
+            });
             sheet_mutated = true;
         }
 
@@ -746,17 +835,81 @@ pub fn sync_and_recalc_native_session(
                     },
                 )
                 .map_err(|e| e.to_string())?;
+                changed_addrs.push(CellAddr {
+                    sheet: sheet_idx,
+                    row: prev.row,
+                    col: prev.col,
+                });
                 sheet_mutated = true;
             }
         }
 
-        // Production GearCalc 1.1 evaluation for mutated sheets!
+        // Production GearCalc 1.2 live cross-sheet recalculation for mutated sheets!
         if sheet_mutated {
             let recalc_count = recalculate_sheet_with_gear_calc(wb, &session.calc, sheet_idx);
-            if recalc_count > 0 {
+            let mut cross_sheet_updated = 0usize;
+            if let Ok(mut calc_sess) = session.calc_session.lock() {
+                let sheet_names = wb.sheet_names();
+                let sheet_count = sheet_names.len();
+                for s_idx in 0..sheet_count {
+                    if !wb
+                        .sheet_state(s_idx)
+                        .is_some_and(|st| st.resident && matches!(st.loading, LoadingState::Ready))
+                    {
+                        continue;
+                    }
+                    if let Some(s_max_r) = wb.max_occupied_row(s_idx) {
+                        for c in wb.query_viewport_rows(s_idx, 0, s_max_r) {
+                            let addr = CellAddr {
+                                sheet: s_idx,
+                                row: c.row,
+                                col: c.col,
+                            };
+                            if let Some(ref expr) = c.formula {
+                                let _ = calc_sess.register_formula(addr, expr, |opt_name| match opt_name {
+                                    None => Some(s_idx),
+                                    Some(name) => sheet_names
+                                        .iter()
+                                        .position(|n| n.eq_ignore_ascii_case(name)),
+                                });
+                            } else {
+                                calc_sess.unregister_formula(addr);
+                            }
+                        }
+                    }
+                }
+                let bridge = GearWorkbookCalcBridge(wb);
+                let report = calc_sess.on_cells_changed(&changed_addrs, &bridge);
+                for (dep_addr, val) in report.evaluated {
+                    let Some(cache) = calc_val_to_formula_cache(&val) else {
+                        continue;
+                    };
+                    if let Some(existing) = wb.get_cell(dep_addr.sheet, dep_addr.row, dep_addr.col) {
+                        if let Some(ref expr) = existing.formula {
+                            if !formula_cache_matches_existing(&existing.typed, &cache) {
+                                let _ = wb.apply_cell_patch(
+                                    dep_addr.sheet,
+                                    CellPatch {
+                                        row: dep_addr.row,
+                                        col: dep_addr.col,
+                                        value: CellPatchValue::TypedFormula {
+                                            formula: expr.clone(),
+                                            cache,
+                                        },
+                                        style_override: Some(existing.style_idx),
+                                    },
+                                );
+                                cross_sheet_updated += 1;
+                            }
+                        }
+                    }
+                }
+            }
+            if recalc_count > 0 || cross_sheet_updated > 0 {
                 log::debug!(
-                    "GearCalc 1.1 recalculated {} formula cells on sheet {}",
+                    "GearCalc 1.2 recalculated {} local + {} cross-sheet formula cells from sheet {}",
                     recalc_count,
+                    cross_sheet_updated,
                     sheet_idx
                 );
             }
