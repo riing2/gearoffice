@@ -3739,11 +3739,16 @@ impl SlideEditor {
     }
 
     pub fn select_slide(&mut self, slide: SlideId, window: &mut Window, cx: &mut Context<Self>) {
+        let list_focused = self.list_focus.is_focused(window);
         if let Some(index) = self.presentation().slide_index(slide) {
-            // Flush any pending edits on the outgoing projected native sheet BEFORE switching tabs
-            // so edits are NEVER lost across sheet switches!
+            // Commit any active cell/shape text edit BEFORE flushing outgoing viewport edits,
+            // and abort the sheet switch immediately if the flush fails so ZERO edits are lost!
             #[cfg(not(target_family = "wasm"))]
-            if slide != self.current_slide {
+            if slide != self.current_slide && self.native_session.is_some() {
+                self.commit_pending_edit(window, cx);
+                if list_focused {
+                    self.list_focus.focus(window, cx);
+                }
                 if let Some(session) = self.native_session.clone() {
                     if let Some(prev_idx) = self.presentation().slide_index(self.current_slide) {
                         if let Some(prev_slide) = self.document.presentation().slide(self.current_slide) {
@@ -3763,6 +3768,7 @@ impl SlideEditor {
                                         format!("Failed to preserve edits before switching sheet: {err}"),
                                         cx,
                                     );
+                                    return;
                                 }
                             }
                         }
@@ -3770,10 +3776,11 @@ impl SlideEditor {
                 }
             }
             // P0 Async Sheet Switch (§12 / §17-18): NEVER parse worksheets synchronously on the UI thread!
-            // Schedule background materialization with duplicate-task & stale-workbook guards.
+            // Schedule background materialization with duplicate-task, stale-workbook, and edit-revision guards.
             #[cfg(not(target_family = "wasm"))]
             if let Some(session) = self.native_session.clone() {
                 let expected_wb_id = session.workbook_id;
+                let expected_edit_rev = session.edit_revision();
                 if session.begin_sheet_materialization(index) {
                     let target_slide = slide;
                     let session_bg = std::sync::Arc::clone(&session);
@@ -3792,15 +3799,32 @@ impl SlideEditor {
                         match res {
                             Ok(Some((new_sheet, load_gen, applied_win))) => {
                                 let _ = this.update(cx, |this, cx| {
-                                    // P0 Stale Workbook Guard (§17): verify workbook_id still matches!
+                                    // P0 Stale Workbook & Newer-Edit Guards:
+                                    // 1. Workbook identity must still match.
+                                    // 2. Sheet must not already have been projected.
+                                    // 3. No newer edits may have been flushed since dispatch.
+                                    // 4. Target placeholder sheet must not already contain user-entered cells.
                                     let same_wb = this
                                         .native_session
                                         .as_ref()
                                         .is_some_and(|s| s.workbook_id == expected_wb_id);
-                                    if !same_wb {
+                                    if !same_wb
+                                        || session.is_sheet_projected(index, load_gen)
+                                        || session.edit_revision() != expected_edit_rev
+                                    {
                                         return;
                                     }
                                     if let Some(s) = this.document.presentation_mut().slide_mut(target_slide) {
+                                        let has_local_edits = s.shapes.iter().any(|sh| {
+                                            matches!(
+                                                &sh.kind,
+                                                ibis_doc_model::ShapeKind::Sheet(existing)
+                                                    if !existing.cells.is_empty()
+                                            )
+                                        });
+                                        if has_local_edits {
+                                            return;
+                                        }
                                         crate::native_sheet::apply_materialized_sheet_to_slide(new_sheet, s);
                                         // Commit projected state + viewport window atomically ONLY after apply!
                                         session.mark_sheet_projected(index, load_gen);
@@ -3833,7 +3857,6 @@ impl SlideEditor {
         }
         with_format!(self, clear_page_selection(self));
         self.shape_edit.popup = None;
-        let list_focused = self.list_focus.is_focused(window);
         self.commit_edit(window, cx);
         if list_focused {
             // Committing an edit focuses the workspace; the list keeps the keys.

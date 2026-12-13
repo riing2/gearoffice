@@ -1138,15 +1138,33 @@ impl SheetLayout {
             return out;
         }
         let rows = self.row_tops.len().saturating_sub(1) as u32;
-        let row_at = |y: f32| self.row_tops.partition_point(|&t| t <= y).saturating_sub(1) as u32;
+        let default_row_px = (self.sheet().default_row as f32 * self.scale).max(1.0);
+        let last_known_y = self.row_tops.last().copied().unwrap_or(0.0);
+        let row_at = |y: f32| -> u32 {
+            if y <= 0.0 {
+                return 0;
+            }
+            if y <= last_known_y {
+                self.row_tops.partition_point(|&t| t <= y).saturating_sub(1) as u32
+            } else {
+                rows.saturating_add(((y - last_known_y) / default_row_px).floor() as u32)
+            }
+        };
+        let max_cell_row = self
+            .sheet()
+            .cells
+            .last()
+            .map(|c| c.row.saturating_add(1))
+            .unwrap_or(0);
+        let logical_rows = rows.max(max_cell_row).min(1_048_576);
         let mut first = row_at(top).saturating_sub(1);
-        let last = row_at(bottom).saturating_add(1).min(rows);
+        let last = row_at(bottom).saturating_add(1).min(logical_rows);
         for &(a, b) in &self.merges {
             if a < first && b >= first {
                 first = a;
             }
         }
-        let last_part = rows / PART_ROWS;
+        let last_part = logical_rows / PART_ROWS;
         let mut parts = self.parts.borrow_mut();
         for index in (first / PART_ROWS).min(last_part)..=(last / PART_ROWS).min(last_part) {
             let part = parts.entry(index).or_insert_with(|| {
@@ -1396,7 +1414,14 @@ fn layout(sheet: &Sheet, scale: f32, ctx: &LayoutContext, overlay: Option<&super
         bands: Default::default(),
     };
     let fill_sources = fill_sources(sheet, part_cells);
-    let columns = sheet.columns.len() as u32;
+    let max_part_col = part_cells
+        .iter()
+        .map(|c| c.column.saturating_add(1))
+        .max()
+        .unwrap_or(0);
+    let columns = (sheet.columns.len() as u32)
+        .max(max_part_col.saturating_add(32))
+        .min(16_384);
     let mut center_across_inner: std::collections::HashSet<(u32, u32)> = Default::default();
     for cell in part_cells {
         if covered.contains(&(cell.row, cell.column)) {

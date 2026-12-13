@@ -126,6 +126,9 @@ pub struct NativeWorkbookSession {
     pending_ods_edits: Mutex<HashMap<(usize, u32, u32), gear_odf::OdfCellEdit>>,
     /// Prevents duplicate background activation tasks on rapid sheet switching (§12).
     in_flight_sheets: Mutex<HashSet<usize>>,
+    /// Monotonic edit revision bumped whenever edits are flushed into this session so an
+    /// in-flight background materialization snapshot can NEVER overwrite newer edits.
+    edit_revision: AtomicU64,
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -140,6 +143,7 @@ impl NativeWorkbookSession {
             projected_windows: Mutex::new(HashMap::new()),
             pending_ods_edits: Mutex::new(HashMap::new()),
             in_flight_sheets: Mutex::new(HashSet::new()),
+            edit_revision: AtomicU64::new(0),
         }
     }
 
@@ -153,7 +157,16 @@ impl NativeWorkbookSession {
             projected_windows: Mutex::new(HashMap::new()),
             pending_ods_edits: Mutex::new(HashMap::new()),
             in_flight_sheets: Mutex::new(HashSet::new()),
+            edit_revision: AtomicU64::new(0),
         }
+    }
+
+    pub fn edit_revision(&self) -> u64 {
+        self.edit_revision.load(Ordering::Acquire)
+    }
+
+    pub fn bump_edit_revision(&self) {
+        self.edit_revision.fetch_add(1, Ordering::AcqRel);
     }
 
     pub fn is_ods(&self) -> bool {
@@ -627,20 +640,28 @@ pub fn build_sheet_from_native(
     let default_col_emu = ((layout.default_col_width_chars * 7.5).max(16.0) as i64) * EMU_PER_POINT;
     let default_row_emu = (layout.default_row_height_pt.max(8.0).round() as i64) * EMU_PER_POINT;
 
-    let max_row = layout
-        .max_occupied_row
+    // Logical geometry: allocate explicit `rows`/`columns` ONLY up to custom-sized indices
+    // (never pre-allocating 65,536 default rows or 16,384 default columns on every viewport swap).
+    // Rows/columns beyond explicit arrays extrapolate via `default_row` / `default_column` in
+    // `sheet_view.rs` and `sync_native_viewport_on_scroll()` up to 1,048,576 x 16,384.
+    let explicit_rows = layout
+        .rows
+        .keys()
+        .copied()
         .map(|r| r as usize + 1)
+        .max()
         .unwrap_or(0)
-        .max(cells.iter().map(|c| c.row as usize + 1).max().unwrap_or(0))
         .clamp(100, 65_536);
-    let max_col = layout
-        .max_occupied_col
+    let explicit_cols = layout
+        .cols
+        .keys()
+        .copied()
         .map(|c| c as usize + 1)
+        .max()
         .unwrap_or(0)
-        .max(cells.iter().map(|c| c.col as usize + 1).max().unwrap_or(0))
         .clamp(26, 256);
 
-    let mut columns = vec![default_col_emu; max_col];
+    let mut columns = vec![default_col_emu; explicit_cols];
     for (&col_idx, cm) in &layout.cols {
         if (col_idx as usize) < columns.len() {
             if cm.hidden {
@@ -651,7 +672,7 @@ pub fn build_sheet_from_native(
         }
     }
 
-    let mut rows = vec![default_row_emu; max_row];
+    let mut rows = vec![default_row_emu; explicit_rows];
     for (&row_idx, rm) in &layout.rows {
         if (row_idx as usize) < rows.len() {
             if rm.hidden {
@@ -678,10 +699,14 @@ pub fn build_sheet_from_native(
         .filter(|fp| fp.frozen_rows > 0 || fp.frozen_cols > 0)
         .map(|fp| (fp.frozen_rows, fp.frozen_cols));
 
-    let model_cells: Vec<SheetCell> = cells
+    let mut model_cells: Vec<SheetCell> = cells
         .iter()
         .map(|c| streamed_to_sheet_cell(wb, c, style_count))
         .collect();
+    // `sheet_view.rs::layout()` uses `partition_point(|c| c.row < from)` which requires sorted rows.
+    if !model_cells.is_sorted_by_key(|c| (c.row, c.column)) {
+        model_cells.sort_unstable_by_key(|c| (c.row, c.column));
+    }
 
     Sheet {
         columns,
@@ -713,20 +738,27 @@ fn build_sheet_from_cells_and_styles(
     let default_col_emu = ((layout.default_col_width_chars * 7.5).max(16.0) as i64) * EMU_PER_POINT;
     let default_row_emu = (layout.default_row_height_pt.max(8.0).round() as i64) * EMU_PER_POINT;
 
-    let max_row = layout
-        .max_occupied_row
+    // Logical geometry: allocate explicit `rows`/`columns` ONLY up to custom-sized indices;
+    // rows/columns beyond explicit arrays extrapolate via `default_row` / `default_column` in
+    // `sheet_view.rs` and `sync_native_viewport_on_scroll()` up to 1,048,576 x 16,384.
+    let explicit_rows = layout
+        .rows
+        .keys()
+        .copied()
         .map(|r| r as usize + 1)
+        .max()
         .unwrap_or(0)
-        .max(cells.iter().map(|c| c.row as usize + 1).max().unwrap_or(0))
         .clamp(100, 65_536);
-    let max_col = layout
-        .max_occupied_col
+    let explicit_cols = layout
+        .cols
+        .keys()
+        .copied()
         .map(|c| c as usize + 1)
+        .max()
         .unwrap_or(0)
-        .max(cells.iter().map(|c| c.col as usize + 1).max().unwrap_or(0))
         .clamp(26, 256);
 
-    let mut columns = vec![default_col_emu; max_col];
+    let mut columns = vec![default_col_emu; explicit_cols];
     for (&col_idx, cm) in &layout.cols {
         if (col_idx as usize) < columns.len() {
             if cm.hidden {
@@ -737,7 +769,7 @@ fn build_sheet_from_cells_and_styles(
         }
     }
 
-    let mut rows = vec![default_row_emu; max_row];
+    let mut rows = vec![default_row_emu; explicit_rows];
     for (&row_idx, rm) in &layout.rows {
         if (row_idx as usize) < rows.len() {
             if rm.hidden {
@@ -764,7 +796,7 @@ fn build_sheet_from_cells_and_styles(
         .filter(|fp| fp.frozen_rows > 0 || fp.frozen_cols > 0)
         .map(|fp| (fp.frozen_rows, fp.frozen_cols));
 
-    let model_cells: Vec<SheetCell> = cells
+    let mut model_cells: Vec<SheetCell> = cells
         .iter()
         .map(|c| {
             let (value, kind, text) = map_gear_value_with(&format_display, c, &c.typed);
@@ -786,6 +818,9 @@ fn build_sheet_from_cells_and_styles(
             }
         })
         .collect();
+    if !model_cells.is_sorted_by_key(|c| (c.row, c.column)) {
+        model_cells.sort_unstable_by_key(|c| (c.row, c.column));
+    }
 
     Sheet {
         columns,
@@ -1441,6 +1476,7 @@ pub fn flush_viewport_edits_into_native_session(
                 for e in new_edits {
                     pending.insert((e.sheet_index, e.row, e.col), e);
                 }
+                session.bump_edit_revision();
             }
             Ok(count)
         }
@@ -1531,6 +1567,9 @@ pub fn flush_viewport_edits_into_native_session(
                     .map_err(|e| e.to_string())?;
                     count += 1;
                 }
+            }
+            if count > 0 {
+                session.bump_edit_revision();
             }
             Ok(count)
         }
