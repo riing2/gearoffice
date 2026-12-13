@@ -149,17 +149,20 @@ impl SlideEditor {
         let pdf_tile = {
             let accent = GearTheme::format_accent(&tokens, ibis_formats::Kind::Pdf);
             let card_hover = tokens.surfaces.elevated_hover;
+            let card_mat = GearTheme::material(crate::design_system::MaterialRole::ElevatedGlass, tokens.scheme, Some(ibis_formats::Kind::Pdf));
+            let card_border_style = GearTheme::glass_border_style();
             v_flex()
                 .id("start-open-pdf")
                 .flex_1()
                 .min_w(px(150.))
                 .p(px(16.))
                 .gap_3()
-                .rounded(px(16.))
-                .bg(GearTheme::liquid_glass_gradient(tokens.scheme))
+                .rounded(px(card_mat.radius))
+                .bg(card_mat.bg)
+                .border_style(card_border_style)
                 .border_1()
-                .border_color(glass.rim_soft)
-                .shadow(GearTheme::liquid_glass_shadow(tokens.scheme))
+                .border_color(card_mat.border)
+                .shadow(card_mat.shadows)
                 .cursor_pointer()
                 .hover(move |s| s.bg(card_hover).border_color(accent))
                 .on_click(cx.listener(|this, _, window, cx| this.open_pdf_file(window, cx)))
@@ -169,9 +172,9 @@ impl SlideEditor {
                         .justify_between()
                         .child(
                             div()
-                                .size(px(42.))
+                                .size(px(44.))
                                 .rounded(px(12.))
-                                .bg(accent)
+                                .bg(GearTheme::format_accent_gradient(tokens.scheme, ibis_formats::Kind::Pdf))
                                 .flex()
                                 .items_center()
                                 .justify_center()
@@ -325,7 +328,7 @@ impl SlideEditor {
             .w(px(44.))
             .h(px(44.))
             .rounded(px(12.))
-            .bg(accent)
+            .bg(GearTheme::format_accent_gradient(tokens.scheme, kind))
             .flex()
             .items_center()
             .justify_center()
@@ -341,7 +344,8 @@ impl SlideEditor {
             .child(format!(".{label}"));
 
         let hover_bg = tokens.surfaces.elevated_hover;
-        let glass = GearTheme::liquid_glass(tokens.scheme);
+        let card_mat = GearTheme::material(crate::design_system::MaterialRole::ElevatedGlass, tokens.scheme, Some(kind));
+        let card_border_style = GearTheme::glass_border_style();
 
         v_flex()
             .id(SharedString::from(format!("start-new-{label}")))
@@ -349,11 +353,12 @@ impl SlideEditor {
             .min_w(px(150.))
             .p(px(tokens.spacing.card_padding))
             .gap_3()
-            .rounded(px(16.))
-            .bg(GearTheme::liquid_glass_gradient(tokens.scheme))
+            .rounded(px(card_mat.radius))
+            .bg(card_mat.bg)
+            .border_style(card_border_style)
             .border_1()
-            .border_color(glass.rim_soft)
-            .shadow(GearTheme::liquid_glass_shadow(tokens.scheme))
+            .border_color(card_mat.border)
+            .shadow(card_mat.shadows)
             .cursor_pointer()
             .hover(move |s| s.bg(hover_bg).border_color(accent))
             .child(h_flex().items_center().justify_between().child(icon_badge).child(ext_pill))

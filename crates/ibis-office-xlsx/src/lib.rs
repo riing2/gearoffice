@@ -745,10 +745,10 @@ impl FormatEditor for Workbook {
             &[M::File, M::Edit, M::View, M::Insert, M::Format, M::Data, M::Tools, M::Window, M::Help]
         },
         icon: "table_chart",
-        color: 0x1e8e3e,
+        color: 0x16834b,
         context_tones: [
-            crate::shell::menu_context::ContextTone { fg: 0x157332, bg: 0x1e8e3e, bg_alpha: 0.12 },
-            crate::shell::menu_context::ContextTone { fg: 0x7fd48f, bg: 0x7fd48f, bg_alpha: 0.16 },
+            crate::shell::menu_context::ContextTone { fg: 0x11693b, bg: 0x16834b, bg_alpha: 0.12 },
+            crate::shell::menu_context::ContextTone { fg: 0x34d399, bg: 0x34d399, bg_alpha: 0.18 },
         ],
         menus: &crate::shell::menu_layout::SHEET_MENUS,
         fold_order: {

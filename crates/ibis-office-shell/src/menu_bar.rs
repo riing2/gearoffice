@@ -891,14 +891,11 @@ impl SlideEditor {
                     }
                     None => {
                         if is_accent_pill {
+                            let scheme = if dark { crate::design_system::ColorScheme::Dark } else { crate::design_system::ColorScheme::Light };
                             div()
                                 .rounded_full()
                                 .px(px(2.))
-                                .bg(gpui::linear_gradient(
-                                    135.0,
-                                    gpui::linear_color_stop(gpui::rgb(0x1D8CF8), 0.0),
-                                    gpui::linear_color_stop(gpui::rgb(0x2563EB), 1.0),
-                                ))
+                                .bg(crate::design_system::GearTheme::format_accent_gradient(scheme, kind))
                                 .text_color(gpui::white())
                                 .child(button.rounded_full())
                                 .into_any_element()
@@ -914,9 +911,9 @@ impl SlideEditor {
                     }
                 }))
                 .when(selected, |d| d.child(self.render_open_menu()));
-            // A context menu that appears fades in (not with the system's reduced motion).
+            // A context menu that appears fades in (not with OS or GearOffice Reduced Motion).
             match tone {
-                Some(_) if !cx.reduce_motion() => name
+                Some(_) if !crate::design_system::GearTheme::effective_reduce_motion(cx.reduce_motion()) => name
                     .with_animation(SharedString::from(format!("menu-fade-{id_key}")), Animation::new(std::time::Duration::from_millis(FADE_MS)), |d, t| d.opacity(t))
                     .into_any_element(),
                 _ => name.into_any_element(),

@@ -205,6 +205,27 @@ pub enum GlassLevel {
     Disabled,
 }
 
+/// Semantic material roles for GearOffice Liquid Glass Pro 3-layer visual hierarchy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MaterialRole {
+    /// Layer 1: Calm neutral workspace canvas surrounding documents.
+    Background,
+    /// Layer 1: High-contrast solid paper / spreadsheet / slide / PDF content surface.
+    ContentSurface,
+    /// Layer 2: Primary application chrome (title bar, menu bar, toolbar, status bar).
+    RegularGlass,
+    /// Layer 2/3: Floating inspectors, sidebars, Home cards, and ribbon islands.
+    ElevatedGlass,
+    /// Layer 3: Popovers, dropdown menus, and context menus.
+    FloatingGlass,
+    /// Layer 3: Interactive pills, capsules, and active module triggers.
+    InteractiveGlass,
+    /// Layer 3: Modal dialogs, settings, and alerts with high legibility.
+    ModalSurface,
+    /// High-contrast opaque fallback for Reduced Transparency / Maximum Performance.
+    OpaqueAccessible,
+}
+
 /// Resolved GPU-accelerated Liquid Glass surface configuration for a given [`GlassLevel`].
 #[derive(Clone, Debug)]
 pub struct GlassMaterial {
@@ -361,76 +382,154 @@ impl GearTheme {
 
         match level {
             GlassLevel::Subtle => GlassMaterial {
-                bg: hex_hsla(0xffffff, if perf { 0.14 } else if is_dark { 0.08 } else if ultra { 0.36 } else { 0.48 }),
-                border: hex_hsla(0xffffff, if is_dark { 0.14 } else if ultra { 0.85 } else { 0.65 }),
+                bg: hex_hsla(if is_dark { 0xffffff } else { 0xffffff }, if perf { 0.14 } else if is_dark { 0.07 } else if ultra { 0.42 } else { 0.56 }),
+                border: hex_hsla(if is_dark { 0xffffff } else { 0xcbd5e1 }, if is_dark { 0.12 } else if ultra { 0.72 } else { 0.60 }),
                 shadows: if perf {
                     vec![]
                 } else if ultra {
-                    vec![inset_rim(0.85), cyan_fresnel(0.35)]
+                    vec![inset_rim(0.70)]
                 } else {
-                    vec![inset_rim(0.50)]
+                    vec![inset_rim(0.40)]
                 },
                 radius: 8.0,
             },
             GlassLevel::Regular => GlassMaterial {
                 bg: hex_hsla(
-                    if is_dark { 0x161e2e } else { 0xf7fbff },
-                    if perf { 0.98 } else if is_dark { if ultra { 0.48 } else { 0.72 } } else if ultra { 0.44 } else { 0.68 },
+                    if is_dark { 0x191d26 } else { 0xf8fafd },
+                    if perf { 0.99 } else if is_dark { if ultra { 0.62 } else { 0.78 } } else if ultra { 0.62 } else { 0.80 },
                 ),
                 border: hex_hsla(
-                    if is_dark { 0xffffff } else if ultra { 0xffffff } else { 0xd2dceb },
-                    if perf { 1.0 } else if is_dark { if ultra { 0.16 } else { 0.14 } } else if ultra { 0.48 } else { 0.72 },
+                    if is_dark { 0xffffff } else if ultra { 0xffffff } else { 0xd6dfec },
+                    if perf { 1.0 } else if is_dark { if ultra { 0.14 } else { 0.11 } } else if ultra { 0.65 } else { 0.80 },
                 ),
                 shadows: if perf {
                     vec![]
                 } else if ultra {
-                    vec![drop_shadow(6.0, 18.0, 0.08)]
+                    vec![inset_rim(0.55), drop_shadow(4.0, 14.0, 0.07)]
                 } else {
                     vec![drop_shadow(2.0, 8.0, 0.05)]
                 },
-                radius: if ultra { 16.0 } else { 10.0 },
+                radius: if ultra { 14.0 } else { 10.0 },
             },
             GlassLevel::Elevated => GlassMaterial {
                 bg: hex_hsla(
-                    if is_dark { 0x141b29 } else { 0xf6faff },
-                    if perf { 0.99 } else if is_dark { if ultra { 0.56 } else { 0.78 } } else if ultra { 0.50 } else { 0.74 },
+                    if is_dark { 0x1e232e } else { 0xfbfcfe },
+                    if perf { 0.99 } else if is_dark { if ultra { 0.70 } else { 0.84 } } else if ultra { 0.70 } else { 0.86 },
                 ),
-                border: hex_hsla(0xffffff, if is_dark { if ultra { 0.18 } else { 0.14 } } else if ultra { 0.46 } else { 0.70 }),
+                border: hex_hsla(
+                    if is_dark { 0xffffff } else { 0xd8e0ec },
+                    if perf { 1.0 } else if is_dark { if ultra { 0.15 } else { 0.12 } } else if ultra { 0.72 } else { 0.82 },
+                ),
                 shadows: if perf {
                     vec![drop_shadow(2.0, 8.0, 0.10)]
                 } else if ultra {
                     vec![
-                        drop_shadow(12.0, 32.0, 0.13),
-                        drop_shadow(2.0, 6.0, 0.06),
+                        inset_rim(0.60),
+                        drop_shadow(10.0, 28.0, 0.12),
+                        drop_shadow(2.0, 6.0, 0.05),
                     ]
                 } else {
-                    vec![drop_shadow(6.0, 18.0, 0.10)]
+                    vec![drop_shadow(6.0, 18.0, 0.09)]
                 },
-                radius: if ultra { 20.0 } else { 16.0 },
+                radius: if ultra { 16.0 } else { 14.0 },
             },
             GlassLevel::Accent => GlassMaterial {
-                bg: hex_hsla(0x2563eb, if is_dark { 0.28 } else if ultra { 0.18 } else { 0.14 }),
-                border: hex_hsla(0x38bdf8, if is_dark { 0.55 } else if ultra { 0.75 } else { 0.50 }),
+                bg: hex_hsla(0x2563eb, if is_dark { 0.28 } else if ultra { 0.16 } else { 0.12 }),
+                border: hex_hsla(0x38bdf8, if is_dark { 0.50 } else if ultra { 0.65 } else { 0.45 }),
                 shadows: if perf {
                     vec![]
                 } else if ultra {
-                    vec![cyan_halo(3.0, 12.0, 0.22), inset_rim(0.85), cyan_fresnel(0.40)]
+                    vec![cyan_halo(3.0, 12.0, 0.18), inset_rim(0.75), cyan_fresnel(0.28)]
                 } else {
-                    vec![drop_shadow(2.0, 8.0, 0.08), inset_rim(0.60)]
+                    vec![drop_shadow(2.0, 8.0, 0.07), inset_rim(0.50)]
                 },
                 radius: 10.0,
             },
             GlassLevel::Solid => GlassMaterial {
-                bg: hex_hsla(if is_dark { 0x262626 } else { 0xffffff }, 1.0),
-                border: hex_hsla(if is_dark { 0x3f4756 } else { 0xd2dceb }, 1.0),
+                bg: hex_hsla(if is_dark { 0x242a36 } else { 0xffffff }, 1.0),
+                border: hex_hsla(if is_dark { 0x374151 } else { 0xd6dfec }, 1.0),
                 shadows: vec![drop_shadow(2.0, 10.0, 0.08)],
                 radius: 0.0,
             },
             GlassLevel::Disabled => GlassMaterial {
-                bg: hex_hsla(if is_dark { 0x1e222b } else { 0xeef2f7 }, 0.60),
-                border: hex_hsla(if is_dark { 0xffffff } else { 0xcbd5e1 }, 0.35),
+                bg: hex_hsla(if is_dark { 0x1e232e } else { 0xeef2f7 }, 0.60),
+                border: hex_hsla(if is_dark { 0xffffff } else { 0xcbd5e1 }, 0.30),
                 shadows: vec![],
                 radius: 8.0,
+            },
+        }
+    }
+
+    /// Resolves a semantic [`MaterialRole`] into a concrete [`GlassMaterial`] adapted to
+    /// the current [`PerformanceMode`], [`ColorScheme`], and optional document [`Kind`].
+    pub fn material(role: MaterialRole, scheme: ColorScheme, kind: Option<Kind>) -> GlassMaterial {
+        let mode = Self::performance_mode();
+        let perf = matches!(mode, PerformanceMode::Performance | PerformanceMode::ReducedTransparency);
+        let is_dark = matches!(scheme, ColorScheme::Dark);
+        if perf && !matches!(role, MaterialRole::ContentSurface) {
+            return GlassMaterial {
+                bg: hex_hsla(if is_dark { 0x1e232e } else { 0xf6f8fb }, 1.0),
+                border: hex_hsla(if is_dark { 0x333c4d } else { 0xd0d8e5 }, 1.0),
+                shadows: if matches!(role, MaterialRole::FloatingGlass | MaterialRole::ModalSurface) {
+                    vec![gpui::BoxShadow {
+                        color: hex_hsla(0x000000, if is_dark { 0.38 } else { 0.10 }),
+                        offset: point(px(0.), px(4.)),
+                        blur_radius: px(12.),
+                        spread_radius: px(0.),
+                        inset: false,
+                    }]
+                } else {
+                    vec![]
+                },
+                radius: match role {
+                    MaterialRole::Background => 0.0,
+                    MaterialRole::ModalSurface | MaterialRole::ElevatedGlass | MaterialRole::FloatingGlass => 14.0,
+                    MaterialRole::InteractiveGlass => 10.0,
+                    _ => 8.0,
+                },
+            };
+        }
+        match role {
+            MaterialRole::Background => GlassMaterial {
+                bg: hex_hsla(if is_dark { 0x14171f } else { 0xeef2f7 }, 1.0),
+                border: gpui::transparent_black(),
+                shadows: vec![],
+                radius: 0.0,
+            },
+            MaterialRole::ContentSurface => Self::glass_material(GlassLevel::Solid, scheme),
+            MaterialRole::RegularGlass => Self::glass_material(GlassLevel::Regular, scheme),
+            MaterialRole::ElevatedGlass => Self::glass_material(GlassLevel::Elevated, scheme),
+            MaterialRole::FloatingGlass => {
+                let mut m = Self::glass_material(GlassLevel::Elevated, scheme);
+                m.bg = hex_hsla(if is_dark { 0x242a36 } else { 0xffffff }, if is_dark { 0.92 } else { 0.94 });
+                m.radius = 12.0;
+                m
+            }
+            MaterialRole::InteractiveGlass => {
+                let mut m = Self::glass_material(GlassLevel::Accent, scheme);
+                if let Some(k) = kind {
+                    let tokens = Self::for_scheme(scheme);
+                    let accent = Self::format_accent(&tokens, k);
+                    let mut bg = accent;
+                    bg.a = if is_dark { 0.24 } else { 0.13 };
+                    let mut border = accent;
+                    border.a = if is_dark { 0.55 } else { 0.42 };
+                    m.bg = bg;
+                    m.border = border;
+                }
+                m
+            }
+            MaterialRole::ModalSurface => GlassMaterial {
+                bg: hex_hsla(if is_dark { 0x282f3d } else { 0xffffff }, if is_dark { 0.96 } else { 0.97 }),
+                border: hex_hsla(if is_dark { 0xffffff } else { 0xd0d8e5 }, if is_dark { 0.14 } else { 0.90 }),
+                shadows: Self::liquid_glass_shadow(scheme),
+                radius: 14.0,
+            },
+            MaterialRole::OpaqueAccessible => GlassMaterial {
+                bg: hex_hsla(if is_dark { 0x1e232e } else { 0xffffff }, 1.0),
+                border: hex_hsla(if is_dark { 0x475569 } else { 0x94a3b8 }, 1.0),
+                shadows: vec![],
+                radius: 10.0,
             },
         }
     }
@@ -453,16 +552,16 @@ impl GearTheme {
                 gpui::linear_color_stop(gpui::rgb(0xd4ecff), 0.0),
                 gpui::linear_color_stop(gpui::rgb(0xe8e6ff), 1.0),
             ),
-            (ColorScheme::Dark, PerformanceMode::Performance | PerformanceMode::ReducedTransparency) => gpui::rgb(0x181b22).into(),
+            (ColorScheme::Dark, PerformanceMode::Performance | PerformanceMode::ReducedTransparency) => gpui::rgb(0x14171f).into(),
             (ColorScheme::Dark, PerformanceMode::Auto | PerformanceMode::ReducedMotion) => gpui::linear_gradient(
                 145.0,
-                gpui::linear_color_stop(gpui::rgb(0x161a22), 0.0),
-                gpui::linear_color_stop(gpui::rgb(0x1c212c), 1.0),
+                gpui::linear_color_stop(gpui::rgb(0x14171f), 0.0),
+                gpui::linear_color_stop(gpui::rgb(0x191d26), 1.0),
             ),
             (ColorScheme::Dark, PerformanceMode::HighQuality) => gpui::linear_gradient(
                 135.0,
-                gpui::linear_color_stop(gpui::rgb(0x0f1c2e), 0.0),
-                gpui::linear_color_stop(gpui::rgb(0x1b1934), 1.0),
+                gpui::linear_color_stop(gpui::rgb(0x131823), 0.0),
+                gpui::linear_color_stop(gpui::rgb(0x1a1e2b), 1.0),
             ),
         }
     }
@@ -525,39 +624,39 @@ impl GearTheme {
             ColorScheme::Light => DesignTokens {
                 scheme,
                 surfaces: SurfaceTokens {
-                    window_bg: hex_hsla(0xe8eff9, window_alpha),
-                    titlebar: hex_hsla(0xe8eff9, header_alpha),
-                    toolbar: hex_hsla(0xf3f7fd, bar_alpha),
-                    canvas_bg: hex_hsla(0xe8eff9, 1.0),
+                    window_bg: hex_hsla(0xeef2f7, window_alpha),
+                    titlebar: hex_hsla(0xf4f6fa, header_alpha),
+                    toolbar: hex_hsla(0xf8fafd, bar_alpha),
+                    canvas_bg: hex_hsla(0xeef2f7, 1.0),
                     elevated: hex_hsla(0xffffff, 1.0),
-                    elevated_hover: hex_hsla(0xf3f7fd, 1.0),
-                    inspector: hex_hsla(0xf3f7fd, glass_alpha),
-                    inspector_header: hex_hsla(0xe8eff9, header_alpha),
-                    popover: hex_hsla(0xffffff, if effects { 0.90 } else { 1.0 }),
-                    pill_bg: hex_hsla(0xdde6f4, 0.78),
-                    pill_hover: hex_hsla(0xcbd8ee, 0.88),
+                    elevated_hover: hex_hsla(0xf4f7fc, 1.0),
+                    inspector: hex_hsla(0xf8fafd, glass_alpha),
+                    inspector_header: hex_hsla(0xf4f6fa, header_alpha),
+                    popover: hex_hsla(0xffffff, if effects { 0.94 } else { 1.0 }),
+                    pill_bg: hex_hsla(0xe4eaf3, 0.78),
+                    pill_hover: hex_hsla(0xd6dfec, 0.88),
                 },
                 text: TextTokens {
-                    primary: hex_hsla(0x152238, 1.0),
-                    secondary: hex_hsla(0x52647d, 1.0),
-                    tertiary: hex_hsla(0x8492a6, 1.0),
+                    primary: hex_hsla(0x111827, 1.0),
+                    secondary: hex_hsla(0x4b5563, 1.0),
+                    tertiary: hex_hsla(0x808c9e, 1.0),
                     on_accent: hex_hsla(0xffffff, 1.0),
                 },
                 borders: BorderTokens {
-                    hairline: hex_hsla(0xd2dceb, 0.92),
-                    subtle: hex_hsla(0xe1e9f5, 0.92),
-                    strong: hex_hsla(0xbfd0e6, 1.0),
+                    hairline: hex_hsla(0xd6dfec, 0.92),
+                    subtle: hex_hsla(0xe4ebf5, 0.92),
+                    strong: hex_hsla(0xbcc9dc, 1.0),
                     focus_ring: hex_hsla(0x2563eb, 0.55),
                 },
                 accents: AccentTokens {
                     primary: hex_hsla(0x2563eb, 1.0),
                     primary_hover: hex_hsla(0x1d4ed8, 1.0),
                     primary_active: hex_hsla(0x1e40af, 1.0),
-                    primary_soft: hex_hsla(0xe8f2ff, 1.0),
+                    primary_soft: hex_hsla(0xe8f1ff, 1.0),
                     document: hex_hsla(0x2563eb, 1.0),
-                    workbook: hex_hsla(0x107c41, 1.0),
-                    presentation: hex_hsla(0xd24726, 1.0),
-                    pdf: hex_hsla(0xc5221f, 1.0),
+                    workbook: hex_hsla(0x16834b, 1.0),
+                    presentation: hex_hsla(0xd65a32, 1.0),
+                    pdf: hex_hsla(0xd83650, 1.0),
                 },
                 spacing,
                 radii,
@@ -565,39 +664,39 @@ impl GearTheme {
             ColorScheme::Dark => DesignTokens {
                 scheme,
                 surfaces: SurfaceTokens {
-                    window_bg: hex_hsla(0x181b22, window_alpha),
-                    titlebar: hex_hsla(0x1b2029, header_alpha),
-                    toolbar: hex_hsla(0x20242d, bar_alpha),
-                    canvas_bg: hex_hsla(0x1c1c1e, 1.0),
-                    elevated: hex_hsla(0x2a2c32, 1.0),
-                    elevated_hover: hex_hsla(0x353740, 1.0),
-                    inspector: hex_hsla(0x1e222b, glass_alpha),
-                    inspector_header: hex_hsla(0x1e222b, header_alpha),
-                    popover: hex_hsla(0x232732, bar_alpha),
-                    pill_bg: hex_hsla(0x2f3138, 0.80),
-                    pill_hover: hex_hsla(0x3c3f49, 0.88),
+                    window_bg: hex_hsla(0x14171f, window_alpha),
+                    titlebar: hex_hsla(0x191d26, header_alpha),
+                    toolbar: hex_hsla(0x1e232e, bar_alpha),
+                    canvas_bg: hex_hsla(0x14171f, 1.0),
+                    elevated: hex_hsla(0x242a36, 1.0),
+                    elevated_hover: hex_hsla(0x2c3342, 1.0),
+                    inspector: hex_hsla(0x1e232e, glass_alpha),
+                    inspector_header: hex_hsla(0x191d26, header_alpha),
+                    popover: hex_hsla(0x242a36, if effects { 0.92 } else { 1.0 }),
+                    pill_bg: hex_hsla(0x282f3d, 0.82),
+                    pill_hover: hex_hsla(0x333c4d, 0.90),
                 },
                 text: TextTokens {
-                    primary: hex_hsla(0xe5e7eb, 1.0),
-                    secondary: hex_hsla(0x9ca3af, 1.0),
-                    tertiary: hex_hsla(0x6b7280, 1.0),
+                    primary: hex_hsla(0xf1f5f9, 1.0),
+                    secondary: hex_hsla(0xa3b1c6, 1.0),
+                    tertiary: hex_hsla(0x6e7e94, 1.0),
                     on_accent: hex_hsla(0xffffff, 1.0),
                 },
                 borders: BorderTokens {
-                    hairline: hex_hsla(0x32343a, 1.0),
-                    subtle: hex_hsla(0x2c2e34, 1.0),
-                    strong: hex_hsla(0x3e414b, 1.0),
-                    focus_ring: hex_hsla(0x0a84ff, 0.65),
+                    hairline: hex_hsla(0xffffff, 0.11),
+                    subtle: hex_hsla(0xffffff, 0.07),
+                    strong: hex_hsla(0xffffff, 0.18),
+                    focus_ring: hex_hsla(0x5b9bff, 0.65),
                 },
                 accents: AccentTokens {
-                    primary: hex_hsla(0x0a84ff, 1.0),
-                    primary_hover: hex_hsla(0x3399ff, 1.0),
-                    primary_active: hex_hsla(0x006ee0, 1.0),
-                    primary_soft: hex_hsla(0x1a2d45, 1.0),
-                    document: hex_hsla(0x4f93ff, 1.0),
-                    workbook: hex_hsla(0x34c759, 1.0),
-                    presentation: hex_hsla(0xff7b47, 1.0),
-                    pdf: hex_hsla(0xff5a52, 1.0),
+                    primary: hex_hsla(0x5b9bff, 1.0),
+                    primary_hover: hex_hsla(0x7ab0ff, 1.0),
+                    primary_active: hex_hsla(0x3b82f6, 1.0),
+                    primary_soft: hex_hsla(0x1b2b44, 1.0),
+                    document: hex_hsla(0x5b9bff, 1.0),
+                    workbook: hex_hsla(0x34d399, 1.0),
+                    presentation: hex_hsla(0xfb8c5b, 1.0),
+                    pdf: hex_hsla(0xfb5b75, 1.0),
                 },
                 spacing,
                 radii,
@@ -615,56 +714,87 @@ impl GearTheme {
         }
     }
 
-    /// Format-tinted Top Header / Titlebar surface `(background, bottom_border)` matching
-    /// Microsoft Word (Blue), Excel (Green), PowerPoint (Coral/Orange), and PDF (Rose-Red)
-    /// in a balanced pastel tone that transitions smoothly into `menubar_surface`.
+    /// Subtle translucent tint derived from the active module accent for pills, active tabs, and chips.
+    pub fn format_accent_soft(scheme: ColorScheme, kind: Kind) -> Hsla {
+        let tokens = Self::for_scheme(scheme);
+        let mut c = Self::format_accent(&tokens, kind);
+        c.a = match scheme {
+            ColorScheme::Light => 0.12,
+            ColorScheme::Dark => 0.22,
+        };
+        c
+    }
+
+    /// Refined 135° Liquid Glass capsule gradient keyed to the active module accent
+    /// (Word Sapphire Blue, Excel Emerald Green, PowerPoint Warm Coral, PDF Ruby Rose).
+    pub fn format_accent_gradient(scheme: ColorScheme, kind: Kind) -> Background {
+        let (start, end) = match (scheme, kind) {
+            (ColorScheme::Light, Kind::Document) => (0x3b82f6, 0x2563eb),
+            (ColorScheme::Light, Kind::Workbook) => (0x1e9d5b, 0x16834b),
+            (ColorScheme::Light, Kind::Presentation) => (0xe56c43, 0xd65a32),
+            (ColorScheme::Light, Kind::Pdf) => (0xe54660, 0xd83650),
+            (ColorScheme::Dark, Kind::Document) => (0x3b82f6, 0x2563eb),
+            (ColorScheme::Dark, Kind::Workbook) => (0x16a34a, 0x15803d),
+            (ColorScheme::Dark, Kind::Presentation) => (0xea6a3c, 0xc94f26),
+            (ColorScheme::Dark, Kind::Pdf) => (0xe13d58, 0xc82b45),
+        };
+        gpui::linear_gradient(
+            135.0,
+            gpui::linear_color_stop(gpui::rgb(start), 0.0),
+            gpui::linear_color_stop(gpui::rgb(end), 1.0),
+        )
+    }
+
+    /// Refined neutral frosted Top Header / Titlebar surface `(background, bottom_border)` with a
+    /// subtle whisper tint per module (Word Sapphire, Excel Emerald, PowerPoint Coral, PDF Ruby)
+    /// — never an oversaturated full-width bar.
     pub fn header_surface(scheme: ColorScheme, kind: Kind) -> (Hsla, Hsla) {
         if Self::is_ultra_glass() {
             return (gpui::transparent_black(), gpui::transparent_black());
         }
         let a = if Self::visual_effects_enabled() {
             match scheme {
-                ColorScheme::Light => 0.78,
-                ColorScheme::Dark => 0.76,
+                ColorScheme::Light => 0.84,
+                ColorScheme::Dark => 0.84,
             }
         } else {
             1.0
         };
         match (scheme, kind) {
-            (ColorScheme::Light, Kind::Document) => (hex_hsla(0xbdd7f7, a), hex_hsla(0x9bc0ee, 0.85)),
-            (ColorScheme::Light, Kind::Workbook) => (hex_hsla(0xb7e2ca, a), hex_hsla(0x90cfa9, 0.85)),
-            (ColorScheme::Light, Kind::Presentation) => (hex_hsla(0xf3c4b4, a), hex_hsla(0xe4a18c, 0.85)),
-            (ColorScheme::Light, Kind::Pdf) => (hex_hsla(0xf3c3c8, a), hex_hsla(0xe39fa7, 0.85)),
-            (ColorScheme::Dark, Kind::Document) => (hex_hsla(0x162d4f, a), hex_hsla(0x284978, 0.85)),
-            (ColorScheme::Dark, Kind::Workbook) => (hex_hsla(0x123623, a), hex_hsla(0x215c3d, 0.85)),
-            (ColorScheme::Dark, Kind::Presentation) => (hex_hsla(0x452017, a), hex_hsla(0x733728, 0.85)),
-            (ColorScheme::Dark, Kind::Pdf) => (hex_hsla(0x421c24, a), hex_hsla(0x70303d, 0.85)),
+            (ColorScheme::Light, Kind::Document) => (hex_hsla(0xeef3fb, a), hex_hsla(0xd4e0f2, 0.85)),
+            (ColorScheme::Light, Kind::Workbook) => (hex_hsla(0xedf7f1, a), hex_hsla(0xcfe6d9, 0.85)),
+            (ColorScheme::Light, Kind::Presentation) => (hex_hsla(0xfaf2ee, a), hex_hsla(0xebd4ca, 0.85)),
+            (ColorScheme::Light, Kind::Pdf) => (hex_hsla(0xfaf0f2, a), hex_hsla(0xecd0d5, 0.85)),
+            (ColorScheme::Dark, Kind::Document) => (hex_hsla(0x19202d, a), hex_hsla(0x2a364c, 0.85)),
+            (ColorScheme::Dark, Kind::Workbook) => (hex_hsla(0x16241f, a), hex_hsla(0x243f35, 0.85)),
+            (ColorScheme::Dark, Kind::Presentation) => (hex_hsla(0x261d1b, a), hex_hsla(0x42302b, 0.85)),
+            (ColorScheme::Dark, Kind::Pdf) => (hex_hsla(0x261a1e, a), hex_hsla(0x422a32, 0.85)),
         }
     }
 
-    /// Softer transitional mist tint for the Menu Bar directly below the Titlebar so the
-    /// 3-row chrome flows smoothly from Titlebar → Menu Bar → Frosted Toolbar.
+    /// Neutral frosted Menu Bar surface directly below the Titlebar so the 3-row chrome
+    /// transitions seamlessly from Titlebar → Menu Bar → Floating Ribbon/Toolbar.
     pub fn menubar_surface(scheme: ColorScheme, kind: Kind) -> Hsla {
         if Self::is_ultra_glass() {
             return gpui::transparent_black();
         }
         let a = if Self::visual_effects_enabled() {
             match scheme {
-                ColorScheme::Light => 0.82,
-                ColorScheme::Dark => 0.80,
+                ColorScheme::Light => 0.86,
+                ColorScheme::Dark => 0.86,
             }
         } else {
             1.0
         };
         match (scheme, kind) {
-            (ColorScheme::Light, Kind::Document) => hex_hsla(0xd8e8fa, a),
-            (ColorScheme::Light, Kind::Workbook) => hex_hsla(0xd3efe0, a),
-            (ColorScheme::Light, Kind::Presentation) => hex_hsla(0xf8ddd4, a),
-            (ColorScheme::Light, Kind::Pdf) => hex_hsla(0xf8dcdf, a),
-            (ColorScheme::Dark, Kind::Document) => hex_hsla(0x1b2f4d, a),
-            (ColorScheme::Dark, Kind::Workbook) => hex_hsla(0x173626, a),
-            (ColorScheme::Dark, Kind::Presentation) => hex_hsla(0x3b2019, a),
-            (ColorScheme::Dark, Kind::Pdf) => hex_hsla(0x381d23, a),
+            (ColorScheme::Light, Kind::Document) => hex_hsla(0xf3f7fc, a),
+            (ColorScheme::Light, Kind::Workbook) => hex_hsla(0xf2f9f5, a),
+            (ColorScheme::Light, Kind::Presentation) => hex_hsla(0xfcf6f3, a),
+            (ColorScheme::Light, Kind::Pdf) => hex_hsla(0xfcf4f6, a),
+            (ColorScheme::Dark, Kind::Document) => hex_hsla(0x1b222f, a),
+            (ColorScheme::Dark, Kind::Workbook) => hex_hsla(0x182520, a),
+            (ColorScheme::Dark, Kind::Presentation) => hex_hsla(0x261e1c, a),
+            (ColorScheme::Dark, Kind::Pdf) => hex_hsla(0x261c20, a),
         }
     }
 
@@ -885,15 +1015,37 @@ mod tests {
         let dark = GearTheme::for_scheme(ColorScheme::Dark);
         assert_ne!(light.surfaces.window_bg, dark.surfaces.window_bg);
         assert_ne!(light.text.primary, dark.text.primary);
-        assert!(light.surfaces.inspector.a < 1.0 && light.surfaces.inspector.a >= 0.9);
-        assert!(dark.surfaces.inspector.a < 1.0 && dark.surfaces.inspector.a >= 0.9);
+        assert!(light.surfaces.inspector.a > 0.6 && light.surfaces.inspector.a <= 1.0);
+        assert!(dark.surfaces.inspector.a > 0.6 && dark.surfaces.inspector.a <= 1.0);
         assert_eq!(light.radii.inspector, 14.0);
     }
 
     #[test]
-    fn format_accents_map_all_office_kinds() {
-        let tokens = GearTheme::for_scheme(ColorScheme::Light);
-        assert_ne!(GearTheme::format_accent(&tokens, Kind::Document), GearTheme::format_accent(&tokens, Kind::Workbook));
-        assert_ne!(GearTheme::format_accent(&tokens, Kind::Workbook), GearTheme::format_accent(&tokens, Kind::Presentation));
+    fn format_accents_map_all_four_office_kinds_distinctly() {
+        for scheme in [ColorScheme::Light, ColorScheme::Dark] {
+            let tokens = GearTheme::for_scheme(scheme);
+            let doc = GearTheme::format_accent(&tokens, Kind::Document);
+            let wb = GearTheme::format_accent(&tokens, Kind::Workbook);
+            let ppt = GearTheme::format_accent(&tokens, Kind::Presentation);
+            let pdf = GearTheme::format_accent(&tokens, Kind::Pdf);
+            assert_ne!(doc, wb);
+            assert_ne!(wb, ppt);
+            assert_ne!(ppt, pdf);
+            assert_ne!(doc, pdf);
+        }
+    }
+
+    #[test]
+    fn material_roles_resolve_cleanly_for_light_and_dark() {
+        for scheme in [ColorScheme::Light, ColorScheme::Dark] {
+            let bg = GearTheme::material(MaterialRole::Background, scheme, None);
+            let content = GearTheme::material(MaterialRole::ContentSurface, scheme, None);
+            let modal = GearTheme::material(MaterialRole::ModalSurface, scheme, Some(Kind::Pdf));
+            let interactive = GearTheme::material(MaterialRole::InteractiveGlass, scheme, Some(Kind::Workbook));
+            assert_eq!(bg.bg.a, 1.0);
+            assert_eq!(content.bg.a, 1.0);
+            assert!(modal.bg.a >= 0.95);
+            assert!(interactive.bg.a > 0.0 && interactive.bg.a < 0.5);
+        }
     }
 }

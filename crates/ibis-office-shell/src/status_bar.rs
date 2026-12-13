@@ -122,10 +122,12 @@ impl SlideEditor {
         let tokens = crate::design_system::GearTheme::current();
         let is_ultra = crate::design_system::GearTheme::is_ultra_glass();
         let glass_style = crate::design_system::GearTheme::glass_border_style();
-        let glass_bar = crate::design_system::GearTheme::glass_material(
-            crate::design_system::GlassLevel::Regular,
+        let glass_bar = crate::design_system::GearTheme::material(
+            crate::design_system::MaterialRole::RegularGlass,
             tokens.scheme,
+            Some(self.kind()),
         );
+        let status_accent = crate::design_system::GearTheme::format_accent(&tokens, self.kind());
         h_flex()
             .relative()
             .h(px(28.))
@@ -139,6 +141,7 @@ impl SlideEditor {
             .border_style(glass_style)
             .border_t_1()
             .border_color(if is_ultra { glass_bar.border } else { tokens.borders.hairline })
+            .child(div().size(px(6.)).rounded_full().bg(status_accent).flex_none())
             .child(crate::editor::bounds_observer({
                 let layout = layout.clone();
                 move |bounds, window, _| {

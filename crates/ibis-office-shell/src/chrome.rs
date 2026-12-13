@@ -105,19 +105,19 @@ impl SlideEditor {
     pub(crate) fn header_colors(&self) -> HeaderColors {
         use ibis_formats::Kind;
         match self.kind() {
-            Kind::Workbook if self.has_document => HeaderColors { title: 0x155f3b, strip: 0xd8ebe0, border: 0x97c5ac },
-            Kind::Presentation if self.has_document => HeaderColors { title: 0x9a3c20, strip: 0xfae9df, border: 0xdcb198 },
-            Kind::Pdf if self.has_document => HeaderColors { title: 0x593896, strip: 0xece8f8, border: 0xb9afdd },
-            _ => HeaderColors { title: 0x174a91, strip: 0xdce7f8, border: 0xa0bde5 },
+            Kind::Workbook if self.has_document => HeaderColors { title: 0x16834b, strip: 0xedf7f1, border: 0xcfe6d9 },
+            Kind::Presentation if self.has_document => HeaderColors { title: 0xd65a32, strip: 0xfaf2ee, border: 0xebd4ca },
+            Kind::Pdf if self.has_document => HeaderColors { title: 0xd83650, strip: 0xfaf0f2, border: 0xecd0d5 },
+            _ => HeaderColors { title: 0x2563eb, strip: 0xeef3fb, border: 0xd4e0f2 },
         }
     }
 }
 /// The background of the primary button (the main action of a panel or dialog: 適用, OK, 挿入, 保存…), one colour for the
 /// whole app. The text on it is white. A button is made primary with `.primary()`; this sets what that looks like.
-pub const PRIMARY_BUTTON_BG: u32 = 0x185abd;
+pub const PRIMARY_BUTTON_BG: u32 = 0x2563eb;
 /// The primary button's background under the pointer and while pressed.
-const PRIMARY_BUTTON_HOVER_BG: u32 = 0x104c9c;
-const PRIMARY_BUTTON_ACTIVE_BG: u32 = 0x0c3b7b;
+const PRIMARY_BUTTON_HOVER_BG: u32 = 0x1d4ed8;
+const PRIMARY_BUTTON_ACTIVE_BG: u32 = 0x1e40af;
 /// The icon in a menu row is drawn this many times larger than the menu's own icon size (12 px).
 pub(crate) const MENU_ICON_SCALE: f32 = 1.4;
 pub(crate) const TOOLBAR_BG: u32 = 0xffffff;
@@ -2025,15 +2025,9 @@ impl SlideEditor {
             None => name,
         };
         let ext_upper: SharedString = self.format_info().extension.to_ascii_uppercase().into();
-        let badge_accent: Hsla = match self.kind() {
-            ibis_formats::Kind::Workbook => gpui::rgb(0x107c41).into(),
-            ibis_formats::Kind::Document => gpui::rgb(0x185abd).into(),
-            ibis_formats::Kind::Presentation => gpui::rgb(0xc43e1c).into(),
-            ibis_formats::Kind::Pdf => gpui::rgb(0xc5221f).into(),
-        };
-        let mut badge_bg = badge_accent;
-        badge_bg.a = if is_dark { 0.22 } else { 0.12 };
-        let title_fg: Hsla = if is_dark { gpui::rgb(0xf3f4f6).into() } else { gpui::rgb(0x111827).into() };
+        let badge_accent: Hsla = crate::design_system::GearTheme::format_accent(&tokens, self.kind());
+        let badge_bg = crate::design_system::GearTheme::format_accent_soft(tokens.scheme, self.kind());
+        let title_fg: Hsla = tokens.text.primary;
 
         let show_comments = crate::format::with_format!(self, show_comments(self));
         let mut format_buttons = crate::format::with_format!(self, title_buttons(self));
@@ -2859,23 +2853,25 @@ impl SlideEditor {
         // The tabs show with their panels, or with none open; another
         // panel (the name manager, ...) has its own title only.
         let selected = tabs_of.iter().position(|t| crate::i18n::text(t.panel_title) == crate::i18n::text(&panel.title));
+        let tab_tokens = crate::design_system::GearTheme::current();
+        let tab_accent = crate::design_system::GearTheme::format_accent(&tab_tokens, self.kind());
         let tabs = (selected.is_some() || panel.title.is_empty()).then(|| {
-            h_flex().h(px(40.)).px(px(6.)).gap(px(1.)).flex_shrink_0().border_b_1().border_color(rgb(BORDER)).children(tabs_of.iter().enumerate().map(|(i, tab)| {
+            h_flex().h(px(40.)).px(px(6.)).gap(px(2.)).flex_shrink_0().border_b_1().border_color(tab_tokens.borders.hairline).children(tabs_of.iter().enumerate().map(|(i, tab)| {
                 let on = selected == Some(i);
                 let handler = tab.open.clone();
                 div()
                     .id(("sidebar-tab", i))
                     .h_full()
-                    .px(px(4.))
+                    .px(px(6.))
                     .flex()
                     .items_center()
                     .justify_center()
                     .cursor_pointer()
                     .text_size(px(12.))
                     .whitespace_nowrap()
-                    .text_color(if on { rgb(0x0b57d0) } else { rgb(TEXT_SECONDARY) })
-                    .when(on, |d| d.font_weight(FontWeight::MEDIUM).border_b_2().border_color(rgb(0x0b57d0)))
-                    .hover(|s| s.bg(crate::palette::shade(0.27, 0.06)))
+                    .text_color(if on { tab_accent } else { tab_tokens.text.secondary })
+                    .when(on, |d| d.font_weight(FontWeight::SEMIBOLD).border_b_2().border_color(tab_accent))
+                    .hover(|s| s.bg(tab_tokens.surfaces.pill_hover))
                     .child(crate::i18n::text(tab.label))
                     .on_click(listener(&editor, &handler))
             }))
@@ -3389,17 +3385,21 @@ fn render_ribbon_toolbar(
 ) -> AnyElement {
     let tokens = crate::design_system::GearTheme::current();
     let is_dark = matches!(tokens.scheme, crate::design_system::ColorScheme::Dark);
-    let tray_bg: Hsla = if is_dark { tokens.surfaces.toolbar } else { gpui::rgb(0xEAF1FA).into() };
-    let island_bg: Hsla = if is_dark { gpui::rgba(0x2A2F3A_CC).into() } else { gpui::rgba(0xFFFFFF_CC).into() };
-    let island_rim: Hsla = if is_dark { gpui::rgba(0xFFFFFF_1A).into() } else { gpui::rgba(0xFFFFFF_FF).into() };
-    let island_shadow = vec![gpui::BoxShadow {
-        color: gpui::rgba(if is_dark { 0x000000_33 } else { 0x0F172A_0D }).into(),
-        offset: point(px(0.), px(2.)),
-        blur_radius: px(8.),
-        spread_radius: px(0.),
-        inset: false,
-    }];
-    let label_color: Hsla = if is_dark { tokens.text.tertiary } else { gpui::rgb(0x64748B).into() };
+    let glass_style = crate::design_system::GearTheme::glass_border_style();
+    let island_mat = crate::design_system::GearTheme::material(
+        crate::design_system::MaterialRole::ElevatedGlass,
+        tokens.scheme,
+        Some(kind),
+    );
+    let tray_bg: Hsla = if crate::design_system::GearTheme::is_ultra_glass() {
+        gpui::transparent_black()
+    } else {
+        tokens.surfaces.toolbar
+    };
+    let island_bg: Hsla = island_mat.bg;
+    let island_rim: Hsla = island_mat.border;
+    let island_shadow = island_mat.shadows;
+    let label_color: Hsla = tokens.text.tertiary;
     let (_, strip_border) = crate::design_system::GearTheme::header_surface(tokens.scheme, kind);
 
     let mut row = h_flex()
@@ -3426,11 +3426,11 @@ fn render_ribbon_toolbar(
             RibbonBody::HeroAi(btn) => render_ribbon_hero_ai(&btn, idx, editor),
             RibbonBody::Clipboard { paste, stack } => {
                 let inner = render_ribbon_clipboard(&paste, &stack, idx, editor, is_dark);
-                wrap_ribbon_island(island.id, &island.label, island.push_right, inner, island_bg, island_rim, &island_shadow, label_color)
+                wrap_ribbon_island(island.id, &island.label, island.push_right, inner, island_bg, island_rim, glass_style, &island_shadow, label_color)
             }
             RibbonBody::TwoRows { top, bottom } => {
                 let inner = render_ribbon_two_rows(&top, &bottom, &mut idx, editor);
-                wrap_ribbon_island(island.id, &island.label, island.push_right, inner, island_bg, island_rim, &island_shadow, label_color)
+                wrap_ribbon_island(island.id, &island.label, island.push_right, inner, island_bg, island_rim, glass_style, &island_shadow, label_color)
             }
         };
         idx += 50;
@@ -3470,6 +3470,7 @@ fn wrap_ribbon_island(
     body: AnyElement,
     bg: Hsla,
     rim: Hsla,
+    border_style: gpui::BorderStyle,
     shadow: &[gpui::BoxShadow],
     label_color: Hsla,
 ) -> AnyElement {
@@ -3483,6 +3484,7 @@ fn wrap_ribbon_island(
         .justify_between()
         .rounded(px(12.))
         .bg(bg)
+        .border_style(border_style)
         .border_1()
         .border_color(rim)
         .shadow(shadow.to_vec())

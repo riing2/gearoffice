@@ -643,10 +643,10 @@ impl FormatEditor for Document {
             &[M::File, M::Edit, M::View, M::Insert, M::Format, M::Tools, M::Window, M::Help]
         },
         icon: "description",
-        color: 0x2f6fd6,
+        color: 0x2563eb,
         context_tones: [
-            crate::shell::menu_context::ContextTone { fg: 0x1f56b8, bg: 0x2f6fd6, bg_alpha: 0.12 },
-            crate::shell::menu_context::ContextTone { fg: 0x8fb4ff, bg: 0x8fb4ff, bg_alpha: 0.16 },
+            crate::shell::menu_context::ContextTone { fg: 0x1d4ed8, bg: 0x2563eb, bg_alpha: 0.12 },
+            crate::shell::menu_context::ContextTone { fg: 0x5b9bff, bg: 0x5b9bff, bg_alpha: 0.18 },
         ],
         menus: &crate::shell::menu_layout::DOCUMENT_MENUS,
         fold_order: {

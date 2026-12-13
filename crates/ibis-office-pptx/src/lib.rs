@@ -387,10 +387,10 @@ impl FormatEditor for Presentation {
             &[M::File, M::Edit, M::View, M::Insert, M::Format, M::Slide, M::Arrange, M::Tools, M::Window, M::Help]
         },
         icon: "slideshow",
-        color: 0xe8a100,
+        color: 0xd65a32,
         context_tones: [
-            crate::shell::menu_context::ContextTone { fg: 0xa86a00, bg: 0xe8a100, bg_alpha: 0.16 },
-            crate::shell::menu_context::ContextTone { fg: 0xffc94d, bg: 0xffc94d, bg_alpha: 0.18 },
+            crate::shell::menu_context::ContextTone { fg: 0xb84621, bg: 0xd65a32, bg_alpha: 0.13 },
+            crate::shell::menu_context::ContextTone { fg: 0xfb8c5b, bg: 0xfb8c5b, bg_alpha: 0.18 },
         ],
         menus: &crate::shell::menu_layout::SLIDE_MENUS,
         fold_order: {

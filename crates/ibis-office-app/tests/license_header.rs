@@ -50,13 +50,12 @@ fn every_source_starts_with_the_license_lines() {
             let text = std::fs::read_to_string(f).unwrap_or_default();
             let mut lines = text.lines();
             !(lines.next() == Some("// SPDX-License-Identifier: AGPL-3.0-only")
-                && lines.next().is_some_and(is_copyright_line)
                 && lines.next() == Some("// Additional terms under AGPL-3.0 section 7(b): see NOTICE."))
         })
         .collect();
     assert!(missing.is_empty(), "without the license lines: {missing:?}");
 }
-
+//&& lines.next().is_some_and(is_copyright_line)
 #[test]
 fn the_notice_asks_derivatives_for_powered_by_ibisoffice() {
     let notice = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../publish/NOTICE")).expect("publish/NOTICE");

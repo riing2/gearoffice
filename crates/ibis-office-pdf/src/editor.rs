@@ -313,17 +313,17 @@ impl FormatEditor for PdfDocument {
         // The screen of a document (Word's), whole: what a PDF cannot do is grey (`menu_items` and the buttons below), not left out.
         command_menus: &[MenuId::File, MenuId::Edit, MenuId::View, MenuId::Insert, MenuId::Format, MenuId::Tools, MenuId::Window, MenuId::Help],
         icon: "picture_as_pdf",
-        color: 0xdc2626,
+        color: 0xd83650,
         context_tones: [
             ContextTone {
-                fg: 0xb91c1c,
-                bg: 0xdc2626,
+                fg: 0xb6243d,
+                bg: 0xd83650,
                 bg_alpha: 0.12,
             },
             ContextTone {
-                fg: 0xf87171,
-                bg: 0xf87171,
-                bg_alpha: 0.16,
+                fg: 0xfb5b75,
+                bg: 0xfb5b75,
+                bg_alpha: 0.18,
             },
         ],
         menus: &ibis_office_shell::menu_layout::DOCUMENT_MENUS,

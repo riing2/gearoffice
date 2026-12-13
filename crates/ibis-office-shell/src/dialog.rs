@@ -611,6 +611,13 @@ impl SlideEditor {
         // contributes to horizontal overflow, while auto-width content still reflows.
         let body=form::Content{body:panel.body,editor:cx.weak_entity(),key:self.dialog.key,options}.into_any_element();
         let body = if fill_height {super::chrome::panel_body(body).h_full().into_any_element()} else {body};
+        let modal_tokens = crate::design_system::GearTheme::current();
+        let modal_mat = crate::design_system::GearTheme::material(
+            crate::design_system::MaterialRole::ModalSurface,
+            modal_tokens.scheme,
+            Some(self.kind()),
+        );
+        let modal_border_style = crate::design_system::GearTheme::glass_border_style();
         let dialog = v_flex().id("settings-dialog").occlude().absolute().left(bounds.origin.x).top(bounds.origin.y)
             .w(bounds.size.width).min_w(px(320.))
             .when(manual || fill_height, |d| d.h(if fill_height && !manual { fixed_height.unwrap_or(max_height) } else { bounds.size.height }).min_h(if fill_height {px(260.)} else {px(180.)}))
@@ -619,30 +626,20 @@ impl SlideEditor {
             .track_focus(&focus).key_context("Dialog")
             .on_action(cx.listener(|e,_:&SubmitEnter,w,cx|{if e.dialog_enter(false,false,w,cx){cx.stop_propagation();}else{cx.propagate();}}))
             .on_action(cx.listener(|e,_:&SubmitModifiedEnter,w,cx|{if e.dialog_enter(true,false,w,cx){cx.stop_propagation();}else{cx.propagate();}}))
-            .bg({
-                let tokens = crate::design_system::GearTheme::current();
-                crate::design_system::GearTheme::liquid_glass_gradient(tokens.scheme)
-            })
+            .bg(modal_mat.bg)
+            .border_style(modal_border_style)
             .border_1()
-            .border_color({
-                let tokens = crate::design_system::GearTheme::current();
-                crate::design_system::GearTheme::liquid_glass(tokens.scheme).rim_soft
-            })
-            .rounded(px(16.))
-            .shadow({
-                let tokens = crate::design_system::GearTheme::current();
-                crate::design_system::GearTheme::liquid_glass_shadow(tokens.scheme)
-            })
+            .border_color(modal_mat.border)
+            .rounded(px(modal_mat.radius))
+            .shadow(modal_mat.shadows)
             .child(h_flex().id("settings-dialog-title").relative().h(px(title_height)).flex_none().px(px(14.))
-                .items_center().justify_between().border_b_1().border_color({
-                    let tokens = crate::design_system::GearTheme::current();
-                    crate::design_system::GearTheme::liquid_glass(tokens.scheme).rim_soft
-                })
+                .items_center().justify_between().border_b_1().border_color(modal_tokens.borders.hairline)
                 .child(if inert { div().absolute().left_0().top_0().bottom_0().right(px(44.)).into_any_element() } else { dialog_drag_surface(cx).into_any_element() })
-                .child(div().text_size(px(14.)).font_weight(FontWeight::MEDIUM).text_color(rgb(TEXT))
+                .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).text_color(modal_tokens.text.primary)
                     .child(super::chrome::panel::panel_title(&panel.title)))
-                .child(div().id("settings-dialog-close").size(px(28.)).flex().items_center().justify_center().cursor_pointer()
-                    .child(icon("close", 18., rgb(TEXT).into()))
+                .child(div().id("settings-dialog-close").size(px(28.)).rounded(px(7.)).flex().items_center().justify_center().cursor_pointer()
+                    .hover(move |s| s.bg(modal_tokens.surfaces.pill_hover))
+                    .child(icon("close", 18., modal_tokens.text.primary))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .when(!inert, |d| d.on_click(cx.listener(|this, _, window, cx| this.close_dialog(window, cx))))))
             .children(header.map(|header| super::chrome::panel::panel_header_host(header).when(compact_page, |d| d.px(px(12.)))))
@@ -691,7 +688,7 @@ impl SlideEditor {
                 cx.stop_propagation();
             }))
             .into_any_element();
-        let dialog = if cx.reduce_motion() { dialog } else {
+        let dialog = if crate::design_system::GearTheme::effective_reduce_motion(cx.reduce_motion()) { dialog } else {
             div().absolute().inset_0().child(dialog).with_animation(
                 SharedString::from(format!("dialog-entrance-{:?}", self.dialog.key)),
                 Animation::new(std::time::Duration::from_millis(140)).with_easing(ease_in_out),
