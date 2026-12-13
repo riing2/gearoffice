@@ -781,7 +781,7 @@ impl PdfEditSession {
                 b.is_ocr_invisible = true;
             }
         }
-        let stamps = detect_floating_stamps(scene, stream_info);
+        let stamps = detect_floating_stamps(scene, stream_info, kind);
         self.pages.insert(
             page_index,
             PageEditLayer {
@@ -1706,29 +1706,66 @@ fn build_block_from_spans_and_parent(
     }
 }
 
-/// Detect selectable PDF objects with explicit structural classification (§6):
-/// - Independent raster images from content-stream `DrawImage` / `Do` operators -> `RasterImage`
+/// Multi-signal structural classification of a `DrawImage` command (§3).
+/// NEVER uses image area alone: combines page content kind, z-order relative to text/vector
+/// content, margin coverage on both axes, and image dimensions.
+fn classify_draw_image_kind(
+    cmd_index: usize,
+    first_text_cmd_index: Option<usize>,
+    bounds: PdfRect,
+    page_w: f32,
+    page_h: f32,
+    page_kind: PageContentKind,
+) -> PdfObjectKind {
+    let w = bounds.width();
+    let h = bounds.height();
+    let page_area = (page_w * page_h).max(1.0);
+    let area_ratio = (w * h) / page_area;
+    let width_ratio = w / page_w.max(1.0);
+    let height_ratio = h / page_h.max(1.0);
+    let spans_full_page = width_ratio >= 0.88 && height_ratio >= 0.88;
+    let is_behind_text = first_text_cmd_index.is_none_or(|t_idx| cmd_index < t_idx);
+
+    if page_kind == PageContentKind::ScannedImageOnly && (spans_full_page || area_ratio >= 0.70) {
+        return PdfObjectKind::EmbeddedScanImage;
+    }
+    if spans_full_page && area_ratio >= 0.85 && is_behind_text {
+        return PdfObjectKind::PageBackgroundImage;
+    }
+    PdfObjectKind::RasterImage
+}
+
+/// Detect selectable PDF objects with explicit multi-signal structural classification (§3 & §6):
+/// - Independent raster images (including large standalone charts/diagrams!) -> `RasterImage`
+/// - Full-page background layers behind text -> excluded from deletable images (`PageBackgroundImage`)
+/// - Flattened full-page scan rasters -> excluded from deletable images (`EmbeddedScanImage`)
 /// - Explicit `/Annots` entries with `/Subtype /Stamp` -> `StampAnnotation`
 /// - Digital signature widgets (`/FT /Sig`) -> `DigitalSignatureField` (protected)
 /// - Other editable annotations (`/FreeText`, `/Ink`, `/Highlight`, etc.) -> `OtherAnnotation`
-/// Never classifies an arbitrary raster image as a legal stamp based on size or color!
 fn detect_floating_stamps(
     scene: &PageScene,
     stream_info: &PageStreamInfo,
+    page_kind: PageContentKind,
 ) -> Vec<FloatingStamp> {
     let (page_w, page_h) = scene.info.render_dimensions();
-    let page_area = (page_w * page_h).max(1.0);
+    let first_text_cmd_index = scene.display_list.iter().position(|cmd| {
+        !matches!(cmd, DisplayCmd::DrawImage { .. }) && !scene.text_index.chars.is_empty()
+    });
     let mut objects = Vec::new();
     let mut next_id = 0usize;
     let mut image_num = 0usize;
 
-    // 1. Content-stream independent raster images (excluding full-page background/scans & 1px spacers).
+    // 1. Content-stream images classified via multi-signal rules (not area alone!).
     for (idx, cmd) in scene.display_list.iter().enumerate() {
         if let DisplayCmd::DrawImage { bounds, .. } = cmd {
             let w = bounds.width();
             let h = bounds.height();
-            let area = w * h;
-            if area / page_area >= 0.65 || w < 8.0 || h < 8.0 {
+            if w < 8.0 || h < 8.0 {
+                continue;
+            }
+            let img_kind =
+                classify_draw_image_kind(idx, first_text_cmd_index, *bounds, page_w, page_h, page_kind);
+            if img_kind.is_flattened_or_background() {
                 continue;
             }
             let matched_do = stream_info
@@ -1738,7 +1775,7 @@ fn detect_floating_stamps(
             image_num += 1;
             objects.push(FloatingStamp {
                 id: next_id,
-                kind: PdfObjectKind::RasterImage,
+                kind: img_kind,
                 display_cmd_indices: vec![idx],
                 bounds_pt: *bounds,
                 offset_x_pt: 0.0,

@@ -467,25 +467,86 @@ impl FormatEditor for PdfDocument {
         commit_open_text_edit_for_save(editor, cx);
     }
 
-    /// Rebinds authoritative PDF base bytes, viewer cache, and editing session after atomic Save (§4–§5)
+    /// Rebinds authoritative PDF base bytes, viewer cache, and editing session after atomic Save (§2)
     /// so repeated `Ctrl+S` and subsequent edits never re-apply already-saved mutations.
+    /// Explicitly distinguishes disk save success from viewer reload failure without dropping `Result`.
     #[cfg(not(target_family = "wasm"))]
-    fn after_save_bytes(editor: &mut SlideEditor, _path: &std::path::Path, bytes: &[u8]) {
+    fn after_save_bytes(
+        editor: &mut SlideEditor,
+        _path: &std::path::Path,
+        bytes: &[u8],
+    ) -> Result<(), String> {
         editor.rebind_pdf_bytes(bytes.to_vec());
-        if let Some(state) = editor.format_state::<State>() {
+        let Some(state) = editor.format_state_mut::<State>() else {
+            return Ok(());
+        };
+        let reload_res = {
             let mut viewer = state.viewer.lock().expect("pdf viewer lock");
-            let _ = viewer.reload_pdf_bytes_dirty_pages(bytes.to_vec(), None);
-            let new_protection = viewer.protection_status();
-            drop(viewer);
-            state
-                .session
-                .lock()
-                .expect("pdf session lock")
-                .rebind_after_save(new_protection);
+            viewer
+                .reload_pdf_bytes_dirty_pages(bytes.to_vec(), None)
+                .map(|()| viewer.protection_status())
+        };
+        match reload_res {
+            Ok(new_protection) => {
+                state.open_error = None;
+                state
+                    .session
+                    .lock()
+                    .expect("pdf session lock")
+                    .rebind_after_save(new_protection);
+                Ok(())
+            }
+            Err(err) => {
+                // Disk save SUCCEEDED — still rebind session so already-saved mutations are NEVER
+                // re-applied on a subsequent save, while surfacing the viewer reload error clearly!
+                let mut sess = state.session.lock().expect("pdf session lock");
+                let existing_protection = sess.protection.clone();
+                sess.rebind_after_save(existing_protection);
+                drop(sess);
+                let msg = format!(
+                    "Đã lưu tệp PDF lên đĩa thành công, nhưng tải lại khung xem thất bại: {err}"
+                );
+                state.open_error = Some(msg.clone());
+                Err(msg)
+            }
         }
     }
 
-    /// What a PDF that is looked at cannot do is grey: the document's own commands (which have no handler here), and the shared ones that write the
+    /// Prompts the user to save a separate unsigned copy when pressing `Ctrl+S` on a signed or
+    /// modification-locked PDF, preserving the original signed document on disk.
+    fn signed_save_copy_prompt(editor: &SlideEditor) -> Option<(String, String)> {
+        let state = editor.format_state::<State>()?;
+        let sess = state.session.lock().expect("pdf session lock");
+        if !sess.has_modifications() || !sess.protection.requires_save_copy_for_edit() {
+            return None;
+        }
+        if sess.protection.is_signed || sess.protection.doc_mdp_level.is_some() {
+            let signers = if sess.protection.signer_names.is_empty() {
+                format!("{} chữ ký số", sess.protection.signature_count.max(1))
+            } else {
+                format!(
+                    "{} chữ ký số ({})",
+                    sess.protection.signature_count.max(1),
+                    sess.protection.signer_names.join(", ")
+                )
+            };
+            Some((
+                "Lưu bản sao PDF không chữ ký".to_string(),
+                format!(
+                    "Tài liệu PDF gốc có {signers} nên không thể ghi đè trực tiếp.\n\n\
+                     Nhấn OK để mở hộp thoại Lưu bản sao riêng (tệp gốc đã ký số được giữ nguyên).\n\
+                     Lưu ý: bản sao đã chỉnh sửa sẽ KHÔNG còn giá trị xác thực của chữ ký số gốc."
+                ),
+            ))
+        } else {
+            Some((
+                "Lưu bản sao PDF".to_string(),
+                "Tài liệu PDF gốc bị khóa quyền chỉnh sửa (/Encrypt /P) nên không thể ghi đè trực tiếp.\n\n\
+                 Nhấn OK để lưu thành bản sao riêng và giữ nguyên tệp gốc."
+                    .to_string(),
+            ))
+        }
+    }
     /// document or draw its pages again (save, protect, the pictures of the pages: a PDF has the pages of its file only).
     fn menus(_editor: &SlideEditor, menus: &mut ibis_office_shell::chrome::Menus) {
         fn grey(entries: &mut [ibis_office_shell::chrome::MenuEntry]) {
@@ -909,9 +970,9 @@ impl FormatEditor for PdfDocument {
             .then(|| pdf_selection_bar(has_text_sel, sel_stamps, sel_images, sel_sigs, cx));
         let tool_bar = (!text_edit_open && !has_text_sel && !has_obj_sel)
             .then(|| pdf_edit_tool_bar(active_tool, can_undo, can_redo, cx));
-        let signed_banner = protection_warning.map(|msg| pdf_protection_banner(msg, cx));
+        let signed_banner = protection_warning.map(|msg| pdf_protection_banner(msg, true, cx));
         let open_error_banner = state.open_error.clone().map(|err| {
-            pdf_protection_banner(format!("Không thể mở tài liệu PDF: {err}"), cx)
+            pdf_protection_banner(format!("Không thể mở tài liệu PDF: {err}"), false, cx)
         });
         let session_paint = session.clone();
         let original_bytes_for_paint = editor.presentation().pdf_bytes.clone();
@@ -1273,8 +1334,9 @@ fn pdf_edit_tool_bar(
         .into_any_element()
 }
 
-/// Warning banner displayed when viewing/editing a digitally signed or protected PDF (spec §12).
-fn pdf_protection_banner(message: String, _cx: &mut Context<SlideEditor>) -> AnyElement {
+/// Warning banner displayed when viewing/editing a digitally signed or protected PDF (spec §12),
+/// with a direct one-click "Lưu bản sao…" button so users can immediately save an editable unsigned copy.
+fn pdf_protection_banner(message: String, show_save_copy: bool, cx: &mut Context<SlideEditor>) -> AnyElement {
     bar_style()
         .id("pdf-protection-banner")
         .absolute()
@@ -1286,7 +1348,27 @@ fn pdf_protection_banner(message: String, _cx: &mut Context<SlideEditor>) -> Any
         .rounded(px(10.))
         .px(px(12.))
         .py(px(6.))
+        .gap(px(10.))
         .child(div().text_xs().text_color(rgb(0x991b1b)).child(SharedString::from(message)))
+        .when(show_save_copy, |d| {
+            d.child(
+                div()
+                    .id("pdf-signed-save-copy-btn")
+                    .px(px(10.))
+                    .py(px(3.))
+                    .rounded_full()
+                    .bg(rgb(0xdc2626))
+                    .text_xs()
+                    .text_color(gpui_kit::white())
+                    .cursor_pointer()
+                    .hover(|s| s.bg(rgb(0xb91c1c)))
+                    .child("Lưu bản sao…")
+                    .on_mouse_down(MouseButton::Left, cx.listener(|editor, _, window, cx| {
+                        cx.stop_propagation();
+                        editor.save_as(&ibis_office_shell::actions::SaveAs, window, cx);
+                    })),
+            )
+        })
         .into_any_element()
 }
 

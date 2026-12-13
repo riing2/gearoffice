@@ -1019,8 +1019,18 @@ pub trait FormatEditor {
     /// Called immediately after `save_to` atomically writes `bytes` to `path` so a format
     /// with its own editing session (e.g. PDF) can rebind its authoritative base bytes,
     /// clear applied edits without duplicating mutations, and refresh its viewer cache.
+    /// Returns `Err(notice)` if the disk save succeeded but viewer reload failed (§2).
     #[cfg(not(target_family = "wasm"))]
-    fn after_save_bytes(_editor: &mut SlideEditor, _path: &std::path::Path, _bytes: &[u8]) {}
+    fn after_save_bytes(_editor: &mut SlideEditor, _path: &std::path::Path, _bytes: &[u8]) -> Result<(), String> {
+        Ok(())
+    }
+
+    /// If direct `Ctrl+S` overwrite is blocked to protect digital signatures or certification
+    /// (e.g. a signed PDF), returns `Some((title, message))` so `SlideEditor::save` prompts
+    /// the user to save an unsigned copy via Save As instead of overwriting the signed original.
+    fn signed_save_copy_prompt(_editor: &SlideEditor) -> Option<(String, String)> {
+        None
+    }
 
     /// The document's layout is made again if the model it was laid out from has changed (a document's pages).
     fn relayout_if_changed(_editor: &mut SlideEditor) {}
@@ -1548,7 +1558,8 @@ pub trait FormatDriver: Sync {
     fn has_pending_edit(&self, _editor: &SlideEditor) -> bool;
     fn enter_pending_edit(&self, _editor: &mut SlideEditor, _cx: &mut Context<SlideEditor>);
     #[cfg(not(target_family = "wasm"))]
-    fn after_save_bytes(&self, _editor: &mut SlideEditor, _path: &std::path::Path, _bytes: &[u8]);
+    fn after_save_bytes(&self, _editor: &mut SlideEditor, _path: &std::path::Path, _bytes: &[u8]) -> Result<(), String>;
+    fn signed_save_copy_prompt(&self, _editor: &SlideEditor) -> Option<(String, String)>;
     fn relayout_if_changed(&self, _editor: &mut SlideEditor);
     fn formula_edit_key(&self, _editor: &mut SlideEditor, _event: &KeyDownEvent, _window: &mut Window, _cx: &mut Context<SlideEditor>) -> bool;
     fn set_font_size(&self, _editor: &mut SlideEditor, _pt: f32, _window: &mut Window, _cx: &mut Context<SlideEditor>);
@@ -2089,8 +2100,11 @@ impl<F: FormatEditor> FormatDriver for Driver<F> {
         F::enter_pending_edit(_editor, _cx)
     }
     #[cfg(not(target_family = "wasm"))]
-    fn after_save_bytes(&self, _editor: &mut SlideEditor, _path: &std::path::Path, _bytes: &[u8]) {
+    fn after_save_bytes(&self, _editor: &mut SlideEditor, _path: &std::path::Path, _bytes: &[u8]) -> Result<(), String> {
         F::after_save_bytes(_editor, _path, _bytes)
+    }
+    fn signed_save_copy_prompt(&self, _editor: &SlideEditor) -> Option<(String, String)> {
+        F::signed_save_copy_prompt(_editor)
     }
     fn relayout_if_changed(&self, _editor: &mut SlideEditor) {
         F::relayout_if_changed(_editor)

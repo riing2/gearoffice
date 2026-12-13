@@ -27,6 +27,31 @@ pub struct NativePdfRuntime {
     pub viewer: PdfViewerController,
 }
 
+/// Authoritative PDF Save ownership decision (§1 Dual-Session Data Integrity).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PdfSaveOwner {
+    /// Interactive UI `PdfEditSession` owns pending edits (or both sessions are clean).
+    UiSession,
+    /// Programmatic / GearAI `NativePdfSession` exclusively owns pending edits.
+    NativeSession,
+}
+
+/// Resolves authoritative PDF Save ownership before any disk write (§1).
+/// NEVER silently drops a dirty changeset when BOTH sessions hold unsaved mutations!
+pub fn resolve_pdf_save_ownership(
+    ui_dirty: bool,
+    native_dirty: bool,
+) -> Result<PdfSaveOwner, String> {
+    match (ui_dirty, native_dirty) {
+        (true, true) => Err(
+            "Xung đột phiên chỉnh sửa PDF: cả phiên giao diện và phiên Native PDF đều có thay đổi chưa lưu. Đã hủy thao tác lưu để bảo toàn toàn bộ dữ liệu chưa lưu."
+                .to_string(),
+        ),
+        (false, true) => Ok(PdfSaveOwner::NativeSession),
+        (true, false) | (false, false) => Ok(PdfSaveOwner::UiSession),
+    }
+}
+
 #[cfg(not(target_family = "wasm"))]
 pub fn open_pdf_progressive_on_demand(path: &Path) -> Result<PdfDocument, PdfError> {
     PdfDocument::open(path)

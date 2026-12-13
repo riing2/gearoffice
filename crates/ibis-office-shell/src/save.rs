@@ -90,8 +90,19 @@ impl SlideEditor {
 
     /// Suggested filename for the Save / Save As dialog: preserves original macro-enabled
     /// extension (`.docm`, `.xlsm`, `.pptm`) so GearOffice NEVER silently strips macros on Save.
+    /// For signed PDFs that require saving an unsigned copy, suggests a distinct `_ban_sao_khong_chu_ky.pdf`
+    /// filename so Save As never defaults to overwriting the original signed file.
     pub(crate) fn suggested_save_name(&self) -> String {
-        self.file_name.clone().unwrap_or_default().to_string()
+        let base = self.file_name.clone().unwrap_or_default().to_string();
+        if crate::format::with_format!(self, signed_save_copy_prompt(self)).is_some() {
+            if let Some(stem) = base
+                .strip_suffix(".pdf")
+                .or_else(|| base.strip_suffix(".PDF"))
+            {
+                return format!("{stem}_ban_sao_khong_chu_ky.pdf");
+            }
+        }
+        base
     }
 
     /// ⌘S: save to the file it was opened from (or ask where, for a file
@@ -111,6 +122,27 @@ impl SlideEditor {
         }
         // A host that keeps the file takes the save (`saveFile`, or the file window for a document that is not its own).
         if self.host_save(crate::host::SaveTrigger::User, window, cx, &mut None) {
+            return;
+        }
+        // Signed PDF Save UX: never overwrite the original signed PDF on Ctrl+S; instead open
+        // an explicit confirmation dialog explaining that the edited copy loses original signature
+        // validity, then route straight to Save As with a distinct suggested filename.
+        if let Some((title, message)) = crate::format::with_format!(self, signed_save_copy_prompt(self)) {
+            let handle = window.window_handle();
+            self.ask(
+                title.into(),
+                message.into(),
+                std::rc::Rc::new(move |this: &mut Self, cx: &mut Context<Self>| {
+                    cx.spawn(async move |this, cx| {
+                        cx.update_window(handle, |_, window, cx| {
+                            this.update(cx, |this, cx| this.save_as(&SaveAs, window, cx)).ok();
+                        })
+                        .ok();
+                    })
+                    .detach();
+                }),
+                cx,
+            );
             return;
         }
         #[cfg(not(target_family = "wasm"))]
@@ -337,22 +369,26 @@ impl SlideEditor {
         if self.is_modify_locked() && self.path.as_deref().is_some_and(|own| same_file(own, &path)) {
             return Err(crate::i18n::text("file.modify-locked-no-overwrite").to_string());
         }
-        // GearPDF Native 2.1 Single Authoritative Session Guard (§3 & §4):
-        // NEVER let an unedited `native_pdf_session` hijack Save or Save As when the active UI
-        // editing session (`ibis-office-pdf` State::session) holds pending edits!
-        // Only serialize through `native_pdf_session` when `native_pdf_session` itself is the
-        // authoritative dirty session AND the UI format session has no pending edits.
+        // GearPDF Native 2.2 Dual-Session Data Integrity Guard (§1):
+        // - If BOTH UI session and NativePdfSession are dirty, abort with an explicit conflict error
+        //   preserving ALL unsaved edits in both sessions and leaving the disk file untouched.
+        // - If ONLY NativePdfSession is dirty, serialize through NativePdfSession.
+        // - Otherwise, let the authoritative UI session (`bytes_for_path`) serialize.
         if let Some(pdf_rt_arc) = self.native_pdf_session.clone() {
             let is_pdf = path
                 .extension()
                 .and_then(|e| e.to_str())
                 .is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
-            let ui_has_pdf_edits = crate::format::with_format!(self, has_pending_edit(self));
-            if is_pdf && !ui_has_pdf_edits {
+            if is_pdf {
+                let ui_has_pdf_edits = crate::format::with_format!(self, has_pending_edit(self));
                 let mut rt = pdf_rt_arc
                     .lock()
                     .map_err(|_| "NativePdfRuntime lock poisoned".to_string())?;
-                if rt.session.is_dirty() {
+                let owner = crate::native_pdf::resolve_pdf_save_ownership(
+                    ui_has_pdf_edits,
+                    rt.session.is_dirty(),
+                )?;
+                if owner == crate::native_pdf::PdfSaveOwner::NativeSession {
                     rt.session.save_transactional(Some(&path)).map_err(|e| {
                         crate::i18n::format(
                             "file.cannot-write",
@@ -363,7 +399,11 @@ impl SlideEditor {
                     drop(rt);
 
                     if let Ok(saved_bytes) = std::fs::read(&path) {
-                        crate::format::with_format!(self, after_save_bytes(self, &path, &saved_bytes));
+                        if let Err(reload_warn) =
+                            crate::format::with_format!(self, after_save_bytes(self, &path, &saved_bytes))
+                        {
+                            self.save_note = Some(reload_warn.into());
+                        }
                         self.watch.known = crate::file_watch::DiskStamp::after_write(&path, &saved_bytes);
                     } else {
                         self.watch.known = crate::file_watch::DiskStamp::stat(&path);
@@ -555,7 +595,12 @@ impl SlideEditor {
         write_replacing(&path, &written_bytes).map_err(|e| crate::i18n::format("file.cannot-write", &[("path", &path.display()), ("error", &e)]))?;
         // Rebind format-owned authoritative editing sessions (e.g. PDF) immediately after atomic replace
         // so repeated Ctrl+S and subsequent edits operate cleanly on the newly saved bytes.
-        crate::format::with_format!(self, after_save_bytes(self, &path, &written_bytes));
+        // Distinctly surfaces any viewer reload failure without falsely reporting a failed disk save (§2).
+        if let Err(reload_warn) =
+            crate::format::with_format!(self, after_save_bytes(self, &path, &written_bytes))
+        {
+            self.save_note = Some(reload_warn.into());
+        }
         if saved_as_pdf {
             self.native_pdf_session = crate::native_pdf::open_native_pdf_session_if_supported(&path)
                 .map(|rt| std::sync::Arc::new(std::sync::Mutex::new(rt)));
