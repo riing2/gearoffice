@@ -4042,28 +4042,34 @@ fn tool_button(b: &ToolButton, index: usize, editor: &WeakEntity<SlideEditor>) -
             .h(px(28.))
             .w(px(TOOLBAR_CARET_WIDTH))
             .px(px(0.))
-            .rounded_r(px(4.))
+            .rounded_r(px(8.))
             .rounded_l(px(0.))
             .tooltip(crate::i18n::text(&b.tooltip))
             .child(icon("arrow_drop_down", 16.0, color));
         let right=if menu.iter().any(|e|matches!(e,MenuEntry::Palette(_))){ColorPaletteDropdown::from_palette(b.id,right,(*menu).clone(),&editor).into_any_element()}else{right.dropdown_menu(move|m,w,cx|fill_menu(m,&menu,&editor,w,cx)).into_any_element()};
         return h_flex().items_center().child(left).child(right).into_any_element();
     }
+    let nc = crate::design_system::GearTheme::nested_capsule(crate::design_system::ColorScheme::current());
+    let r = px(nc.inner_radius);
     let button = probed(Button::new(SharedString::from(format!("{}-{index}", b.id))), SharedString::from(format!("{}-{index}", b.id)))
         .ghost()
         .xsmall()
-        .h(px(28.))
-        .min_w(px(28.))
-        .px(px(3.))
+        .h(px(nc.control_height))
+        .min_w(px(nc.control_height))
+        .px(px(4.))
+        .border_1()
+        .border_color(if b.on { nc.selected_border } else { nc.idle_border })
+        .bg(if b.on { nc.selected_bg } else { nc.idle_bg })
+        .text_color(if !enabled { nc.fg_disabled } else if b.on { nc.fg_selected } else { nc.fg_primary })
         .tooltip(crate::i18n::text(&b.tooltip))
         .selected(b.on)
         .disabled(!enabled)
         .child(content);
     let button = match b.segment {
-        SegmentRounding::All => button.rounded(px(4.)),
-        SegmentRounding::Left => button.rounded_l(px(4.)).rounded_r(px(0.)),
+        SegmentRounding::All => button.rounded(r),
+        SegmentRounding::Left => button.rounded_l(r).rounded_r(px(0.)),
         SegmentRounding::Middle => button.rounded(px(0.)),
-        SegmentRounding::Right => button.rounded_r(px(4.)).rounded_l(px(0.)),
+        SegmentRounding::Right => button.rounded_r(r).rounded_l(px(0.)),
     };
     if enabled && b.searchable {
         return Dropdown::with_button(b.id, button, b.menu.clone().unwrap_or_default(), b.single_select, index, editor).into_any_element();
@@ -4514,9 +4520,9 @@ pub fn dropdown_button(id: impl Into<ElementId>, content: impl Into<DropdownButt
 }
 /// [`dropdown_button`] with the disabled state: the label and the arrow are drawn in the disabled colour.
 pub(crate) fn dropdown_button_state(id: impl Into<ElementId>, content: impl Into<DropdownButtonContent>, disabled: bool) -> Button {
-    let tokens = crate::design_system::GearTheme::current();
-    let fg = if disabled { tokens.text.tertiary } else { tokens.text.primary };
-    let arrow: Hsla = if disabled { tokens.text.tertiary } else { tokens.text.secondary };
+    let nc = crate::design_system::GearTheme::nested_capsule(crate::design_system::ColorScheme::current());
+    let fg = if disabled { nc.fg_disabled } else { nc.fg_primary };
+    let arrow: Hsla = if disabled { nc.fg_disabled } else { nc.fg_secondary };
     let content = match content.into() {
         DropdownButtonContent::Label(label) => div().truncate().text_sm().line_height(px(20.)).py(px(1.)).text_color(fg).child(label).into_any_element(),
         DropdownButtonContent::Custom(preview) => preview,
@@ -4524,12 +4530,12 @@ pub(crate) fn dropdown_button_state(id: impl Into<ElementId>, content: impl Into
     action_button(id)
         .ghost()
         .small()
-        .h(px(BUTTON_HEIGHT))
+        .h(px(nc.control_height))
         .w_full()
-        .rounded(px(8.))
-        .bg(tokens.surfaces.pill_bg)
+        .rounded(px(nc.inner_radius))
+        .bg(nc.field_bg)
         .border_1()
-        .border_color(tokens.borders.hairline)
+        .border_color(nc.field_border)
         .text_color(fg)
         .child(h_flex().w_full().min_w_0().items_center().justify_between().gap_2()
             .child(div().flex_1().min_w_0().overflow_hidden().child(content))

@@ -1328,6 +1328,8 @@ impl FormatEditor for PdfDocument {
         let native_inflight_paint = state.native_inflight.clone();
         let native_cancel_paint = state.native_render_cancel.clone();
         let ws_editor = cx.entity().downgrade();
+        let refresh_editor = cx.entity().downgrade();
+        let scroll_dir_y = editor.scroll_direction_y();
         let prev_ws_bounds = editor.workspace_bounds;
 
         div()
@@ -1387,176 +1389,234 @@ impl FormatEditor for PdfDocument {
                                             (ui_guard.stamp_drag.is_some(), ui_guard.citation_highlight)
                                         };
                                         let empty_offsets = std::collections::HashMap::new();
+                                        // Prefix-sum + binary search (`O(log N)`) to locate visible pages
+                                        // without scanning all 150–500 pages on every paint frame!
+                                        let mut page_tops: Vec<f32> = Vec::with_capacity(page_count + 1);
+                                        page_tops.push(y);
                                         for idx in 0..page_count {
+                                            let (_, rh) = guard.pages[idx].render_dimensions();
+                                            let next_y = page_tops[idx] + rh * scale + PAGE_GAP_PX;
+                                            page_tops.push(next_y);
+                                        }
+                                        let vis_top = -420.0f32;
+                                        let vis_bot = view_h + 420.0f32;
+                                        let first_idx = page_tops[1..]
+                                            .partition_point(|&bottom_plus_gap| bottom_plus_gap - PAGE_GAP_PX < vis_top);
+                                        let last_excl = page_tops[..page_count]
+                                            .partition_point(|&top| top <= vis_bot);
+
+                                        let mut bg_queue: Vec<(usize, bool)> = Vec::new();
+                                        for idx in first_idx..last_excl.min(page_count) {
+                                            let y = page_tops[idx];
                                             let (pw, ph) = {
                                                 let (rw, rh) = guard.pages[idx].render_dimensions();
                                                 (rw * scale, rh * scale)
                                             };
-                                            let page_bottom = y + ph;
-                                            if page_bottom >= -420.0 && y <= view_h + 420.0 {
-                                                let x = f32::from(bounds.origin.x)
-                                                    + ((f32::from(bounds.size.width) - pw) * 0.5)
-                                                        .max(PAGE_PAD_PX);
-                                                let page_bounds = Bounds {
-                                                    origin: point(px(x), px(y)),
-                                                    size: size(px(pw), px(ph)),
-                                                };
-                                                // Soft 2-layer macOS-style elevation shadow under each PDF page card.
-                                                window.paint_quad(
-                                                    fill(
-                                                        Bounds {
-                                                            origin: point(px(x - 2.0), px(y + 4.0)),
-                                                            size: size(px(pw + 4.0), px(ph + 4.0)),
-                                                        },
-                                                        hsla(0.0, 0.0, 0.0, 0.06),
-                                                    )
-                                                    .corner_radii(px(6.0)),
-                                                );
-                                                window.paint_quad(
-                                                    fill(
-                                                        Bounds {
-                                                            origin: point(px(x - 0.5), px(y + 1.5)),
-                                                            size: size(px(pw + 1.0), px(ph + 1.5)),
-                                                        },
-                                                        hsla(0.0, 0.0, 0.0, 0.08),
-                                                    )
-                                                    .corner_radii(px(3.0)),
-                                                );
-                                                window.paint_quad(
-                                                    fill(page_bounds, rgb(0xffffff))
-                                                        .border_widths(px(1.0))
-                                                        .border_color(hsla(0.0, 0.0, 0.0, 0.12)),
-                                                );
-                                                // Smooth-scroll P0: do NOT synchronously re-parse raw PDF content streams
-                                                // on the UI paint thread during passive viewing/scrolling! Only analyze
-                                                // a page when editing/selection is active or the session has modifications.
-                                                let need_edit_analysis = drag_active
-                                                    || text_edit_open
-                                                    || has_text_sel
-                                                    || has_obj_sel
-                                                    || sess.has_modifications()
-                                                    || !matches!(sess.active_tool, crate::engine::PdfEditTool::Select);
-                                                if need_edit_analysis
-                                                    && !sess.pages.contains_key(&idx)
-                                                    && let Ok(scene) = guard.page_scene(idx)
-                                                {
-                                                    let stream_info = original_bytes_for_paint
-                                                        .as_deref()
-                                                        .and_then(|b| crate::stream_edit::extract_page_stream_info_from_bytes(b, idx).ok())
-                                                        .or_else(|| guard.page_stream_info(idx))
-                                                        .unwrap_or_default();
-                                                    sess.analyze_page_with_stream_info(idx, &scene, &stream_info);
-                                                }
-                                                // Only apply live stamp drag offsets while the pointer is actively dragging;
-                                                // once released, the real PDF content stream is rewritten and reloaded!
-                                                let owned_offsets;
-                                                let offsets = if drag_active {
-                                                    owned_offsets = sess.stamp_offset_map(idx);
-                                                    &owned_offsets
-                                                } else {
-                                                    &empty_offsets
-                                                };
-                                                let mut painted_native = false;
-                                                #[cfg(not(target_family = "wasm"))]
-                                                if std::env::var_os("GEAROFFICE_NATIVE_PDF_CANVAS")
-                                                    .is_some_and(|v| v == "1")
-                                                    && !drag_active
-                                                    && !sess.has_modifications()
-                                                    && let Some(ref rt_arc) = native_pdf_for_paint
-                                                    && let Ok(mut rt) = rt_arc.try_lock()
-                                                    && rt.session.capabilities().native_render_supported
-                                                {
-                                                    let rev = rt.session.revision;
-                                                    if let Some(dl) = rt.viewer.render_cache.get(idx, rev) {
-                                                        let mut tex_cache = native_tex_cache_paint
-                                                            .lock()
-                                                            .expect("pdf native tex cache lock");
-                                                        if crate::native_canvas::paint_gear_pdf_display_list(
-                                                            native_doc_id_paint,
-                                                            rev,
-                                                            &dl,
-                                                            point(px(x), px(y)),
-                                                            scale,
-                                                            &mut tex_cache,
-                                                            window,
-                                                        )
-                                                        .is_ok()
-                                                        {
-                                                            painted_native = true;
-                                                        }
-                                                    } else {
-                                                        // Never block GPUI paint or spawn unbounded threads (§22):
-                                                        // schedule on shared bounded `GearScheduler` with doc cancellation.
-                                                        let should_spawn = native_inflight_paint
-                                                            .lock()
-                                                            .map(|mut set| set.insert((idx, rev)))
-                                                            .unwrap_or(false);
-                                                        if should_spawn {
-                                                            let rt_bg = Arc::clone(rt_arc);
-                                                            let inflight_bg = Arc::clone(&native_inflight_paint);
-                                                            let cancel_tok = native_cancel_paint.clone();
-                                                            let cancel_check = cancel_tok.clone();
-                                                            let dedup_key = format!(
-                                                                "pdf-native-render:{native_doc_id_paint}:{idx}:{rev}"
-                                                            );
-                                                            pdf_native_render_scheduler().submit(
-                                                                gear_core::TaskPriority::P1ActiveDocument,
-                                                                Some(dedup_key),
-                                                                cancel_tok,
-                                                                None,
-                                                                move || {
-                                                                    if !cancel_check.is_cancelled() {
-                                                                        if let Ok(mut guard) = rt_bg.lock() {
-                                                                            if guard.session.revision == rev {
-                                                                                let _ = ibis_office_shell::native_pdf::render_native_pdf_page_on_demand(
-                                                                                    &mut guard, idx, None,
-                                                                                );
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                    if let Ok(mut set) = inflight_bg.lock() {
-                                                                        set.remove(&(idx, rev));
-                                                                    }
-                                                                },
-                                                            );
-                                                        }
-                                                    }
-                                                }
-                                                if !painted_native {
-                                                    let _ = guard.paint_page_with_offsets(
-                                                        idx,
+                                            let x = f32::from(bounds.origin.x)
+                                                + ((f32::from(bounds.size.width) - pw) * 0.5)
+                                                    .max(PAGE_PAD_PX);
+                                            let page_bounds = Bounds {
+                                                origin: point(px(x), px(y)),
+                                                size: size(px(pw), px(ph)),
+                                            };
+                                            // Soft 2-layer macOS-style elevation shadow under each PDF page card.
+                                            window.paint_quad(
+                                                fill(
+                                                    Bounds {
+                                                        origin: point(px(x - 2.0), px(y + 4.0)),
+                                                        size: size(px(pw + 4.0), px(ph + 4.0)),
+                                                    },
+                                                    hsla(0.0, 0.0, 0.0, 0.06),
+                                                )
+                                                .corner_radii(px(6.0)),
+                                            );
+                                            window.paint_quad(
+                                                fill(
+                                                    Bounds {
+                                                        origin: point(px(x - 0.5), px(y + 1.5)),
+                                                        size: size(px(pw + 1.0), px(ph + 1.5)),
+                                                    },
+                                                    hsla(0.0, 0.0, 0.0, 0.08),
+                                                )
+                                                .corner_radii(px(3.0)),
+                                            );
+                                            window.paint_quad(
+                                                fill(page_bounds, rgb(0xffffff))
+                                                    .border_widths(px(1.0))
+                                                    .border_color(hsla(0.0, 0.0, 0.0, 0.12)),
+                                            );
+                                            // Smooth-scroll P0: do NOT synchronously re-parse raw PDF content streams
+                                            // on the UI paint thread during passive viewing/scrolling!
+                                            let need_edit_analysis = drag_active
+                                                || text_edit_open
+                                                || has_text_sel
+                                                || has_obj_sel
+                                                || sess.has_modifications()
+                                                || !matches!(sess.active_tool, crate::engine::PdfEditTool::Select);
+                                            if need_edit_analysis
+                                                && !sess.pages.contains_key(&idx)
+                                                && guard.has_cached_scene(idx)
+                                                && let Ok(scene) = guard.page_scene(idx)
+                                            {
+                                                let stream_info = original_bytes_for_paint
+                                                    .as_deref()
+                                                    .and_then(|b| crate::stream_edit::extract_page_stream_info_from_bytes(b, idx).ok())
+                                                    .or_else(|| guard.page_stream_info(idx))
+                                                    .unwrap_or_default();
+                                                sess.analyze_page_with_stream_info(idx, &scene, &stream_info);
+                                            }
+                                            let owned_offsets;
+                                            let offsets = if drag_active {
+                                                owned_offsets = sess.stamp_offset_map(idx);
+                                                &owned_offsets
+                                            } else {
+                                                &empty_offsets
+                                            };
+                                            let mut painted_native = false;
+                                            #[cfg(not(target_family = "wasm"))]
+                                            if std::env::var_os("GEAROFFICE_NATIVE_PDF_CANVAS")
+                                                .is_some_and(|v| v == "1")
+                                                && !drag_active
+                                                && !sess.has_modifications()
+                                                && let Some(ref rt_arc) = native_pdf_for_paint
+                                                && let Ok(mut rt) = rt_arc.try_lock()
+                                                && rt.session.capabilities().native_render_supported
+                                            {
+                                                let rev = rt.session.revision;
+                                                if let Some(dl) = rt.viewer.render_cache.get(idx, rev) {
+                                                    let mut tex_cache = native_tex_cache_paint
+                                                        .lock()
+                                                        .expect("pdf native tex cache lock");
+                                                    if crate::native_canvas::paint_gear_pdf_display_list(
+                                                        native_doc_id_paint,
+                                                        rev,
+                                                        &dl,
                                                         point(px(x), px(y)),
                                                         scale,
-                                                        offsets,
+                                                        &mut tex_cache,
                                                         window,
-                                                        cx,
-                                                    );
-                                                }
-                                                paint_marks(&mut guard, idx, x, y, scale, window);
-                                                paint_selection_and_handles(&sess, idx, x, y, scale, window);
-                                                if let Some((hl_page, [bx0, by0, bx1, by1])) = citation_hl
-                                                    && hl_page == idx
-                                                {
-                                                    let hx = x + bx0.min(bx1) * scale - 3.0;
-                                                    let hy = y + by0.min(by1) * scale - 2.0;
-                                                    let hw = ((bx1 - bx0).abs() * scale).max(28.0) + 6.0;
-                                                    let hh = ((by1 - by0).abs() * scale).max(14.0) + 4.0;
-                                                    window.paint_quad(
-                                                        fill(
-                                                            Bounds {
-                                                                origin: point(px(hx), px(hy)),
-                                                                size: size(px(hw), px(hh)),
-                                                            },
-                                                            hsla(0.11, 0.95, 0.54, 0.24),
-                                                        )
-                                                        .border_widths(px(1.5))
-                                                        .border_color(hsla(0.08, 0.92, 0.48, 0.90))
-                                                        .corner_radii(px(3.0)),
-                                                    );
+                                                    )
+                                                    .is_ok()
+                                                    {
+                                                        painted_native = true;
+                                                    }
                                                 }
                                             }
-                                            y += ph + PAGE_GAP_PX;
+                                            if !painted_native {
+                                                // P0 Non-blocking paint: NEVER call synchronous `page_scene()` on cache miss!
+                                                let painted = guard.paint_cached_page_with_offsets(
+                                                    idx,
+                                                    point(px(x), px(y)),
+                                                    scale,
+                                                    offsets,
+                                                    window,
+                                                    cx,
+                                                );
+                                                if !painted {
+                                                    let is_in_viewport = y + ph >= 0.0 && y <= view_h;
+                                                    bg_queue.push((idx, is_in_viewport));
+                                                }
+                                            }
+                                            paint_marks(&mut guard, idx, x, y, scale, window);
+                                            paint_selection_and_handles(&sess, idx, x, y, scale, window);
+                                            if let Some((hl_page, [bx0, by0, bx1, by1])) = citation_hl
+                                                && hl_page == idx
+                                            {
+                                                let hx = x + bx0.min(bx1) * scale - 3.0;
+                                                let hy = y + by0.min(by1) * scale - 2.0;
+                                                let hw = ((bx1 - bx0).abs() * scale).max(28.0) + 6.0;
+                                                let hh = ((by1 - by0).abs() * scale).max(14.0) + 4.0;
+                                                window.paint_quad(
+                                                    fill(
+                                                        Bounds {
+                                                            origin: point(px(hx), px(hy)),
+                                                            size: size(px(hw), px(hh)),
+                                                        },
+                                                        hsla(0.11, 0.95, 0.54, 0.24),
+                                                    )
+                                                    .border_widths(px(1.5))
+                                                    .border_color(hsla(0.08, 0.92, 0.48, 0.90))
+                                                    .corner_radii(px(3.0)),
+                                                );
+                                            }
                                         }
+                                        // Directional prefetch (2 pages ahead in scroll direction) on P2 background priority!
+                                        if scroll_dir_y >= 0 {
+                                            for ahead in 0..2 {
+                                                let p = last_excl + ahead;
+                                                if p < page_count && !guard.has_cached_scene(p) {
+                                                    bg_queue.push((p, false));
+                                                }
+                                            }
+                                        } else {
+                                            for back in 1..=2 {
+                                                if let Some(p) = first_idx.checked_sub(back)
+                                                    && !guard.has_cached_scene(p)
+                                                {
+                                                    bg_queue.push((p, false));
+                                                }
+                                            }
+                                        }
+                                        // Dispatch background `page_scene` decodes via `GearScheduler` (viewport pages first!)
+                                        if !bg_queue.is_empty() {
+                                            let source_handle = guard.source_handle();
+                                            let mut scheduled_any = false;
+                                            for (p_idx, high_prio) in bg_queue {
+                                                let should_spawn = native_inflight_paint
+                                                    .lock()
+                                                    .map(|mut set| set.insert((p_idx, 0)))
+                                                    .unwrap_or(false);
+                                                if !should_spawn {
+                                                    continue;
+                                                }
+                                                scheduled_any = true;
+                                                let src_bg = source_handle.clone();
+                                                let viewer_bg = Arc::clone(&viewer);
+                                                let inflight_bg = Arc::clone(&native_inflight_paint);
+                                                let cancel_tok = native_cancel_paint.clone();
+                                                let cancel_check = cancel_tok.clone();
+                                                let fallback_info = guard.pages.get(p_idx).cloned();
+                                                let prio = if high_prio {
+                                                    gear_core::TaskPriority::P1ActiveDocument
+                                                } else {
+                                                    gear_core::TaskPriority::P3Predictive
+                                                };
+                                                let dedup_key = format!("pdf-scene:{native_doc_id_paint}:{p_idx}");
+                                                pdf_native_render_scheduler().submit(
+                                                    prio,
+                                                    Some(dedup_key),
+                                                    cancel_tok,
+                                                    None,
+                                                    move || {
+                                                        if !cancel_check.is_cancelled()
+                                                            && let Ok(scene) = crate::PdfViewerState::interpret_scene_from_source(
+                                                                &src_bg,
+                                                                p_idx,
+                                                                fallback_info,
+                                                            )
+                                                            && let Ok(mut vg) = viewer_bg.lock()
+                                                        {
+                                                            vg.insert_cached_scene(p_idx, scene);
+                                                        }
+                                                        if let Ok(mut set) = inflight_bg.lock() {
+                                                            set.remove(&(p_idx, 0));
+                                                        }
+                                                    },
+                                                );
+                                            }
+                                            if scheduled_any {
+                                                let inflight_poll = Arc::clone(&native_inflight_paint);
+                                                let ed_weak = refresh_editor.clone();
+                                                window.on_next_frame(move |window, cx| {
+                                                    window.refresh();
+                                                    let still_busy = inflight_poll.lock().is_ok_and(|s| !s.is_empty());
+                                                    if !still_busy {
+                                                        let _ = ed_weak.update(cx, |_, cx| cx.notify());
+                                                    }
+                                                });
+                                            }
+                                        }
+                                        let _ = y;
                                     },
                                 )
                                 .size_full(),

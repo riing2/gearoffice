@@ -29,7 +29,8 @@ pub use editor::PdfDocument;
 /// How a page's text is laid out by the Markdown and text exports (`--text-layout`).
 pub use ibis_pdf::text_layout::TextLayout;
 
-enum ViewerSource {
+#[derive(Clone)]
+pub(crate) enum ViewerSource {
     Empty,
     Pdf(Arc<Mutex<PdfContainer>>),
     #[cfg(feature = "legacy-ofd")]
@@ -67,8 +68,9 @@ pub struct FindMatch {
     pub end: usize,
 }
 
-/// Maximum interpreted PDF page scenes kept resident in RAM (prevents unbounded RAM growth on 100–500 page PDFs).
-const MAX_CACHED_PDF_SCENES: usize = 12;
+/// Maximum interpreted PDF page scenes kept resident in RAM (prevents unbounded RAM growth on 100–500 page PDFs
+/// while giving 24-page smooth-scroll headroom around the active viewport).
+const MAX_CACHED_PDF_SCENES: usize = 24;
 /// Tighter scene budget for scanned DocuWorks (XDW) pages which hold large raster bitmaps.
 const MAX_CACHED_XDW_SCENES: usize = 4;
 
@@ -570,6 +572,110 @@ impl PdfViewerState {
             cx,
         );
         Ok(())
+    }
+
+    /// Clones the thread-safe `ViewerSource` handle so `GearScheduler` workers can interpret
+    /// PDF pages completely off the UI paint thread without holding `PdfViewerState`'s lock.
+    pub(crate) fn source_handle(&self) -> ViewerSource {
+        self.source.clone()
+    }
+
+    /// Returns `true` if `page_index` already has a decoded `PageScene` resident in LRU cache.
+    pub fn has_cached_scene(&self, page_index: usize) -> bool {
+        self.scene_cache.contains_key(&page_index)
+    }
+
+    /// Interprets a page scene purely from a cloned `ViewerSource` (safe to run on a background thread!).
+    pub(crate) fn interpret_scene_from_source(
+        source: &ViewerSource,
+        page_index: usize,
+        fallback_info: Option<PageInfo>,
+    ) -> Result<Arc<PageScene>> {
+        match source {
+            ViewerSource::Empty => Err(ibis_pdf::Error::new("empty pdf viewer")),
+            ViewerSource::Pdf(container) => {
+                let mut guard = container.lock().expect("pdf container lock poisoned");
+                Ok(Arc::new(interpret_page_scene(&mut guard, page_index)?))
+            }
+            #[cfg(feature = "legacy-ofd")]
+            ViewerSource::Ofd(ofd) => Ok(Arc::new(
+                ofd.interpret_page_scene(page_index)
+                    .map_err(|e| ibis_pdf::Error::new(e.to_string()))?,
+            )),
+            #[cfg(feature = "legacy-xdw")]
+            ViewerSource::Xdw(xdw) => match xdw.interpret_page_scene(page_index) {
+                Ok(scene) => Ok(Arc::new(scene)),
+                Err(error) => {
+                    let info = fallback_info.ok_or_else(|| error.clone())?;
+                    let title = ibis_office_shell::i18n::text("xdw.page-error").to_string();
+                    let display_list = [(title, 40.0), (error.to_string(), 60.0)]
+                        .into_iter()
+                        .map(|(text, y)| ibis_pdf::DisplayCmd::DrawGlyphRun {
+                            text, origin: (24.0, y), font_size: 12.0, rgba: [80, 80, 80, 255],
+                        }).collect();
+                    Ok(Arc::new(PageScene { info, display_list, text_index: Default::default() }))
+                }
+            },
+            ViewerSource::Xps(xps) => Ok(Arc::new(
+                xps.interpret_page_scene(page_index)
+                    .map_err(|e| ibis_pdf::Error::new(e.to_string()))?,
+            )),
+        }
+    }
+
+    /// Inserts a background-decoded `PageScene` into the bounded LRU cache.
+    pub fn insert_cached_scene(&mut self, page_index: usize, scene: Arc<PageScene>) {
+        if self.scene_cache.contains_key(&page_index) {
+            self.scene_lru.retain(|&p| p != page_index);
+        } else {
+            let max_scenes = if self.is_xdw() { MAX_CACHED_XDW_SCENES } else { MAX_CACHED_PDF_SCENES };
+            while self.scene_cache.len() >= max_scenes {
+                if let Some(evicted) = self.scene_lru.pop_front() {
+                    self.scene_cache.remove(&evicted);
+                    self.image_cache.retain(|&(p, _), _| p != evicted);
+                } else {
+                    self.scene_cache.clear();
+                    self.image_cache.clear();
+                    break;
+                }
+            }
+        }
+        self.scene_lru.push_back(page_index);
+        self.scene_cache.insert(page_index, scene);
+    }
+
+    /// **Non-blocking cache-only paint**: paints `page_index` ONLY if its `PageScene` is
+    /// already resident in cache (returns `true`). On a cache miss, returns `false`
+    /// immediately (<1µs) so the UI paint thread is NEVER blocked by PDF parsing/decoding!
+    pub fn paint_cached_page_with_offsets(
+        &mut self,
+        page_index: usize,
+        origin: Point<Pixels>,
+        scale: f32,
+        stamp_offsets: &HashMap<usize, (f32, f32)>,
+        window: &mut Window,
+        cx: &mut gpui_kit::App,
+    ) -> bool {
+        let Some(scene) = self.scene_cache.get(&page_index).cloned() else {
+            return false;
+        };
+        if self.scene_lru.back() != Some(&page_index) {
+            self.scene_lru.retain(|&p| p != page_index);
+            self.scene_lru.push_back(page_index);
+        }
+        let (rw, rh) = scene.info.render_dimensions();
+        let bounds = Bounds::new(origin, size(px(rw * scale), px(rh * scale)));
+        render::paint_page_scene_with_offsets(
+            page_index,
+            &scene,
+            bounds,
+            scale,
+            stamp_offsets,
+            &mut self.image_cache,
+            window,
+            cx,
+        );
+        true
     }
 
     /// Paint a page applying independent `(dx, dy)` offsets to moved floating stamp layers.

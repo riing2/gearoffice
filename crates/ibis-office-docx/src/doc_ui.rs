@@ -69,49 +69,104 @@ pub(crate) fn flow_content(view: Size<Pixels>, pages: &[EmuSize], scale: Option<
     }
 }
 
-/// Where page `index` is in the content (pixels): its left and top, the
-/// pages being of `pages`' sizes.
-fn page_place(content: &WorkspaceContent, pages: &[EmuSize], index: usize, side_to_side: bool) -> (f32, f32) {
-    if side_to_side {
-        let gap = f32::from(content.slide_origin.x);
-        let tallest = pages.iter().map(|p| p.height).max().unwrap_or(1);
-        let left: f32 = pages.iter().take(index).map(|p| p.width as f32 * content.scale + gap).sum();
-        let height = pages.get(index).map_or(tallest, |p| p.height);
-        (gap + left, f32::from(content.slide_origin.y) + (tallest - height) as f32 * content.scale / 2.0)
-    } else {
-        let gap = f32::from(content.slide_origin.y);
-        let widest = pages.iter().map(|p| p.width).max().unwrap_or(1);
-        let top: f32 = pages.iter().take(index).map(|p| p.height as f32 * content.scale + gap).sum();
-        let width = pages.get(index).map_or(widest, |p| p.width);
-        (f32::from(content.slide_origin.x) + (widest - width) as f32 * content.scale / 2.0, gap + top)
-    }
+/// Cached prefix-sum page geometry for `O(1)` page origin lookup and `O(log N)`
+/// `partition_point` binary search in `page_at()` — recomputed ONLY when page count,
+/// page dimensions, zoom scale, gap, or movement direction changes (zero work during scroll!).
+struct CachedPagePrefix {
+    key: (usize, u32, u32, bool, i64, i64, i64),
+    /// Prefix sums of page start coordinates along the scroll axis (length = `pages.len() + 1`).
+    starts: Vec<f32>,
+    max_cross: i64,
 }
 
-/// The page at `offset` in the content (pixels) and how far through it.
-fn page_at(content: &WorkspaceContent, pages: &[EmuSize], offset: f32, side_to_side: bool) -> (usize, f32) {
-    if side_to_side {
-        let gap = f32::from(content.slide_origin.x);
-        let mut left = gap;
-        for (i, p) in pages.iter().enumerate() {
-            let w = p.width as f32 * content.scale + gap;
-            if offset < left + w || i + 1 == pages.len() {
-                return (i, ((offset - left) / w).max(0.0));
+thread_local! {
+    static PAGE_PREFIX_CACHE: std::cell::RefCell<Option<CachedPagePrefix>> = const { std::cell::RefCell::new(None) };
+}
+
+fn with_page_prefix<R>(
+    pages: &[EmuSize],
+    scale: f32,
+    gap: f32,
+    side_to_side: bool,
+    f: impl FnOnce(&[f32], i64) -> R,
+) -> R {
+    let first = pages.first().copied().unwrap_or(EmuSize { width: 0, height: 0 });
+    let last = pages.last().copied().unwrap_or(EmuSize { width: 0, height: 0 });
+    let key = (
+        pages.len(),
+        scale.to_bits(),
+        gap.to_bits(),
+        side_to_side,
+        first.width ^ first.height.rotate_left(17),
+        last.width ^ last.height.rotate_left(17),
+        pages.get(pages.len() / 2).map_or(0, |p| p.width ^ p.height.rotate_left(9)),
+    );
+    PAGE_PREFIX_CACHE.with(|cell| {
+        let mut guard = cell.borrow_mut();
+        let needs_rebuild = guard.as_ref().is_none_or(|c| c.key != key);
+        if needs_rebuild {
+            let mut starts = Vec::with_capacity(pages.len() + 1);
+            let mut acc = gap;
+            let mut max_cross = 1i64;
+            starts.push(acc);
+            for p in pages {
+                if side_to_side {
+                    acc += p.width as f32 * scale + gap;
+                    max_cross = max_cross.max(p.height);
+                } else {
+                    acc += p.height as f32 * scale + gap;
+                    max_cross = max_cross.max(p.width);
+                }
+                starts.push(acc);
             }
-            left += w;
+            *guard = Some(CachedPagePrefix {
+                key,
+                starts,
+                max_cross,
+            });
         }
-        (0, 0.0)
+        let cached = guard.as_ref().unwrap();
+        f(&cached.starts, cached.max_cross)
+    })
+}
+
+/// Where page `index` is in the content (pixels): `O(1)` lookup via cached prefix-sum!
+fn page_place(content: &WorkspaceContent, pages: &[EmuSize], index: usize, side_to_side: bool) -> (f32, f32) {
+    let gap = if side_to_side {
+        f32::from(content.slide_origin.x)
     } else {
-        let gap = f32::from(content.slide_origin.y);
-        let mut top = gap;
-        for (i, p) in pages.iter().enumerate() {
-            let h = p.height as f32 * content.scale + gap;
-            if offset < top + h || i + 1 == pages.len() {
-                return (i, ((offset - top) / h).max(0.0));
-            }
-            top += h;
+        f32::from(content.slide_origin.y)
+    };
+    with_page_prefix(pages, content.scale, gap, side_to_side, |starts, max_cross| {
+        let pos = starts.get(index).copied().unwrap_or(gap);
+        if side_to_side {
+            let height = pages.get(index).map_or(max_cross, |p| p.height);
+            (pos, f32::from(content.slide_origin.y) + (max_cross - height) as f32 * content.scale / 2.0)
+        } else {
+            let width = pages.get(index).map_or(max_cross, |p| p.width);
+            (f32::from(content.slide_origin.x) + (max_cross - width) as f32 * content.scale / 2.0, pos)
         }
-        (0, 0.0)
+    })
+}
+
+/// The page at `offset` in the content (pixels) and how far through it: `O(log N)` binary search!
+fn page_at(content: &WorkspaceContent, pages: &[EmuSize], offset: f32, side_to_side: bool) -> (usize, f32) {
+    if pages.is_empty() {
+        return (0, 0.0);
     }
+    let gap = if side_to_side {
+        f32::from(content.slide_origin.x)
+    } else {
+        f32::from(content.slide_origin.y)
+    };
+    with_page_prefix(pages, content.scale, gap, side_to_side, |starts, _| {
+        // `starts[i]` is the top/left of page `i`, `starts[i + 1]` is the end (+ gap).
+        // Binary search for the first page whose end `starts[i + 1] > offset`.
+        let idx = starts[1..].partition_point(|&end| end <= offset).min(pages.len() - 1);
+        let start = starts[idx];
+        let span = (starts[idx + 1] - start).max(1.0);
+        (idx, ((offset - start) / span).max(0.0))
+    })
 }
 
 /// The characters of the text, not counting white space (Word's 文字数 in the status bar): what the 文字カウント panel counts with its box checked.

@@ -429,13 +429,25 @@ impl SmoothZoomState {
     }
 }
 
-/// 2D critically-damped spring scroll interpolator that turns stepped Windows
-/// mouse-wheel ticks (`ScrollDelta::Lines`) into fluid 120fps macOS-style glide.
-/// Strictly stops requesting frames once settled within epsilon (0% idle GPU).
+/// **P0 Single-Driver Subpixel Smooth Scroll Controller** (Word / Edge PDF feel):
+/// - Mouse wheel (`Lines`): exponential critically-damped response with `TAU = 0.062s`
+///   reaching 90% of target distance in ~143ms (within 120–180ms), natural stop,
+///   exact `f64` subpixel accumulation (zero per-frame rounding), and instant zero-hitch
+///   direction reversal.
+/// - Precision Touchpad (`Pixels`): bypasses this controller for 1:1 direct pixel tracking.
+/// - Single vsync animation driver (`pump_scheduled`): coalesces multiple wheel events per
+///   frame and guarantees at most ONE `on_next_frame` pump is active (never double-ticked).
 #[derive(Clone, Debug)]
 pub struct SmoothScrollState {
-    x: SpringAnimator,
-    y: SpringAnimator,
+    cur_x: f64,
+    cur_y: f64,
+    target_x: f64,
+    target_y: f64,
+    last_tick: Option<Instant>,
+    active: bool,
+    pump_scheduled: bool,
+    /// Last vertical scroll direction: `-1` = scrolling up (toward top), `+1` = scrolling down, `0` = idle.
+    dir_y: i8,
 }
 
 impl Default for SmoothScrollState {
@@ -445,24 +457,48 @@ impl Default for SmoothScrollState {
 }
 
 impl SmoothScrollState {
+    /// Time constant (seconds): `1 - exp(-0.143 / 0.062) = 90.0%` distance in 143ms.
+    const TAU_SECS: f64 = 0.062;
+    /// Stop threshold in logical pixels (zero idle frames once settled).
+    const SETTLE_EPS_PX: f64 = 0.15;
+
     pub fn new() -> Self {
         Self {
-            x: SpringAnimator::new(0.0, SpringParams::canvas_scroll()),
-            y: SpringAnimator::new(0.0, SpringParams::canvas_scroll()),
+            cur_x: 0.0,
+            cur_y: 0.0,
+            target_x: 0.0,
+            target_y: 0.0,
+            last_tick: None,
+            active: false,
+            pump_scheduled: false,
+            dir_y: 0,
         }
     }
 
     pub fn is_animating(&self) -> bool {
-        self.x.is_animating() || self.y.is_animating()
+        self.active
     }
 
-    /// Last offset produced by this spring animator (used to detect external scrollbar drags).
+    pub fn is_pump_scheduled(&self) -> bool {
+        self.pump_scheduled
+    }
+
+    pub fn set_pump_scheduled(&mut self, scheduled: bool) {
+        self.pump_scheduled = scheduled;
+    }
+
+    /// Last vertical scroll direction (`+1` = down / deeper pages, `-1` = up / earlier pages, `0` = idle).
+    pub fn scroll_direction_y(&self) -> i8 {
+        self.dir_y
+    }
+
+    /// Last subpixel offset produced by this controller (used to detect external scrollbar drags).
     pub fn current_offset(&self) -> Point<Pixels> {
-        gpui_kit::point(gpui_kit::px(self.x.value()), gpui_kit::px(self.y.value()))
+        gpui_kit::point(gpui_kit::px(self.cur_x as f32), gpui_kit::px(self.cur_y as f32))
     }
 
-    /// Accumulates a scroll delta onto the target scroll offset while preserving
-    /// mid-flight velocity. Returns `true` if scrolling is active.
+    /// Coalesces a wheel delta onto the target offset with exact subpixel precision and
+    /// instantaneous direction reversal. Returns `true` if animation is active.
     pub fn add_delta(
         &mut self,
         current: Point<Pixels>,
@@ -470,70 +506,132 @@ impl SmoothScrollState {
         min_offset: Point<Pixels>,
         max_offset: Point<Pixels>,
     ) -> bool {
-        let (cx, cy) = (f32::from(current.x), f32::from(current.y));
-        let (dx, dy) = (f32::from(delta.x), f32::from(delta.y));
-        let (min_x, min_y) = (f32::from(min_offset.x), f32::from(min_offset.y));
-        let (max_x, max_y) = (f32::from(max_offset.x), f32::from(max_offset.y));
-        if !cx.is_finite() || !cy.is_finite() || !dx.is_finite() || !dy.is_finite()
-            || !min_x.is_finite() || !min_y.is_finite() || !max_x.is_finite() || !max_y.is_finite()
-            || min_x > max_x || min_y > max_y
+        let (cx, cy) = (f32::from(current.x) as f64, f32::from(current.y) as f64);
+        let (dx, dy) = (f32::from(delta.x) as f64, f32::from(delta.y) as f64);
+        let (min_x, min_y) = (f32::from(min_offset.x) as f64, f32::from(min_offset.y) as f64);
+        let (max_x, max_y) = (f32::from(max_offset.x) as f64, f32::from(max_offset.y) as f64);
+        if !cx.is_finite()
+            || !cy.is_finite()
+            || !dx.is_finite()
+            || !dy.is_finite()
+            || !min_x.is_finite()
+            || !min_y.is_finite()
+            || !max_x.is_finite()
+            || !max_y.is_finite()
+            || min_x > max_x
+            || min_y > max_y
         {
             return false;
         }
-        if !self.x.is_animating() {
-            self.x.snap_to(cx.clamp(min_x, max_x));
-        } else if dx != 0.0
-            && (((self.x.target() - cx) * dx < 0.0) || (self.x.velocity() * dx < 0.0))
-        {
-            // Instant direction reversal: cancel opposite inertia immediately.
-            self.x.snap_to(cx.clamp(min_x, max_x));
+        if !self.active {
+            self.cur_x = cx.clamp(min_x, max_x);
+            self.cur_y = cy.clamp(min_y, max_y);
+            self.target_x = self.cur_x;
+            self.target_y = self.cur_y;
+            self.last_tick = Some(Instant::now());
+        } else {
+            // Instant zero-hitch direction reversal: drop remaining opposite-direction target!
+            if dx != 0.0 && (self.target_x - self.cur_x) * dx < 0.0 {
+                self.target_x = self.cur_x;
+            }
+            if dy != 0.0 && (self.target_y - self.cur_y) * dy < 0.0 {
+                self.target_y = self.cur_y;
+            }
         }
-        if !self.y.is_animating() {
-            self.y.snap_to(cy.clamp(min_y, max_y));
-        } else if dy != 0.0
-            && (((self.y.target() - cy) * dy < 0.0) || (self.y.velocity() * dy < 0.0))
-        {
-            // Instant direction reversal: cancel opposite inertia immediately.
-            self.y.snap_to(cy.clamp(min_y, max_y));
+        if dy < 0.0 {
+            self.dir_y = 1; // offset becomes more negative -> scrolling down to later pages
+        } else if dy > 0.0 {
+            self.dir_y = -1; // offset becomes less negative -> scrolling up to earlier pages
         }
-        let target_x = (self.x.target() + dx).clamp(min_x, max_x);
-        let target_y = (self.y.target() + dy).clamp(min_y, max_y);
-        self.x.set_target(target_x);
-        self.y.set_target(target_y);
-        self.is_animating()
+        self.target_x = (self.target_x + dx).clamp(min_x, max_x);
+        self.target_y = (self.target_y + dy).clamp(min_y, max_y);
+        let rem = (self.target_x - self.cur_x).abs().max((self.target_y - self.cur_y).abs());
+        self.active = rem > Self::SETTLE_EPS_PX;
+        if !self.active {
+            self.cur_x = self.target_x;
+            self.cur_y = self.target_y;
+            self.last_tick = None;
+        }
+        self.active
     }
 
-    /// Immediately cancels any in-flight smooth scroll animation (e.g., on zoom or document switch).
+    /// Immediately cancels any in-flight smooth scroll (e.g. on touchpad 1:1, zoom, or scrollbar drag).
     pub fn cancel(&mut self, current: Point<Pixels>) {
-        let cx = f32::from(current.x);
-        let cy = f32::from(current.y);
-        self.x.snap_to(if cx.is_finite() { cx } else { 0.0 });
-        self.y.snap_to(if cy.is_finite() { cy } else { 0.0 });
+        let cx = f32::from(current.x) as f64;
+        let cy = f32::from(current.y) as f64;
+        self.cur_x = if cx.is_finite() { cx } else { 0.0 };
+        self.cur_y = if cy.is_finite() { cy } else { 0.0 };
+        self.target_x = self.cur_x;
+        self.target_y = self.cur_y;
+        self.last_tick = None;
+        self.active = false;
     }
 
-    /// Advances the 2D scroll spring by one frame; returns `Some((next_offset, still_animating))`.
+    /// Advances the subpixel scroll controller by one vsync frame using actual elapsed `dt`.
+    /// Returns `Some((next_offset, still_animating))`.
     pub fn tick(
         &mut self,
         min_offset: Point<Pixels>,
         max_offset: Point<Pixels>,
     ) -> Option<(Point<Pixels>, bool)> {
-        if !self.is_animating() {
+        if !self.active {
             return None;
         }
-        let (min_x, min_y) = (f32::from(min_offset.x), f32::from(min_offset.y));
-        let (max_x, max_y) = (f32::from(max_offset.x), f32::from(max_offset.y));
-        if !min_x.is_finite() || !min_y.is_finite() || !max_x.is_finite() || !max_y.is_finite()
-            || min_x > max_x || min_y > max_y
+        let (min_x, min_y) = (f32::from(min_offset.x) as f64, f32::from(min_offset.y) as f64);
+        let (max_x, max_y) = (f32::from(max_offset.x) as f64, f32::from(max_offset.y) as f64);
+        if !min_x.is_finite()
+            || !min_y.is_finite()
+            || !max_x.is_finite()
+            || !max_y.is_finite()
+            || min_x > max_x
+            || min_y > max_y
         {
-            self.x.snap_to(0.0);
-            self.y.snap_to(0.0);
+            self.active = false;
+            self.last_tick = None;
             return None;
         }
-        let active_x = self.x.tick_now();
-        let active_y = self.y.tick_now();
-        let nx = if self.x.value().is_finite() { self.x.value().clamp(min_x, max_x) } else { 0.0 };
-        let ny = if self.y.value().is_finite() { self.y.value().clamp(min_y, max_y) } else { 0.0 };
-        Some((gpui_kit::point(gpui_kit::px(nx), gpui_kit::px(ny)), active_x || active_y))
+        let now = Instant::now();
+        let dt = match self.last_tick {
+            Some(prev) => prev.elapsed().as_secs_f64().clamp(0.001, MAX_DT_SECS as f64),
+            None => 1.0 / 120.0,
+        };
+        self.last_tick = Some(now);
+        self.step_dt(dt, min_x, max_x, min_y, max_y)
+    }
+
+    /// Deterministic step helper for unit/benchmark tests (advances by exact `dt` seconds).
+    pub fn step_dt(
+        &mut self,
+        dt: f64,
+        min_x: f64,
+        max_x: f64,
+        min_y: f64,
+        max_y: f64,
+    ) -> Option<(Point<Pixels>, bool)> {
+        if !self.active {
+            return None;
+        }
+        self.target_x = self.target_x.clamp(min_x, max_x);
+        self.target_y = self.target_y.clamp(min_y, max_y);
+        let alpha = 1.0 - (-dt / Self::TAU_SECS).exp();
+        self.cur_x = (self.cur_x + (self.target_x - self.cur_x) * alpha).clamp(min_x, max_x);
+        self.cur_y = (self.cur_y + (self.target_y - self.cur_y) * alpha).clamp(min_y, max_y);
+        let rem_x = (self.target_x - self.cur_x).abs();
+        let rem_y = (self.target_y - self.cur_y).abs();
+        if rem_x <= Self::SETTLE_EPS_PX && rem_y <= Self::SETTLE_EPS_PX {
+            self.cur_x = self.target_x;
+            self.cur_y = self.target_y;
+            self.active = false;
+            self.last_tick = None;
+            return Some((
+                gpui_kit::point(gpui_kit::px(self.cur_x as f32), gpui_kit::px(self.cur_y as f32)),
+                false,
+            ));
+        }
+        Some((
+            gpui_kit::point(gpui_kit::px(self.cur_x as f32), gpui_kit::px(self.cur_y as f32)),
+            true,
+        ))
     }
 }
 

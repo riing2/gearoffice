@@ -160,6 +160,76 @@ pub struct SpacingTokens {
     pub card_padding: f32,
 }
 
+/// Unified Nested Capsule Design System tokens for Liquid Glass Toolbar controls
+/// (`Button`, `IconButton`, `Dropdown`, `FontPicker`, `NumberInput`, `SegmentedControl`).
+///
+/// Invariant: ALL states (`idle`, `hover`, `selected`, `focus`, `disabled`) keep the EXACT
+/// same `control_height`, `inner_radius`, and `1px` border box so controls NEVER shift
+/// position or size on hover/selection/focus across Word, Excel, PowerPoint, and PDF.
+#[derive(Clone, Copy, Debug)]
+pub struct NestedCapsuleTokens {
+    pub outer_radius: f32,
+    pub inner_radius: f32,
+    pub control_height: f32,
+    pub transition_ms: u64,
+    pub idle_bg: Hsla,
+    pub field_bg: Hsla,
+    pub hover_bg: Hsla,
+    pub selected_bg: Hsla,
+    pub idle_border: Hsla,
+    pub field_border: Hsla,
+    pub selected_border: Hsla,
+    pub focus_border: Hsla,
+    pub fg_primary: Hsla,
+    pub fg_secondary: Hsla,
+    pub fg_selected: Hsla,
+    pub fg_disabled: Hsla,
+}
+
+impl GearTheme {
+    /// Returns the shared Nested Capsule tokens for the current Light/Dark scheme.
+    pub fn nested_capsule(scheme: ColorScheme) -> NestedCapsuleTokens {
+        match scheme {
+            ColorScheme::Light => NestedCapsuleTokens {
+                outer_radius: 12.0,
+                inner_radius: 8.0,
+                control_height: 28.0,
+                transition_ms: 135,
+                idle_bg: gpui::transparent_black(),
+                field_bg: gpui::rgba(0x0F172A_08).into(),
+                hover_bg: gpui::rgba(0x0F172A_12).into(),
+                selected_bg: gpui::rgba(0x2563EB_1F).into(),
+                idle_border: gpui::transparent_black(),
+                field_border: gpui::rgba(0x0F172A_18).into(),
+                selected_border: gpui::rgba(0x2563EB_4D).into(),
+                focus_border: gpui::rgb(0x2563EB).into(),
+                fg_primary: gpui::rgb(0x0F172A).into(),
+                fg_secondary: gpui::rgb(0x475569).into(),
+                fg_selected: gpui::rgb(0x1D4ED8).into(),
+                fg_disabled: gpui::rgba(0x475569_73).into(),
+            },
+            ColorScheme::Dark => NestedCapsuleTokens {
+                outer_radius: 12.0,
+                inner_radius: 8.0,
+                control_height: 28.0,
+                transition_ms: 135,
+                idle_bg: gpui::transparent_black(),
+                field_bg: gpui::rgba(0xFFFFFF_0E).into(),
+                hover_bg: gpui::rgba(0xFFFFFF_1A).into(),
+                selected_bg: gpui::rgba(0x3B82F6_33).into(),
+                idle_border: gpui::transparent_black(),
+                field_border: gpui::rgba(0xFFFFFF_22).into(),
+                selected_border: gpui::rgba(0x60A5FA_66).into(),
+                focus_border: gpui::rgb(0x60A5FA).into(),
+                fg_primary: gpui::rgb(0xF8FAFC).into(),
+                fg_secondary: gpui::rgb(0xCBD5E1).into(),
+                fg_selected: gpui::rgb(0x93C5FD).into(),
+                fg_disabled: gpui::rgba(0xCBD5E1_66).into(),
+            },
+        }
+    }
+}
+
 /// Corner radii tokens.
 #[derive(Clone, Copy, Debug)]
 pub struct RadiusTokens {

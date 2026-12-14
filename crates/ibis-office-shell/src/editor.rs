@@ -3973,24 +3973,9 @@ impl SlideEditor {
                             if dx != 0.0 || dy != 0.0 {
                                 let current = self.workspace_scroll.offset();
                                 if self.smooth_scroll.add_delta(current, point(px(dx), px(dy)), min_off, max_off) {
-                                    // Immediate first-frame step so motion starts with 0ms frame lag.
-                                    if let Some((first_offset, still_animating)) = self.smooth_scroll.tick(min_off, max_off) {
-                                        self.workspace_scroll.set_offset(first_offset);
-                                        if still_animating {
-                                            let entity = cx.entity_id();
-                                            window.on_next_frame(move |window, cx| {
-                                                cx.notify(entity);
-                                                window.refresh();
-                                            });
-                                        }
-                                    } else {
-                                        let entity = cx.entity_id();
-                                        window.on_next_frame(move |window, cx| {
-                                            cx.notify(entity);
-                                            window.refresh();
-                                        });
-                                    }
-                                    cx.notify();
+                                    // Single vsync driver: coalesce wheel ticks and pump at most ONE
+                                    // `on_next_frame` loop without rebuilding chrome every frame!
+                                    self.schedule_smooth_scroll_frame(window, cx);
                                 }
                                 cx.stop_propagation();
                             }
@@ -4012,7 +3997,8 @@ impl SlideEditor {
                                 );
                                 self.smooth_scroll.cancel(next);
                                 self.workspace_scroll.set_offset(next);
-                                cx.notify();
+                                // 1:1 Precision Touchpad tracking: refresh canvas directly without full SlideEditor chrome rebuild!
+                                window.refresh();
                                 cx.stop_propagation();
                             }
                         }
@@ -4815,6 +4801,54 @@ impl SlideEditor {
         }
     }
 
+    /// Last vertical scroll direction (`+1` = down, `-1` = up, `0` = idle) for directional prefetch.
+    pub fn scroll_direction_y(&self) -> i8 {
+        self.smooth_scroll.scroll_direction_y()
+    }
+
+    /// **Single VSync Animation Driver** for mouse-wheel smooth scrolling:
+    /// Advances `SmoothScrollState` ONCE per vsync frame and updates `workspace_scroll`
+    /// via `window.refresh()` WITHOUT rebuilding toolbar/menu/sidebar/status bar on every frame.
+    /// Only calls `cx.notify()` once when scrolling settles to sync the status bar page readout.
+    fn schedule_smooth_scroll_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.smooth_scroll.is_pump_scheduled() || !self.smooth_scroll.is_animating() {
+            return;
+        }
+        self.smooth_scroll.set_pump_scheduled(true);
+        let weak = cx.entity().downgrade();
+        window.on_next_frame(move |window, cx| {
+            let _ = weak.update(cx, |this, cx| {
+                this.smooth_scroll.set_pump_scheduled(false);
+                let Some((min_off, max_off)) = this.smooth_scroll_bounds() else {
+                    this.smooth_scroll.cancel(this.workspace_scroll.offset());
+                    return;
+                };
+                if !this.smooth_scroll.is_animating() {
+                    return;
+                }
+                let actual = this.workspace_scroll.offset();
+                let expected = this.smooth_scroll.current_offset();
+                let dx = (f32::from(actual.x) - f32::from(expected.x)).abs();
+                let dy = (f32::from(actual.y) - f32::from(expected.y)).abs();
+                if dx > 2.5 || dy > 2.5 {
+                    // External scroll (scrollbar thumb drag, Home/End, Page Up/Down, Go To) took control.
+                    this.smooth_scroll.cancel(actual);
+                    return;
+                }
+                if let Some((next_offset, still_animating)) = this.smooth_scroll.tick(min_off, max_off) {
+                    this.workspace_scroll.set_offset(next_offset);
+                    window.refresh();
+                    if still_animating {
+                        this.schedule_smooth_scroll_frame(window, cx);
+                    } else {
+                        // Sync status bar page readout once on settle (zero per-frame chrome rebuilds!).
+                        cx.notify();
+                    }
+                }
+            });
+        });
+    }
+
     /// The editor window's parts, into `d`: the title bar, and the start view
     /// or the chrome, the document and the status bar.
     fn render_window(&mut self, d: Stateful<Div>, window: &mut Window, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -4823,21 +4857,9 @@ impl SlideEditor {
         if let Some((next_zoom, anchor, still_animating)) = self.smooth_zoom.tick() {
             self.apply_zoom_at(Some(next_zoom), anchor, false, window, cx);
             keep_animating |= still_animating;
-        } else if let Some((min_off, max_off)) = self.smooth_scroll_bounds() {
-            if self.smooth_scroll.is_animating() {
-                let actual = self.workspace_scroll.offset();
-                let expected = self.smooth_scroll.current_offset();
-                let dx = (f32::from(actual.x) - f32::from(expected.x)).abs();
-                let dy = (f32::from(actual.y) - f32::from(expected.y)).abs();
-                if dx > 2.0 || dy > 2.0 {
-                    // External scroll (scrollbar thumb drag, Home/End, Page Up/Down, Name Box)
-                    // took control — yield immediately so the spring NEVER snaps scroll back!
-                    self.smooth_scroll.cancel(actual);
-                } else if let Some((next_offset, still_animating)) = self.smooth_scroll.tick(min_off, max_off) {
-                    self.workspace_scroll.set_offset(next_offset);
-                    keep_animating |= still_animating;
-                }
-            }
+        } else if self.smooth_scroll.is_animating() && !self.smooth_scroll.is_pump_scheduled() {
+            // Ensure programmatic `smooth_scroll_to_offset()` calls also enter the single vsync driver.
+            self.schedule_smooth_scroll_frame(window, cx);
         }
         if self.sidebar_open {
             let max_y = self.sidebar_scroll.max_offset().y;

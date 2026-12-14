@@ -134,22 +134,22 @@ impl RenderOnce for NumberStepper {
                     } else { let changed = changed.clone(); let _ = editor.update(cx, |e, cx| changed(e, next, w, cx)); }
                 })
         };
-        let tokens = crate::design_system::GearTheme::current();
+        let nc = crate::design_system::GearTheme::nested_capsule(crate::design_system::ColorScheme::current());
         let open = window.use_keyed_state(SharedString::from(format!("{}-open", self.id)), cx, |_, _| false);
         let is_open = *open.read(cx);
-        let box_border = if focused { tokens.accents.primary } else { tokens.borders.hairline };
+        let box_border = if focused { nc.focus_border } else { nc.field_border };
         let box_bg = if self.plain {
-            gpui::transparent_black()
+            nc.idle_bg
         } else {
-            tokens.surfaces.pill_bg
+            nc.field_bg
         };
-        let box_hover_bg = tokens.surfaces.pill_hover;
+        let box_hover_bg = nc.hover_bg;
         let value_box = div()
             .id(SharedString::from(format!("{}-box", self.id)))
-            .relative().flex().flex_none().items_center().w(self.value_width).h(px(26.)).px(px(6.)).gap_1()
-            .border_1().border_color(box_border).rounded(px(8.))
+            .relative().flex().flex_none().items_center().w(self.value_width).h(px(nc.control_height)).px(px(6.)).gap_1()
+            .border_1().border_color(box_border).rounded(px(nc.inner_radius))
             .bg(box_bg)
-            .text_color(if self.disabled { tokens.text.tertiary } else { tokens.text.primary })
+            .text_color(if self.disabled { nc.fg_disabled } else { nc.fg_primary })
             .when(!self.disabled && !self.plain, |d| d.hover(move |s| s.bg(box_hover_bg)))
             .when_some(self.on_commit.clone(), |d, commit| {
                 let (a, b, c) = (commit.clone(), commit.clone(), commit);
