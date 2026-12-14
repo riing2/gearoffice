@@ -1014,7 +1014,7 @@ impl GearTheme {
 mod tests {
     use super::*;
 
-    #[test]
+    #[::core::prelude::v1::test]
     fn light_and_dark_tokens_are_distinct_and_translucent_for_inspector() {
         let light = GearTheme::for_scheme(ColorScheme::Light);
         let dark = GearTheme::for_scheme(ColorScheme::Dark);
@@ -1025,7 +1025,7 @@ mod tests {
         assert_eq!(light.radii.inspector, 14.0);
     }
 
-    #[test]
+    #[::core::prelude::v1::test]
     fn format_accents_map_all_four_office_kinds_distinctly() {
         for scheme in [ColorScheme::Light, ColorScheme::Dark] {
             let tokens = GearTheme::for_scheme(scheme);
@@ -1040,7 +1040,7 @@ mod tests {
         }
     }
 
-    #[test]
+    #[::core::prelude::v1::test]
     fn material_roles_resolve_cleanly_for_light_and_dark() {
         for scheme in [ColorScheme::Light, ColorScheme::Dark] {
             let bg = GearTheme::material(MaterialRole::Background, scheme, None);

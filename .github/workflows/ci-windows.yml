@@ -1,0 +1,26 @@
+name: GearOffice Windows CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  RUST_MIN_STACK: "16777216"
+
+jobs:
+  check-and-test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.95.0
+      - name: Check production GearOffice binary
+        run: cargo check -p ibis-office-app --bin GearOffice
+      - name: Run Shell & UI contract tests (183 tests)
+        run: cargo test -p ibis-office-shell --lib
+      - name: Run 4-module engine & fidelity test suites
+        run: |
+          cargo test -p gear-writer-formats -p gear-calc -p gear-spreadsheet -p gear-odf -p gear-presentation-formats -p gear-presentation -p gear-pdf -p ibis-office-pdf --lib

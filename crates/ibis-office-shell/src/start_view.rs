@@ -290,26 +290,18 @@ impl SlideEditor {
                     .border_color(hero_mat.border)
                     .shadow(hero_mat.shadows)
                     .child(
-                        h_flex()
+                        v_flex()
                             .flex_1()
                             .min_w_0()
-                            .items_center()
-                            .gap_4()
-                            .child(div().flex_none().child(crate::chrome::brand_logo("start-app-logo", 148.0 / crate::chrome::LOGO_ASPECT, true)))
+                            .gap(px(4.))
+                            .child(Self::version_line(&tokens))
                             .child(
-                                v_flex()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .gap(px(3.))
-                                    .child(Self::version_line(&tokens))
-                                    .child(
-                                        div()
-                                            .w_full()
-                                            .text_xs()
-                                            .text_color(tokens.text.secondary)
-                                            .truncate()
-                                            .child(crate::i18n::text("gear.workspace.body")),
-                                    ),
+                                div()
+                                    .w_full()
+                                    .text_xs()
+                                    .text_color(tokens.text.secondary)
+                                    .truncate()
+                                    .child(crate::i18n::text("gear.workspace.body")),
                             ),
                     )
                     .child(

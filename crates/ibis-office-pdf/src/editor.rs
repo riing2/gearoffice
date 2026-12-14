@@ -85,6 +85,8 @@ pub struct Ui {
     pub dragging: bool,
     /// `(page, stamp_id, press_x_pt, press_y_pt, init_offset_x_pt, init_offset_y_pt)`
     pub stamp_drag: Option<(usize, usize, f32, f32, f32, f32)>,
+    /// Active GearAI PDF Intelligence citation highlight: `(page_0based, [x0, y0, x1, y1] in PDF pt)`.
+    pub citation_highlight: Option<(usize, [f32; 4])>,
 }
 
 /// A PDF is only looked at: no touch gesture changes anything of the state the viewer keeps (the scroll is the workspace's).
@@ -602,6 +604,118 @@ impl FormatEditor for PdfDocument {
                     .to_string(),
             ))
         }
+    }
+
+    fn pdf_intelligence_status(editor: &SlideEditor) -> Option<(usize, usize, usize, String)> {
+        let state = editor.format_state::<State>()?;
+        let pdf_bytes = editor.presentation().pdf_bytes.as_deref()?;
+        let mut guard = state.viewer.lock().expect("pdf viewer lock");
+        let idx = crate::intelligence::build_or_get_index(&mut guard, pdf_bytes);
+        let status = if idx.scanned_pages > 0 {
+            format!(
+                "{} trang ({} trang văn bản, {} trang ảnh scan — chưa OCR)",
+                idx.total_pages, idx.text_pages, idx.scanned_pages
+            )
+        } else {
+            format!("{} trang văn bản đã lập chỉ mục", idx.total_pages)
+        };
+        Some((idx.total_pages, idx.text_pages, idx.scanned_pages, status))
+    }
+
+    fn pdf_intelligence_query(
+        editor: &SlideEditor,
+        query: &str,
+        mode: &str,
+        scope: &str,
+        province: &str,
+        commune: &str,
+        aliases: &str,
+        former_names: &str,
+    ) -> Result<ibis_office_shell::format::PdfIntelligenceAnswer, String> {
+        let state = editor
+            .format_state::<State>()
+            .ok_or_else(|| "Không tìm thấy trạng thái trình đọc PDF.".to_string())?;
+        let pdf_bytes = editor
+            .presentation()
+            .pdf_bytes
+            .as_deref()
+            .ok_or_else(|| "Tài liệu PDF chưa có dữ liệu nguồn.".to_string())?;
+        let current_page_0based = page_at_top(editor).unwrap_or(0);
+        let mut guard = state.viewer.lock().expect("pdf viewer lock");
+        let selected_text = {
+            let s = guard.selected_text();
+            if s.trim().is_empty() { None } else { Some(s) }
+        };
+        let index = crate::intelligence::build_or_get_index(&mut guard, pdf_bytes);
+
+        let mut profile = crate::intelligence::AdminJurisdictionProfile::new(
+            province.trim(),
+            commune.trim(),
+        );
+        profile.aliases = crate::intelligence::AdminJurisdictionProfile::parse_csv(aliases);
+        profile.former_names = crate::intelligence::AdminJurisdictionProfile::parse_csv(former_names);
+
+        let query_scope = crate::intelligence::PdfQueryScope::from_key(scope, current_page_0based + 1);
+        let query_mode = crate::intelligence::PdfQueryMode::from_key(mode);
+
+        let result = crate::intelligence::query_pdf_intelligence(
+            &index,
+            query,
+            query_mode,
+            query_scope,
+            selected_text.as_deref(),
+            &profile,
+        );
+        Ok(ibis_office_shell::format::PdfIntelligenceAnswer {
+            markdown: result.markdown,
+            citations: result
+                .citations
+                .into_iter()
+                .map(|c| ibis_office_shell::format::PdfCitationLink {
+                    page_1based: c.page_1based,
+                    section_hint: None,
+                    excerpt: c.excerpt,
+                    bbox: c.bbox,
+                })
+                .collect(),
+            export_table_tsv: result.export_table_tsv,
+            grounded_rag_context: result.grounded_rag_context,
+            total_pages: index.total_pages,
+            text_pages: index.text_pages,
+            scanned_pages: index.scanned_pages,
+            direct_hit_count: result.direct_hit_count,
+            general_hit_count: result.general_hit_count,
+            ambiguous_hit_count: result.ambiguous_hit_count,
+        })
+    }
+
+    fn pdf_jump_to_citation(
+        editor: &mut SlideEditor,
+        page_1based: usize,
+        bbox: Option<[f32; 4]>,
+        cx: &mut Context<SlideEditor>,
+    ) {
+        let page_0based = page_1based.saturating_sub(1);
+        let last = editor.presentation().slides.len().saturating_sub(1);
+        let page = page_0based.min(last);
+        if let Some(state) = editor.format_state::<State>() {
+            let mut ui = state.ui.lock().expect("pdf ui lock");
+            ui.citation_highlight = bbox.map(|b| (page, b));
+        }
+        let y_pt = bbox.map(|b| (b[1] - 48.0).max(0.0)).unwrap_or(0.0);
+        scroll_to(editor, page, y_pt, cx);
+        if let Some(slide) = editor.presentation().slides.get(page) {
+            editor.current_slide = slide.id;
+        }
+        cx.notify();
+    }
+
+    fn pdf_clear_intelligence_cache(editor: &mut SlideEditor, cx: &mut Context<SlideEditor>) {
+        crate::intelligence::clear_index_cache();
+        if let Some(state) = editor.format_state::<State>() {
+            state.ui.lock().expect("pdf ui lock").citation_highlight = None;
+        }
+        cx.notify();
     }
     /// document or draw its pages again (save, protect, the pictures of the pages: a PDF has the pages of its file only).
     fn menus(_editor: &SlideEditor, menus: &mut ibis_office_shell::chrome::Menus) {
@@ -1268,7 +1382,10 @@ impl FormatEditor for PdfDocument {
                                         let mut y = f32::from(bounds.origin.y) + PAGE_PAD_PX;
                                         let view_h = f32::from(window.viewport_size().height);
 
-                                        let drag_active = ui.lock().expect("pdf ui lock").stamp_drag.is_some();
+                                        let (drag_active, citation_hl) = {
+                                            let ui_guard = ui.lock().expect("pdf ui lock");
+                                            (ui_guard.stamp_drag.is_some(), ui_guard.citation_highlight)
+                                        };
                                         let empty_offsets = std::collections::HashMap::new();
                                         for idx in 0..page_count {
                                             let (pw, ph) = {
@@ -1407,6 +1524,26 @@ impl FormatEditor for PdfDocument {
                                                 }
                                                 paint_marks(&mut guard, idx, x, y, scale, window);
                                                 paint_selection_and_handles(&sess, idx, x, y, scale, window);
+                                                if let Some((hl_page, [bx0, by0, bx1, by1])) = citation_hl
+                                                    && hl_page == idx
+                                                {
+                                                    let hx = x + bx0.min(bx1) * scale - 3.0;
+                                                    let hy = y + by0.min(by1) * scale - 2.0;
+                                                    let hw = ((bx1 - bx0).abs() * scale).max(28.0) + 6.0;
+                                                    let hh = ((by1 - by0).abs() * scale).max(14.0) + 4.0;
+                                                    window.paint_quad(
+                                                        fill(
+                                                            Bounds {
+                                                                origin: point(px(hx), px(hy)),
+                                                                size: size(px(hw), px(hh)),
+                                                            },
+                                                            hsla(0.11, 0.95, 0.54, 0.24),
+                                                        )
+                                                        .border_widths(px(1.5))
+                                                        .border_color(hsla(0.08, 0.92, 0.48, 0.90))
+                                                        .corner_radii(px(3.0)),
+                                                    );
+                                                }
                                             }
                                             y += ph + PAGE_GAP_PX;
                                         }
@@ -2579,6 +2716,7 @@ fn delete_current_text_block(editor: &mut SlideEditor, window: &mut Window, cx: 
 }
 
 fn convert_open_docx(editor: &mut SlideEditor, cx: &mut Context<SlideEditor>) {
+    <PdfDocument as FormatEditor>::enter_pending_edit(editor, cx);
     let Some(state) = editor.format_state::<State>() else { return };
     let bytes = {
         let mut v = state.viewer.lock().expect("pdf viewer lock");
@@ -2606,6 +2744,7 @@ fn convert_open_docx(editor: &mut SlideEditor, cx: &mut Context<SlideEditor>) {
 }
 
 fn convert_open_xlsx(editor: &mut SlideEditor, cx: &mut Context<SlideEditor>) {
+    <PdfDocument as FormatEditor>::enter_pending_edit(editor, cx);
     let Some(state) = editor.format_state::<State>() else { return };
     let bytes = {
         let mut v = state.viewer.lock().expect("pdf viewer lock");

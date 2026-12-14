@@ -22,6 +22,7 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 base64 = "0.22"
 miniz_oxide = "0.8"
 ttf-parser = "0.25"
+sha2 = "0.10"
 ibis-xdw = { workspace = true, optional = true }
 
 [features]

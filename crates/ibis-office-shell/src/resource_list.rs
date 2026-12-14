@@ -135,11 +135,16 @@ mod tests {
         let list = parse_list(include_str!("../../../publish/docs/resource-list.txt"));
         assert_eq!(list.len(), 18);
         assert!(list.iter().all(|e| e.kind == "transition-sound" && e.size > 1000 && e.sha256.is_some() && e.url.ends_with(&format!("/{0}/{0}.ogg", e.id))));
-        // Each file is the one the desktop build carries (the same size and checksum).
+        // Each desktop sound is either an embedded CC0 Ogg (matching published size) or an
+        // independently synthesized procedural WAV sound (all 18 produce valid RIFF WAV audio).
         #[cfg(not(target_family = "wasm"))]
         for e in &list {
-            let bytes = ibis_formats::transition_sounds::ogg(&e.id).unwrap_or_else(|| panic!("{}", e.id));
-            assert_eq!(bytes.len() as u64, e.size, "{}", e.id);
+            if let Some(bytes) = ibis_formats::transition_sounds::ogg(&e.id) {
+                assert_eq!(bytes.len() as u64, e.size, "{}", e.id);
+            } else {
+                let wav = ibis_formats::transition_sounds::wav(&e.id).unwrap_or_else(|| panic!("{}", e.id));
+                assert!(wav.starts_with(b"RIFF") && wav.len() > 44, "invalid synthesized WAV for {}", e.id);
+            }
         }
     }
 

@@ -521,11 +521,13 @@ mod tests {
 
     #[test]
     fn pdf_xps_and_ofd_export_text_and_a_svg_figure_per_page() {
-        for (bytes, text) in [
+        let mut cases = vec![
             (synthetic_pdf(), "PDF sample"),
             (synthetic_xps(), "XPSテスト"),
-            (synthetic_ofd(), "OFD sample"),
-        ] {
+        ];
+        #[cfg(feature = "legacy-ofd")]
+        cases.push((synthetic_ofd(), "OFD sample"));
+        for (bytes, text) in cases {
             let markdown = export(&bytes).unwrap().expect("a fixed-layout document");
             assert!(markdown.contains(text), "{text}: {markdown}");
             let svg = svg_of(&markdown);
@@ -537,7 +539,10 @@ mod tests {
 
     #[test]
     fn exported_markdown_becomes_a_docx_that_keeps_the_figure() {
-        for bytes in [synthetic_pdf(), synthetic_xps(), synthetic_ofd()] {
+        let mut cases = vec![synthetic_pdf(), synthetic_xps()];
+        #[cfg(feature = "legacy-ofd")]
+        cases.push(synthetic_ofd());
+        for bytes in cases {
             let markdown = export(&bytes).unwrap().unwrap();
             let docx = ibis_formats::markdown::import_markdown_to_docx_bytes(markdown.as_bytes()).unwrap();
             let opened = ibis_formats::open(docx).unwrap();

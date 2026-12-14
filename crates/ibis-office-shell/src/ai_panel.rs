@@ -200,6 +200,10 @@ pub struct AiMessage {
     pub has_autofixable_legal: bool,
     /// Real outcome badge (`Hoàn thành`, `Có cảnh báo`, `Đã dừng`, `Lỗi`).
     pub status_badge: Option<String>,
+    /// Clickable page citations for GearAI PDF Intelligence (`[Trang N]` → jump & highlight).
+    pub pdf_citations: Vec<crate::format::PdfCitationLink>,
+    /// Optional TSV metrics table extracted from PDF for one-click Excel (.xlsx) export.
+    pub pdf_export_tsv: Option<String>,
 }
 
 pub struct AiPanel {
@@ -228,6 +232,16 @@ pub struct AiPanel {
     pub uploaded_doc_name: Option<String>,
     pub uploaded_doc_text: String,
     pub queued_messages: Vec<String>,
+    /// GearAI PDF Intelligence: active query scope (`"whole" | "page" | "selection" | "jurisdiction"`).
+    pub pdf_scope: &'static str,
+    /// GearAI PDF Intelligence: persisted Administrative Jurisdiction Profile (commune/ward) input.
+    pub pdf_commune_input: Entity<InputState>,
+    /// GearAI PDF Intelligence: province/aliases/former-names persisted in settings.
+    pub pdf_province: String,
+    pub pdf_aliases: String,
+    pub pdf_former_names: String,
+    /// GearAI PDF Intelligence: cached status summary of the currently open PDF index.
+    pub pdf_index_status: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -362,6 +376,27 @@ impl SlideEditor {
             access_key_input.update(cx, |i, cx| i.focus(window, cx));
         }
 
+        let saved_commune = crate::settings::get("pdf_ai.commune")
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| "Xã Giao Thủy".to_string());
+        let saved_province = crate::settings::get("pdf_ai.province")
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| "Tỉnh Ninh Bình".to_string());
+        let saved_aliases = crate::settings::get("pdf_ai.aliases").unwrap_or_default();
+        let saved_former = crate::settings::get("pdf_ai.former_names").unwrap_or_default();
+        let pdf_commune_input = cx.new(|cx| {
+            let mut st = InputState::new(window, cx)
+                .placeholder("VD: Xã Giao Thủy");
+            st.set_value(saved_commune.clone(), window, cx);
+            st
+        });
+        let sub_commune = cx.subscribe_in(&pdf_commune_input, window, |_this, input, event: &InputEvent, _, cx| {
+            if matches!(event, InputEvent::Change | InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                let val = input.read(cx).value().trim().to_string();
+                crate::settings::set("pdf_ai.commune", &val);
+            }
+        });
+
         let (initial_context, initial_label) = self.ai_context(window, cx);
         let saved_privacy = crate::settings::get(PRIVACY_MODE_SETTING_KEY)
             .map(|k| PrivacyMode::from_key(&k))
@@ -391,7 +426,13 @@ impl SlideEditor {
             uploaded_doc_name: None,
             uploaded_doc_text: String::new(),
             queued_messages: Vec::new(),
-            _subscriptions: vec![sub_chat, sub_key],
+            pdf_scope: "whole",
+            pdf_commune_input,
+            pdf_province: saved_province,
+            pdf_aliases: saved_aliases,
+            pdf_former_names: saved_former,
+            pdf_index_status: None,
+            _subscriptions: vec![sub_chat, sub_key, sub_commune],
         });
         self.sidebar_open = true;
         self.sidebar_width = self.sidebar_width.max(AI_PANE_WIDTH);
@@ -1113,16 +1154,60 @@ impl SlideEditor {
     pub(crate) fn ai_send(&mut self, action: AiAction, prompt: String, window: &mut Window, cx: &mut Context<Self>) {
         let kind = self.kind();
         let routed_engine = GearAiRouter::global().route(kind);
-        // PDF Editor operates in manual native editing mode in this phase — never invoke AI on PDF!
-        if routed_engine == EngineKind::DisabledPdf {
-            return;
-        }
         let mut prompt = prompt.trim().to_string();
         if prompt.is_empty() {
             if action == AiAction::Ask {
                 return;
             }
             prompt = action.default_prompt_for(kind).to_string();
+        }
+        // GearAI PDF Intelligence: run grounded on-device retrieval first!
+        // Works 100% locally when in LocalOnly mode or without an Access Key; when online & authenticated,
+        // enriches DeepSeek with grounded PDF RAG chunks + clickable [Trang N] citations.
+        let mut pdf_precomputed_answer: Option<crate::format::PdfIntelligenceAnswer> = None;
+        if kind == Kind::Pdf {
+            let privacy_mode = self.ai.as_ref().map_or(PrivacyMode::Standard, |ai| ai.privacy_mode);
+            let is_authed = ai_auth::global_auth().read().is_ok_and(|g| g.is_authenticated());
+            let mode = match action {
+                AiAction::Summarize => "summary",
+                AiAction::KeyPoints => "tasks",
+                AiAction::ExpandWithSources => "metrics",
+                AiAction::Rewrite => "jurisdiction",
+                AiAction::Ask => {
+                    let lower = prompt.to_lowercase();
+                    if lower.contains("nhiệm vụ") || lower.contains("thời hạn") || lower.contains("giao việc") {
+                        "tasks"
+                    } else if lower.contains("số liệu") || lower.contains("chỉ tiêu") || lower.contains("bảng biểu") {
+                        "metrics"
+                    } else if lower.contains("tóm tắt văn bản") || lower.contains("tóm tắt toàn bộ") {
+                        "summary"
+                    } else if lower.contains("xã ") || lower.contains("phường ") || lower.contains("địa bàn") || lower.contains("riêng") {
+                        "jurisdiction"
+                    } else {
+                        "custom"
+                    }
+                }
+            };
+            if privacy_mode == PrivacyMode::LocalOnly || !is_authed {
+                self.ai_pdf_run_query(prompt, mode, window, cx);
+                return;
+            }
+            if let Some((scope, province, commune, aliases, former)) = self.ai.as_ref().map(|ai| {
+                (
+                    ai.pdf_scope,
+                    ai.pdf_province.clone(),
+                    ai.pdf_commune_input.read(cx).value().trim().to_string(),
+                    ai.pdf_aliases.clone(),
+                    ai.pdf_former_names.clone(),
+                )
+            }) {
+                if let Ok(ans) = with_format!(
+                    self,
+                    pdf_intelligence_query(self, &prompt, mode, scope, &province, &commune, &aliases, &former)
+                ) {
+                    pdf_precomputed_answer = Some(ans);
+                }
+            }
         }
         let Some(ai_busy) = self.ai.as_ref().map(|ai| ai.busy) else {
             return;
@@ -1340,6 +1425,8 @@ impl SlideEditor {
                                 total_duration_ms: 0,
                                 has_autofixable_legal: false,
                                 status_badge: None,
+                                pdf_citations: Vec::new(),
+                                pdf_export_tsv: None,
                             });
                             ai.messages.push(AiMessage {
                                 from_user: false,
@@ -1369,6 +1456,8 @@ impl SlideEditor {
                                 total_duration_ms: elapsed_ms,
                                 has_autofixable_legal: false,
                                 status_badge: Some("Hoàn thành".into()),
+                                pdf_citations: Vec::new(),
+                                pdf_export_tsv: None,
                             });
                             let range_vec: Vec<String> = rec.affected.range.into_iter().collect();
                             ai.conversation_memory.record_turn_raw(
@@ -1411,6 +1500,13 @@ impl SlideEditor {
                 }
             }
         }
+        // Inject grounded on-device PDF Intelligence RAG context when sending PDF queries to DeepSeek.
+        if let Some(ref pdf_ans) = pdf_precomputed_answer {
+            base_system_context = pdf_ans.grounded_rag_context.clone();
+        }
+        if let Some(ref pdf_ans) = pdf_precomputed_answer {
+            base_system_context = pdf_ans.grounded_rag_context.clone();
+        }
         let privacy_mode = self.ai.as_ref().map_or(PrivacyMode::Standard, |ai| ai.privacy_mode);
         let privacy_policy = PrivacyPolicy {
             mode: privacy_mode,
@@ -1433,6 +1529,10 @@ impl SlideEditor {
                 0,
                 "blocked_local_only",
             );
+            if kind == Kind::Pdf {
+                self.ai_pdf_run_query(prompt, "custom", window, cx);
+                return;
+            }
             if self.ai_try_handle_local_only(&prompt, expected_generation, kind, &doc_ctx, &label, &block_reason, window, cx) {
                 return;
             }
@@ -1457,6 +1557,8 @@ impl SlideEditor {
                     total_duration_ms: 0,
                     has_autofixable_legal: false,
                     status_badge: None,
+                    pdf_citations: Vec::new(),
+                    pdf_export_tsv: None,
                 });
                 ai.messages.push(AiMessage {
                     from_user: false,
@@ -1480,6 +1582,8 @@ impl SlideEditor {
                     total_duration_ms: 0,
                     has_autofixable_legal: false,
                     status_badge: Some("Chỉ cục bộ".into()),
+                    pdf_citations: Vec::new(),
+                    pdf_export_tsv: None,
                 });
                 if action == AiAction::Ask {
                     ai.input.update(cx, |i, cx| i.set_value("", window, cx));
@@ -1641,7 +1745,14 @@ impl SlideEditor {
             total_duration_ms: 0,
             has_autofixable_legal: false,
             status_badge: None,
+            pdf_citations: Vec::new(),
+            pdf_export_tsv: None,
         });
+        let (reply_pdf_citations, reply_pdf_tsv) = if let Some(ref ans) = pdf_precomputed_answer {
+            (ans.citations.clone(), ans.export_table_tsv.clone())
+        } else {
+            (Vec::new(), None)
+        };
         ai.messages.push(AiMessage {
             from_user: false,
             text: String::new(),
@@ -1662,6 +1773,8 @@ impl SlideEditor {
             total_duration_ms: 0,
             has_autofixable_legal: false,
             status_badge: None,
+            pdf_citations: reply_pdf_citations,
+            pdf_export_tsv: reply_pdf_tsv,
         });
         let reply_index = ai.messages.len() - 1;
         ai.busy = true;
@@ -3292,6 +3405,8 @@ impl SlideEditor {
             total_duration_ms: 0,
             has_autofixable_legal: false,
             status_badge: None,
+            pdf_citations: Vec::new(),
+            pdf_export_tsv: None,
         });
 
         match res {
@@ -3335,6 +3450,8 @@ impl SlideEditor {
                     total_duration_ms: elapsed_ms,
                     has_autofixable_legal: has_autofix,
                     status_badge: Some(if errs > 0 || warns > 0 { "Có cảnh báo".into() } else { "Hoàn thành".into() }),
+                    pdf_citations: Vec::new(),
+                    pdf_export_tsv: None,
                 });
             }
             Ok(_) | Err(_) => {
@@ -3358,6 +3475,8 @@ impl SlideEditor {
                     total_duration_ms: elapsed_ms,
                     has_autofixable_legal: false,
                     status_badge: Some("Lỗi".into()),
+                    pdf_citations: Vec::new(),
+                    pdf_export_tsv: None,
                 });
             }
         }
@@ -3446,6 +3565,8 @@ impl SlideEditor {
                     total_duration_ms: elapsed_ms,
                     has_autofixable_legal: false,
                     status_badge: Some("Hoàn thành".into()),
+                    pdf_citations: Vec::new(),
+                    pdf_export_tsv: None,
                 });
             }
         }
@@ -3535,6 +3656,8 @@ impl SlideEditor {
                         total_duration_ms: 0,
                         has_autofixable_legal: false,
                         status_badge: None,
+                        pdf_citations: Vec::new(),
+                        pdf_export_tsv: None,
                     });
                     ai.messages.push(AiMessage {
                         from_user: false,
@@ -3564,6 +3687,8 @@ impl SlideEditor {
                         total_duration_ms: elapsed_ms,
                         has_autofixable_legal: false,
                         status_badge: Some("Chỉ cục bộ".into()),
+                        pdf_citations: Vec::new(),
+                        pdf_export_tsv: None,
                     });
                     ai.input.update(cx, |i, cx| i.set_value("", window, cx));
                 }
@@ -3633,6 +3758,276 @@ impl SlideEditor {
     /// - Spreadsheet (.xlsx) -> **GearAI Spreadsheet Intelligence**
     /// - Presentation (.pptx) -> **GearOffice AI** (unchanged legacy)
     /// - PDF (.pdf) -> Manual PDF Editor info card (AI disabled on PDF in this phase)
+    /// Runs the on-device GearAI PDF Intelligence engine (indexed text, tables, appendices,
+    /// administrative jurisdiction disambiguation, clickable `[Trang N]` citations, zero network calls).
+    pub(crate) fn ai_pdf_run_query(
+        &mut self,
+        question: String,
+        mode: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let started = Instant::now();
+        let Some((scope, province, commune, aliases, former)) = self.ai.as_ref().map(|ai| {
+            (
+                ai.pdf_scope,
+                ai.pdf_province.clone(),
+                ai.pdf_commune_input.read(cx).value().trim().to_string(),
+                ai.pdf_aliases.clone(),
+                ai.pdf_former_names.clone(),
+            )
+        }) else {
+            return;
+        };
+        if !commune.is_empty() {
+            crate::settings::set("pdf_ai.commune", &commune);
+        }
+        let res = with_format!(
+            self,
+            pdf_intelligence_query(self, &question, mode, scope, &province, &commune, &aliases, &former)
+        );
+        let elapsed_ms = started.elapsed().as_millis() as u64;
+        let status_opt = with_format!(self, pdf_intelligence_status(self)).map(|(_, _, _, s)| s);
+
+        if let Some(ai) = self.ai.as_mut() {
+            if let Some(st) = status_opt {
+                ai.pdf_index_status = Some(st);
+            }
+            let display_q = if question.trim().is_empty() {
+                match mode {
+                    "summary" => "Tóm tắt văn bản PDF".to_string(),
+                    "jurisdiction" => format!("Tóm tắt riêng các nội dung liên quan đến {commune}"),
+                    "tasks" => format!("Trích xuất nhiệm vụ & thời hạn cho {commune}"),
+                    "metrics" => format!("Trích xuất số liệu & chỉ tiêu cho {commune}"),
+                    _ => "Phân tích tài liệu PDF".to_string(),
+                }
+            } else {
+                question.clone()
+            };
+            ai.messages.push(AiMessage {
+                from_user: true,
+                text: display_q,
+                revealed_chars: usize::MAX,
+                revealing: false,
+                note: Some(format!("Địa bàn: {}", if commune.is_empty() { "Toàn văn bản" } else { &commune })),
+                error: false,
+                streaming: false,
+                pending_command: None,
+                edit_preview: None,
+                executed_actions: Vec::new(),
+                citations: Vec::new(),
+                warnings: Vec::new(),
+                can_undo_turn: false,
+                undone: false,
+                process_expanded: false,
+                citations_expanded: false,
+                total_duration_ms: 0,
+                has_autofixable_legal: false,
+                status_badge: None,
+                pdf_citations: Vec::new(),
+                pdf_export_tsv: None,
+            });
+            match res {
+                Ok(ans) => {
+                    let note = if ans.scanned_pages > 0 {
+                        format!(
+                            "Phân tích cục bộ {} trang ({} trang scan chưa OCR) · {} trích dẫn trực tiếp",
+                            ans.total_pages, ans.scanned_pages, ans.direct_hit_count
+                        )
+                    } else {
+                        format!(
+                            "Phân tích cục bộ {} trang · {} trích dẫn trực tiếp · {} chỉ đạo chung",
+                            ans.total_pages, ans.direct_hit_count, ans.general_hit_count
+                        )
+                    };
+                    ai.messages.push(AiMessage {
+                        from_user: false,
+                        text: ans.markdown,
+                        revealed_chars: usize::MAX,
+                        revealing: false,
+                        note: Some(note),
+                        error: false,
+                        streaming: false,
+                        pending_command: None,
+                        edit_preview: None,
+                        executed_actions: Vec::new(),
+                        citations: Vec::new(),
+                        warnings: Vec::new(),
+                        can_undo_turn: false,
+                        undone: false,
+                        process_expanded: false,
+                        citations_expanded: false,
+                        total_duration_ms: elapsed_ms,
+                        has_autofixable_legal: false,
+                        status_badge: Some("PDF AI · Cục bộ".into()),
+                        pdf_citations: ans.citations,
+                        pdf_export_tsv: ans.export_table_tsv,
+                    });
+                }
+                Err(err) => {
+                    ai.messages.push(AiMessage {
+                        from_user: false,
+                        text: format!("Không thể phân tích tài liệu PDF: {err}"),
+                        revealed_chars: usize::MAX,
+                        revealing: false,
+                        note: None,
+                        error: true,
+                        streaming: false,
+                        pending_command: None,
+                        edit_preview: None,
+                        executed_actions: Vec::new(),
+                        citations: Vec::new(),
+                        warnings: Vec::new(),
+                        can_undo_turn: false,
+                        undone: false,
+                        process_expanded: false,
+                        citations_expanded: false,
+                        total_duration_ms: elapsed_ms,
+                        has_autofixable_legal: false,
+                        status_badge: Some("Lỗi".into()),
+                        pdf_citations: Vec::new(),
+                        pdf_export_tsv: None,
+                    });
+                }
+            }
+            ai.input.update(cx, |i, cx| i.set_value("", window, cx));
+        }
+        self.ai_scroll_to_bottom(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn ai_jump_pdf_citation(
+        &mut self,
+        page_1based: usize,
+        bbox: Option<[f32; 4]>,
+        cx: &mut Context<Self>,
+    ) {
+        with_format!(self, pdf_jump_to_citation(self, page_1based, bbox, cx));
+    }
+
+    pub(crate) fn ai_pdf_clear_cache(&mut self, cx: &mut Context<Self>) {
+        with_format!(self, pdf_clear_intelligence_cache(self, cx));
+        if let Some(ai) = self.ai.as_mut() {
+            ai.pdf_index_status = Some("Đã xóa cache chỉ mục PDF (sẽ lập lại khi hỏi).".to_string());
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn ai_export_message_to_docx(
+        &mut self,
+        index: usize,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(text) = self.ai.as_ref().and_then(|ai| ai.messages.get(index)).map(|m| m.text.clone()) else {
+            return;
+        };
+        let bytes = match ibis_formats::markdown::import_markdown_to_docx_bytes(text.as_bytes()) {
+            Ok(b) => b,
+            Err(err) => {
+                if let Some(ai) = self.ai.as_mut()
+                    && let Some(m) = ai.messages.get_mut(index)
+                {
+                    m.note = Some(format!("Lỗi xuất Word: {err}"));
+                }
+                cx.notify();
+                return;
+            }
+        };
+        let directory = self
+            .path
+            .as_ref()
+            .and_then(|p| p.parent().map(std::path::Path::to_path_buf))
+            .unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
+        let picked = cx.prompt_for_new_path_with_formats(
+            &directory,
+            Some("TongHop_PDF_AI.docx"),
+            &[gpui_kit::SaveFormat {
+                label: SharedString::new_static("Word Document (.docx)"),
+                extensions: vec!["docx".to_string()],
+            }],
+        );
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(path))) = picked.await {
+                let save_res = std::fs::write(&path, &bytes);
+                let _ = this.update(cx, |this, cx| {
+                    if let Some(ai) = this.ai.as_mut()
+                        && let Some(m) = ai.messages.get_mut(index)
+                    {
+                        m.note = Some(match save_res {
+                            Ok(()) => format!("Đã xuất Word: {}", path.display()),
+                            Err(e) => format!("Không thể lưu file Word: {e}"),
+                        });
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub(crate) fn ai_export_message_to_xlsx(
+        &mut self,
+        index: usize,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tsv) = self
+            .ai
+            .as_ref()
+            .and_then(|ai| ai.messages.get(index))
+            .and_then(|m| {
+                m.pdf_export_tsv.clone().or_else(|| {
+                    Some(format!("Trang\tNội dung\n1\t{}", m.text.replace('\t', " ").replace('\n', " | ")))
+                })
+            })
+        else {
+            return;
+        };
+        let bytes = match ibis_formats::csv::workbook_from_with_delimiter(&tsv, "TrichXuatPDF", '\t') {
+            Ok(b) => b,
+            Err(err) => {
+                if let Some(ai) = self.ai.as_mut()
+                    && let Some(m) = ai.messages.get_mut(index)
+                {
+                    m.note = Some(format!("Lỗi xuất Excel: {err}"));
+                }
+                cx.notify();
+                return;
+            }
+        };
+        let directory = self
+            .path
+            .as_ref()
+            .and_then(|p| p.parent().map(std::path::Path::to_path_buf))
+            .unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
+        let picked = cx.prompt_for_new_path_with_formats(
+            &directory,
+            Some("SoLieu_PDF_AI.xlsx"),
+            &[gpui_kit::SaveFormat {
+                label: SharedString::new_static("Excel Workbook (.xlsx)"),
+                extensions: vec!["xlsx".to_string()],
+            }],
+        );
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(path))) = picked.await {
+                let save_res = std::fs::write(&path, &bytes);
+                let _ = this.update(cx, |this, cx| {
+                    if let Some(ai) = this.ai.as_mut()
+                        && let Some(m) = ai.messages.get_mut(index)
+                    {
+                        m.note = Some(match save_res {
+                            Ok(()) => format!("Đã xuất Excel: {}", path.display()),
+                            Err(e) => format!("Không thể lưu file Excel: {e}"),
+                        });
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
     pub fn ai_panel(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<SidebarPanel> {
         let kind = self.kind();
         let router_doc_kind = match kind {
@@ -3641,7 +4036,7 @@ impl SlideEditor {
             Kind::Presentation => gear_ai_router::RouterDocumentKind::Presentation,
             Kind::Pdf => gear_ai_router::RouterDocumentKind::Pdf,
         };
-        let engine = GearAiRouter::global().route(kind);
+        let _engine = GearAiRouter::global().route(kind);
         let isolated_engine = gear_ai_router::GearAiRouter::global().route(router_doc_kind);
         let ui_theme = gear_ai_ui::AiUiThemeSpec::for_engine(isolated_engine);
         let title = ui_theme.engine.display_title();
@@ -3667,47 +4062,28 @@ impl SlideEditor {
             ai.messages = ai.document_conversations.remove(&current_doc_id).unwrap_or_default();
         }
 
-        let ai = self.ai.as_ref().filter(|ai| ai.visible || ai.closing)?;
-
-        // PDF Editor: manual native editing only in this phase (zero AI calls).
-        if engine == EngineKind::DisabledPdf {
-            let tokens = GearTheme::current();
-            let body = v_flex()
-                .w_full()
-                .p(px(14.))
-                .gap(px(10.))
-                .child(
-                    glass_card(&tokens)
-                        .child(
-                            h_flex()
-                                .gap(px(8.))
-                                .items_center()
-                                .child(Icon::new(Material("picture_as_pdf")).size(px(20.)).text_color(gpui::rgb(0xDC2626)))
-                                .child(
-                                    div()
-                                        .text_sm()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(tokens.text.primary)
-                                        .child("PDF Editor (Chế độ thủ công)"),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(tokens.text.secondary)
-                                .child("GearOffice hiện tập trung hai hệ thống AI chuyên biệt cho Writer và Spreadsheet. Tài liệu PDF sử dụng trực tiếp công cụ chỉnh sửa nội dung PDF gốc thủ công (Native Content Editing)."),
-                        ),
-                )
-                .into_any_element();
-            return Some(SidebarPanel { title: title.into(), body });
+        if kind == Kind::Pdf
+            && self.ai.as_ref().is_some_and(|a| a.pdf_index_status.is_none())
+        {
+            if let Some((_, _, _, status)) = with_format!(self, pdf_intelligence_status(self)) {
+                if let Some(ai) = self.ai.as_mut() {
+                    ai.pdf_index_status = Some(status);
+                }
+            }
         }
+
+        let ai = self.ai.as_ref().filter(|ai| ai.visible || ai.closing)?;
+        let title = if kind == Kind::Pdf { "GearAI PDF" } else { title };
 
         let (is_authed, tier, plan_label, server_url) = ai_auth::global_auth()
             .read()
             .map(|g| (g.is_authenticated(), g.tier.clone(), g.plan_label.clone(), g.server_url.clone()))
             .unwrap_or((false, "basic".to_string(), None, ai_auth::DEFAULT_PROXY_BASE_URL.to_string()));
 
-        let show_chat = is_authed || (ai.auth_error.is_none() && (ai.verifying_key || ai_auth::has_stored_access_key()));
+        // PDF Intelligence works 100% locally on-device even without an Access Key!
+        let show_chat = kind == Kind::Pdf
+            || is_authed
+            || (ai.auth_error.is_none() && (ai.verifying_key || ai_auth::has_stored_access_key()));
         if !show_chat {
             let body = gatekeeper_body(ai, cx);
             return Some(SidebarPanel {
@@ -5100,8 +5476,140 @@ fn chat_body(ai: &AiPanel, kind: Kind, tier: &str, _plan: Option<&str>, _server_
 
     let mut body = v_flex().w_full().min_w_0().gap(px(10.)).px(px(12.)).pt(px(8.)).pb(px(12.));
 
-    // Tier 2: Compact 3-Tier macOS Segmented Control (Basic | VIP | ProMax) — no redundant status badge!
-    body = body.child(tier_segmented_pill(tier, ai.preferred_mode.as_deref(), &tokens, cx));
+    // Tier 2: Compact 3-Tier macOS Segmented Control (Basic | VIP | ProMax) — or PDF Intelligence Control Strip!
+    if kind == Kind::Pdf {
+        let status_text = ai
+            .pdf_index_status
+            .clone()
+            .unwrap_or_else(|| "Sẵn sàng phân tích tài liệu PDF".to_string());
+        let active_scope = ai.pdf_scope;
+        let scopes: [(&'static str, &'static str); 4] = [
+            ("whole", "Toàn bộ PDF"),
+            ("page", "Trang hiện tại"),
+            ("selection", "Vùng chọn"),
+            ("jurisdiction", "Địa bàn"),
+        ];
+        let mut scope_row = h_flex().w_full().flex_wrap().gap(px(4.));
+        for (sc_id, sc_label) in scopes {
+            let selected = active_scope == sc_id;
+            scope_row = scope_row.child(
+                div()
+                    .id(SharedString::from(format!("pdf-ai-scope-{sc_id}")))
+                    .px(px(7.))
+                    .py(px(2.5))
+                    .rounded_full()
+                    .cursor_pointer()
+                    .text_size(px(10.5))
+                    .font_weight(if selected { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
+                    .bg(if selected {
+                        gpui::rgba(0xDC2626_24)
+                    } else {
+                        gpui::rgba(if is_dark { 0xFFFFFF_10 } else { 0xFFFFFF_99 })
+                    })
+                    .border_1()
+                    .border_color(if selected {
+                        gpui::rgba(0xDC2626_66)
+                    } else {
+                        gpui::rgba(if is_dark { 0xFFFFFF_1A } else { 0x142138_14 })
+                    })
+                    .text_color(if selected {
+                        gpui::rgb(0xDC2626)
+                    } else {
+                        tokens.text.secondary.into()
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(ai) = this.ai.as_mut() {
+                            ai.pdf_scope = sc_id;
+                        }
+                        cx.notify();
+                    }))
+                    .child(sc_label),
+            );
+        }
+
+        let quick_pdf_btns: [(&'static str, &'static str, &'static str, &'static str); 4] = [
+            ("summary", "notes", "Tóm tắt văn bản", "Tóm tắt văn bản PDF"),
+            ("jurisdiction", "bookmark", "Riêng xã tôi", ""),
+            ("tasks", "checklist", "Nhiệm vụ & hạn", ""),
+            ("metrics", "table_chart", "Trích xuất số liệu", ""),
+        ];
+        let mut quick_row = h_flex().w_full().flex_wrap().gap(px(5.));
+        for (q_mode, q_icon, q_label, q_prompt) in quick_pdf_btns {
+            quick_row = quick_row.child(glass_action_chip(
+                SharedString::from(format!("pdf-ai-quick-{q_mode}")),
+                q_icon,
+                q_label,
+                is_dark,
+                cx.listener(move |this, _, window, cx| {
+                    this.ai_pdf_run_query(q_prompt.to_string(), q_mode, window, cx);
+                }),
+            ));
+        }
+
+        body = body.child(
+            glass_card(&tokens)
+                .gap(px(7.))
+                .p(px(10.))
+                .child(
+                    h_flex()
+                        .w_full()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(6.))
+                        .child(
+                            h_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .gap(px(5.))
+                                .items_center()
+                                .child(Icon::new(Material("picture_as_pdf")).size(px(14.)).text_color(gpui::rgb(0xDC2626)))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .text_size(px(10.5))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(tokens.text.secondary)
+                                        .truncate()
+                                        .child(SharedString::from(status_text)),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .id("pdf-ai-clear-cache")
+                                .px(px(6.))
+                                .py(px(2.))
+                                .rounded_full()
+                                .cursor_pointer()
+                                .bg(gpui::rgba(if is_dark { 0xFFFFFF_12 } else { 0x142138_0D }))
+                                .text_size(px(9.5))
+                                .text_color(tokens.text.secondary)
+                                .hover(|s| s.opacity(0.8))
+                                .on_click(cx.listener(|this, _, _, cx| this.ai_pdf_clear_cache(cx)))
+                                .child("Xóa cache"),
+                        ),
+                )
+                .child(
+                    h_flex()
+                        .w_full()
+                        .items_center()
+                        .gap(px(6.))
+                        .child(
+                            div()
+                                .text_size(px(10.5))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(tokens.text.secondary)
+                                .whitespace_nowrap()
+                                .child("Địa bàn:"),
+                        )
+                        .child(div().flex_1().min_w_0().child(Input::new(&ai.pdf_commune_input).small())),
+                )
+                .child(scope_row)
+                .child(quick_row),
+        );
+    } else {
+        body = body.child(tier_segmented_pill(tier, ai.preferred_mode.as_deref(), &tokens, cx));
+    }
 
     if ai.messages.is_empty() {
         // Apple Liquid Glass 3D Welcome Logo + 2x2 Quick Action Glass Grid
@@ -5855,6 +6363,61 @@ fn chat_body(ai: &AiPanel, kind: Kind, tier: &str, _plan: Option<&str>, _server_
                         ),
                 );
             }
+            if !message.pdf_citations.is_empty() {
+                let mut cit_pills = h_flex().w_full().flex_wrap().gap(px(5.)).pt(px(2.));
+                for (c_idx, cit) in message.pdf_citations.iter().take(16).enumerate() {
+                    let page_num = cit.page_1based;
+                    let bbox = cit.bbox;
+                    let pill_label = if let Some(ref hint) = cit.section_hint {
+                        let short: String = hint.chars().take(18).collect();
+                        format!("Trang {page_num} · {short}")
+                    } else {
+                        format!("Trang {page_num}")
+                    };
+                    cit_pills = cit_pills.child(
+                        h_flex()
+                            .id(SharedString::from(format!("pdf-cit-pill-{index}-{c_idx}")))
+                            .h(px(22.))
+                            .px(px(7.))
+                            .gap(px(3.))
+                            .rounded_full()
+                            .bg(gpui::rgba(if is_dark { 0xDC2626_26 } else { 0xDC2626_14 }))
+                            .border_1()
+                            .border_color(gpui::rgba(0xDC2626_4A))
+                            .items_center()
+                            .cursor_pointer()
+                            .hover(|s| s.opacity(0.84))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.ai_jump_pdf_citation(page_num, bbox, cx);
+                            }))
+                            .child(Icon::new(Material("bookmark")).size(px(11.)).text_color(gpui::rgb(0xDC2626)))
+                            .child(
+                                div()
+                                    .text_size(px(10.5))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(gpui::rgb(0xDC2626))
+                                    .whitespace_nowrap()
+                                    .child(SharedString::from(pill_label)),
+                            ),
+                    );
+                }
+                reply_card = reply_card.child(
+                    v_flex()
+                        .w_full()
+                        .gap(px(4.))
+                        .pt(px(4.))
+                        .border_t_1()
+                        .border_color(gpui::rgba(if is_dark { 0xFFFFFF_12 } else { 0x142138_10 }))
+                        .child(
+                            div()
+                                .text_size(px(10.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(tokens.text.secondary)
+                                .child("Trích dẫn trang gốc (nhấn để nhảy & tô sáng):"),
+                        )
+                        .child(cit_pills),
+                );
+            }
             actions_row = actions_row.child(glass_action_chip(
                 SharedString::from(format!("ai-copy-{index}")),
                 "content_copy",
@@ -5862,6 +6425,23 @@ fn chat_body(ai: &AiPanel, kind: Kind, tier: &str, _plan: Option<&str>, _server_
                 is_dark,
                 cx.listener(move |this, _, _, cx| this.ai_copy(index, cx)),
             ));
+            if kind == Kind::Pdf {
+                actions_row = actions_row
+                    .child(glass_action_chip(
+                        SharedString::from(format!("ai-pdf-docx-{index}")),
+                        "description",
+                        "Xuất Word",
+                        is_dark,
+                        cx.listener(move |this, _, window, cx| this.ai_export_message_to_docx(index, window, cx)),
+                    ))
+                    .child(glass_action_chip(
+                        SharedString::from(format!("ai-pdf-xlsx-{index}")),
+                        "table_chart",
+                        "Xuất Excel",
+                        is_dark,
+                        cx.listener(move |this, _, window, cx| this.ai_export_message_to_xlsx(index, window, cx)),
+                    ));
+            }
             if kind == Kind::Document {
                 actions_row = actions_row
                     .child(glass_action_chip(

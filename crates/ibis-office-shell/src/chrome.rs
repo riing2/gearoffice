@@ -1539,14 +1539,14 @@ pub(crate) fn hover_row_actions(index: usize, entries: Vec<MenuEntry>, editor: &
         .child(Dropdown::with_button("row-actions",button,entries,false,index,editor).reveal_on_hover("row-actions")).into_any_element()
 }
 
-/// One logo renderer for the start panel, About dialog, and all editing menu bars:
-/// renders the metallic-blue `G` mark seamlessly followed by `ear` + accented `Office` (`[G]earOffice`).
+/// One logo renderer for the About dialog and editing menu bars:
+/// renders the smooth anti-aliased Gear-G mark followed by `ear` + accented `Office` (`[G]earOffice`).
 pub(crate) fn brand_logo(id: &'static str, height: f32, full_width: bool) -> Stateful<Div> {
     let dark = crate::palette::is_dark();
     let ear_fg: Hsla = if dark { gpui::rgb(0xf3f4f6).into() } else { gpui::rgb(0x182130).into() };
-    let office_fg: Hsla = if dark { gpui::rgb(0x38bdf8).into() } else { gpui::rgb(0x2563eb).into() };
-    let icon_size = (height * 1.02).max(16.0);
-    let text_size = (height * 0.72).max(12.0);
+    let office_fg: Hsla = if dark { gpui::rgb(0x38bdf8).into() } else { gpui::rgb(0x007aff).into() };
+    let icon_size = (height * 1.04).max(18.0);
+    let text_size = (height * 0.70).max(12.0);
     let root = div()
         .id(id)
         .relative()
@@ -1556,7 +1556,7 @@ pub(crate) fn brand_logo(id: &'static str, height: f32, full_width: bool) -> Sta
         .h(px(height))
         .when(full_width, |d| d.w_auto())
         .child(
-            img(app_logo_mark())
+            img(app_logo_mark_for_size(icon_size))
                 .w(px(icon_size))
                 .h(px(icon_size))
                 .flex_none()
@@ -1565,7 +1565,7 @@ pub(crate) fn brand_logo(id: &'static str, height: f32, full_width: bool) -> Sta
         .child(
             h_flex()
                 .items_baseline()
-                .ml(px(-(height * 0.04)))
+                .ml(px(1.5))
                 .text_size(px(text_size))
                 .line_height(px(height))
                 .font_weight(FontWeight::EXTRA_BOLD)
@@ -1577,23 +1577,52 @@ pub(crate) fn brand_logo(id: &'static str, height: f32, full_width: bool) -> Sta
     root
 }
 
-/// High-resolution transparent metallic-blue `G` mark used across Title Bar, Home, Menu Bar, and About.
+/// Pre-filtered Lanczos mipmap selector for the Gear-G mark so GPUI's single-level bilinear
+/// sampler renders crisp, smooth, zero-aliasing edges at every icon size (16px..512px).
+pub(crate) fn app_logo_mark_for_size(px_size: f32) -> std::sync::Arc<Image> {
+    static MARK_64: std::sync::OnceLock<std::sync::Arc<Image>> = std::sync::OnceLock::new();
+    static MARK_128: std::sync::OnceLock<std::sync::Arc<Image>> = std::sync::OnceLock::new();
+    static MARK_512: std::sync::OnceLock<std::sync::Arc<Image>> = std::sync::OnceLock::new();
+    if px_size <= 34.0 {
+        MARK_64
+            .get_or_init(|| {
+                std::sync::Arc::new(Image::from_bytes(
+                    ImageFormat::Png,
+                    include_bytes!("../logo/GearOffice_G_64.png").to_vec(),
+                ))
+            })
+            .clone()
+    } else if px_size <= 72.0 {
+        MARK_128
+            .get_or_init(|| {
+                std::sync::Arc::new(Image::from_bytes(
+                    ImageFormat::Png,
+                    include_bytes!("../logo/GearOffice_G_128.png").to_vec(),
+                ))
+            })
+            .clone()
+    } else {
+        MARK_512
+            .get_or_init(|| {
+                std::sync::Arc::new(Image::from_bytes(
+                    ImageFormat::Png,
+                    include_bytes!("../logo/GearOffice_G.png").to_vec(),
+                ))
+            })
+            .clone()
+    }
+}
+
+/// High-resolution transparent Gear-G mark used across Title Bar, Home, Menu Bar, and About.
 pub(crate) fn app_logo_mark() -> std::sync::Arc<Image> {
-    static MARK: std::sync::OnceLock<std::sync::Arc<Image>> = std::sync::OnceLock::new();
-    MARK.get_or_init(|| {
-        std::sync::Arc::new(Image::from_bytes(
-            ImageFormat::Png,
-            include_bytes!("../logo/GearOffice_G.png").to_vec(),
-        ))
-    })
-    .clone()
+    app_logo_mark_for_size(128.0)
 }
 
 pub(crate) const LOGO_HEIGHT: f32 = 24.0;
 pub const LOGO_ASPECT: f32 = 600.0 / 133.0;
 
 pub(crate) fn app_logo() -> std::sync::Arc<Image> { app_logo_mark() }
-pub(crate) fn app_logo_for_height(_height: f32) -> std::sync::Arc<Image> { app_logo_mark() }
+pub(crate) fn app_logo_for_height(height: f32) -> std::sync::Arc<Image> { app_logo_mark_for_size(height) }
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 pub(crate) fn office_app_logo(kind: ibis_formats::Kind) -> std::sync::Arc<Image> {
@@ -1726,7 +1755,7 @@ fn system_menu_icon(_colored_header: bool) -> AnyElement {
         .rounded(px(7.))
         .cursor_pointer()
         .hover(move |s| s.bg(tokens.surfaces.pill_hover))
-        .child(img(app_logo_mark()).w(px(21.)).h(px(21.)).object_fit(ObjectFit::Contain))
+        .child(img(app_logo_mark_for_size(21.0)).w(px(21.)).h(px(21.)).object_fit(ObjectFit::Contain))
         .tooltip(|window, cx| gpui_kit::component::tooltip::Tooltip::new("GearOffice Window Menu").build(window, cx))
         .on_mouse_down(MouseButton::Left, |_, window, cx| {
             // Below the icon, in the window's client pixels.
@@ -5574,7 +5603,7 @@ mod tests {
                 }
                 let part = &source[at..];
                 let rest = if pattern.starts_with("ToolButton") { part.split_once(", \"").map(|(_, r)| r).unwrap_or("") } else { part };
-                let name: String = rest.chars().take_while(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == '_').collect();
+                let name: String = rest.chars().take_while(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == '_' || *c == '/').collect();
                 if !name.is_empty() && !crate::icons::has(&name) {
                     missing.push(name);
                 }

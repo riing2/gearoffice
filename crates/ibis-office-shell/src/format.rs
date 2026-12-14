@@ -273,6 +273,30 @@ pub struct OfficeApp {
     pub logo_svg: &'static [u8],
 }
 
+/// Grounded PDF citation link returned by GearAI PDF Intelligence.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PdfCitationLink {
+    pub page_1based: usize,
+    pub section_hint: Option<String>,
+    pub bbox: Option<[f32; 4]>,
+    pub excerpt: String,
+}
+
+/// Structured on-device answer + grounded RAG context returned by GearAI PDF Intelligence.
+#[derive(Clone, Debug)]
+pub struct PdfIntelligenceAnswer {
+    pub markdown: String,
+    pub citations: Vec<PdfCitationLink>,
+    pub export_table_tsv: Option<String>,
+    pub grounded_rag_context: String,
+    pub total_pages: usize,
+    pub text_pages: usize,
+    pub scanned_pages: usize,
+    pub direct_hit_count: usize,
+    pub general_hit_count: usize,
+    pub ambiguous_hit_count: usize,
+}
+
 /// What a format's editor provides to the shell. The defaults are a
 /// presentation's behaviour.
 pub trait FormatEditor {
@@ -1032,6 +1056,36 @@ pub trait FormatEditor {
         None
     }
 
+    /// Returns `(total_pages, text_pages, scanned_pages)` for the open PDF intelligence index.
+    fn pdf_intelligence_status(_editor: &SlideEditor) -> Option<(usize, usize, usize, String)> {
+        None
+    }
+
+    /// Runs an on-device GearAI PDF Intelligence query with optional Administrative Jurisdiction Profile.
+    fn pdf_intelligence_query(
+        _editor: &SlideEditor,
+        _query: &str,
+        _mode: &str,
+        _scope: &str,
+        _province: &str,
+        _commune: &str,
+        _aliases: &str,
+        _former_names: &str,
+    ) -> Result<PdfIntelligenceAnswer, String> {
+        Err("Tài liệu hiện tại không phải PDF.".to_string())
+    }
+
+    /// Jumps PDF Studio to `page_1based` and highlights `bbox` (PDF pt) on the live canvas.
+    fn pdf_jump_to_citation(
+        _editor: &mut SlideEditor,
+        _page_1based: usize,
+        _bbox: Option<[f32; 4]>,
+        _cx: &mut Context<SlideEditor>,
+    ) {}
+
+    /// Clears cached PDF intelligence index data from memory (privacy control).
+    fn pdf_clear_intelligence_cache(_editor: &mut SlideEditor, _cx: &mut Context<SlideEditor>) {}
+
     /// The document's layout is made again if the model it was laid out from has changed (a document's pages).
     fn relayout_if_changed(_editor: &mut SlideEditor) {}
 
@@ -1560,6 +1614,20 @@ pub trait FormatDriver: Sync {
     #[cfg(not(target_family = "wasm"))]
     fn after_save_bytes(&self, _editor: &mut SlideEditor, _path: &std::path::Path, _bytes: &[u8]) -> Result<(), String>;
     fn signed_save_copy_prompt(&self, _editor: &SlideEditor) -> Option<(String, String)>;
+    fn pdf_intelligence_status(&self, _editor: &SlideEditor) -> Option<(usize, usize, usize, String)>;
+    fn pdf_intelligence_query(
+        &self,
+        _editor: &SlideEditor,
+        _query: &str,
+        _mode: &str,
+        _scope: &str,
+        _province: &str,
+        _commune: &str,
+        _aliases: &str,
+        _former_names: &str,
+    ) -> Result<PdfIntelligenceAnswer, String>;
+    fn pdf_jump_to_citation(&self, _editor: &mut SlideEditor, _page_1based: usize, _bbox: Option<[f32; 4]>, _cx: &mut Context<SlideEditor>);
+    fn pdf_clear_intelligence_cache(&self, _editor: &mut SlideEditor, _cx: &mut Context<SlideEditor>);
     fn relayout_if_changed(&self, _editor: &mut SlideEditor);
     fn formula_edit_key(&self, _editor: &mut SlideEditor, _event: &KeyDownEvent, _window: &mut Window, _cx: &mut Context<SlideEditor>) -> bool;
     fn set_font_size(&self, _editor: &mut SlideEditor, _pt: f32, _window: &mut Window, _cx: &mut Context<SlideEditor>);
@@ -2105,6 +2173,28 @@ impl<F: FormatEditor> FormatDriver for Driver<F> {
     }
     fn signed_save_copy_prompt(&self, _editor: &SlideEditor) -> Option<(String, String)> {
         F::signed_save_copy_prompt(_editor)
+    }
+    fn pdf_intelligence_status(&self, _editor: &SlideEditor) -> Option<(usize, usize, usize, String)> {
+        F::pdf_intelligence_status(_editor)
+    }
+    fn pdf_intelligence_query(
+        &self,
+        _editor: &SlideEditor,
+        _query: &str,
+        _mode: &str,
+        _scope: &str,
+        _province: &str,
+        _commune: &str,
+        _aliases: &str,
+        _former_names: &str,
+    ) -> Result<PdfIntelligenceAnswer, String> {
+        F::pdf_intelligence_query(_editor, _query, _mode, _scope, _province, _commune, _aliases, _former_names)
+    }
+    fn pdf_jump_to_citation(&self, _editor: &mut SlideEditor, _page_1based: usize, _bbox: Option<[f32; 4]>, _cx: &mut Context<SlideEditor>) {
+        F::pdf_jump_to_citation(_editor, _page_1based, _bbox, _cx)
+    }
+    fn pdf_clear_intelligence_cache(&self, _editor: &mut SlideEditor, _cx: &mut Context<SlideEditor>) {
+        F::pdf_clear_intelligence_cache(_editor, _cx)
     }
     fn relayout_if_changed(&self, _editor: &mut SlideEditor) {
         F::relayout_if_changed(_editor)
