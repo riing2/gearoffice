@@ -246,7 +246,17 @@ pub struct AiPanel {
     pub writer_org_input: Entity<InputState>,
     pub writer_location: String,
     pub writer_formatting_mode: ibis_doc_service::admin_templates::FormattingMode,
+    /// Pending Writer template replacement preview (requires explicit confirmation when doc has content).
+    pub writer_pending_replace: Option<PendingWriterTemplate>,
     _subscriptions: Vec<Subscription>,
+}
+
+#[derive(Clone, Debug)]
+pub struct PendingWriterTemplate {
+    pub doc_type: ibis_doc_service::structured_doc::DocType,
+    pub topic: Option<String>,
+    pub label_vi: String,
+    pub preview_summary: String,
 }
 
 fn kind_str(kind: Kind) -> &'static str {
@@ -460,6 +470,7 @@ impl SlideEditor {
             writer_org_input,
             writer_location: saved_writer_loc,
             writer_formatting_mode: saved_writer_mode,
+            writer_pending_replace: None,
             _subscriptions: vec![sub_chat, sub_key, sub_commune, sub_writer_org],
         });
         self.sidebar_open = true;
@@ -3817,48 +3828,31 @@ impl SlideEditor {
     /// - Spreadsheet (.xlsx) -> **GearAI Spreadsheet Intelligence**
     /// - Presentation (.pptx) -> **GearOffice AI** (unchanged legacy)
     /// - PDF (.pdf) -> Manual PDF Editor info card (AI disabled on PDF in this phase)
-    /// Generates a native NĐ30/2020 Vietnamese administrative or personal DOCX template locally
-    /// in ONE atomic Undo gesture with Before/After Edit Preview (never mutates signed files!).
+    fn flow_has_existing_content(flow: &ibis_doc_model::FlowDocument) -> bool {
+        flow.body.iter().any(|b| match b {
+            ibis_doc_model::Block::Table(_) => true,
+            ibis_doc_model::Block::Paragraph(p) => p.runs.iter().any(|r| match &r.kind {
+                ibis_doc_model::FlowRunKind::Text(t) => !t.trim().is_empty(),
+                _ => true,
+            }),
+        })
+    }
+
+    /// Generates a native NĐ30/2020 Vietnamese administrative or personal DOCX template locally:
+    /// - If the current document is blank, inserts directly into it.
+    /// - If the current document ALREADY has content (or is digitally signed), opens a NEW Word
+    ///   document by default so existing content is NEVER silently overwritten, and offers a
+    ///   preview + explicit confirmation card if the user wants to replace the current document.
     pub(crate) fn ai_writer_create_template(
         &mut self,
         doc_type: ibis_doc_service::structured_doc::DocType,
-        _window: &mut Window,
+        topic: Option<&'static str>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.kind() != Kind::Document {
             return;
         }
-        if self.has_digital_signature() {
-            if let Some(ai) = self.ai.as_mut() {
-                ai.messages.push(AiMessage {
-                    from_user: false,
-                    text: "Tài liệu đang mở có **chữ ký số** — không ghi đè trực tiếp để bảo vệ hiệu lực chữ ký. Hãy mở tài liệu Word mới để tạo mẫu.".into(),
-                    revealed_chars: usize::MAX,
-                    revealing: false,
-                    note: Some("Bảo vệ chữ ký số".into()),
-                    error: false,
-                    streaming: false,
-                    pending_command: None,
-                    edit_preview: None,
-                    executed_actions: Vec::new(),
-                    citations: Vec::new(),
-                    warnings: Vec::new(),
-                    can_undo_turn: false,
-                    undone: false,
-                    process_expanded: false,
-                    citations_expanded: false,
-                    total_duration_ms: 0,
-                    has_autofixable_legal: false,
-                    status_badge: Some("Đã chặn bảo vệ".into()),
-                    pdf_citations: Vec::new(),
-                    pdf_export_tsv: None,
-                });
-            }
-            self.ai_scroll_to_bottom(cx);
-            cx.notify();
-            return;
-        }
-        let started = Instant::now();
         let (org_name, location, mode) = self
             .ai
             .as_ref()
@@ -3876,13 +3870,159 @@ impl SlideEditor {
                     ibis_doc_service::admin_templates::FormattingMode::Nd30Strict,
                 )
             });
-        let mut profile = ibis_doc_service::admin_templates::AgencyProfile::commune_preset(
-            if org_name.is_empty() { "[TÊN CƠ QUAN BAN HÀNH]" } else { &org_name },
+
+        let has_content = self
+            .presentation()
+            .flow
+            .as_ref()
+            .is_some_and(|f| Self::flow_has_existing_content(f));
+        let is_signed = self.has_digital_signature();
+
+        if has_content || is_signed {
+            // Default safe action: open a NEW blank Word document with the template!
+            let org_clone = org_name.clone();
+            let loc_clone = location.clone();
+            let topic_owned = topic.map(str::to_string);
+            crate::app::open_window_with(cx, move |editor, win, cx| {
+                editor.new_file_in_window(ibis_formats::Kind::Document, win, cx);
+                editor.ai_writer_apply_template_in_place(
+                    doc_type,
+                    topic_owned.as_deref(),
+                    &org_clone,
+                    &loc_clone,
+                    mode,
+                    win,
+                    cx,
+                );
+            });
+
+            let label_vi = if topic == Some("Đơn xin nghỉ phép") {
+                "Đơn xin nghỉ phép".to_string()
+            } else {
+                ibis_doc_service::admin_templates::template_registry()
+                    .iter()
+                    .find(|m| m.doc_type == doc_type)
+                    .map_or("Văn bản hành chính", |m| m.label_vi)
+                    .to_string()
+            };
+            let preview_summary = format!(
+                "Mẫu: {label_vi} · Cơ quan: {} · Chế độ: {} · A4 (20/20/30/20 mm), Times New Roman.",
+                if org_name.is_empty() { "Mẫu chuẩn" } else { &org_name },
+                mode.label_vi()
+            );
+
+            if let Some(ai) = self.ai.as_mut() {
+                if !is_signed {
+                    ai.writer_pending_replace = Some(PendingWriterTemplate {
+                        doc_type,
+                        topic: topic.map(str::to_string),
+                        label_vi: label_vi.clone(),
+                        preview_summary: preview_summary.clone(),
+                    });
+                } else {
+                    ai.writer_pending_replace = None;
+                }
+                ai.messages.push(AiMessage {
+                    from_user: false,
+                    text: if is_signed {
+                        format!(
+                            "Tài liệu hiện tại có **chữ ký số** nên đã tự động mở mẫu **{label_vi}** trong **cửa sổ Word mới** để bảo toàn nguyên vẹn tài liệu gốc."
+                        )
+                    } else {
+                        format!(
+                            "Tài liệu hiện tại đang có nội dung nên GearOffice đã tạo mẫu **{label_vi}** trong **tài liệu Word mới** (mặc định an toàn).\n\n\
+                             - **Xem trước:** {preview_summary}\n\
+                             - Nếu bạn thực sự muốn thay thế nội dung tài liệu hiện tại, hãy nhấn **Xác nhận thay thế tài liệu hiện tại** ở khung xem trước phía trên."
+                        )
+                    },
+                    revealed_chars: usize::MAX,
+                    revealing: false,
+                    note: Some("Tạo trong tài liệu mới (bảo vệ nội dung hiện có)".into()),
+                    error: false,
+                    streaming: false,
+                    pending_command: None,
+                    edit_preview: None,
+                    executed_actions: Vec::new(),
+                    citations: Vec::new(),
+                    warnings: Vec::new(),
+                    can_undo_turn: false,
+                    undone: false,
+                    process_expanded: false,
+                    citations_expanded: false,
+                    total_duration_ms: 0,
+                    has_autofixable_legal: false,
+                    status_badge: Some("Đã mở tài liệu mới".into()),
+                    pdf_citations: Vec::new(),
+                    pdf_export_tsv: None,
+                });
+            }
+            self.ai_scroll_to_bottom(cx);
+            cx.notify();
+            return;
+        }
+
+        // Current document is blank -> apply directly in place!
+        self.ai_writer_apply_template_in_place(doc_type, topic, &org_name, &location, mode, window, cx);
+    }
+
+    /// Confirms replacing the currently open (non-signed) document with the previewed template.
+    pub(crate) fn ai_writer_confirm_replace_template(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.has_digital_signature() {
+            return;
+        }
+        let Some(pending) = self.ai.as_mut().and_then(|ai| ai.writer_pending_replace.take()) else {
+            return;
+        };
+        let (org_name, location, mode) = self
+            .ai
+            .as_ref()
+            .map(|ai| {
+                (
+                    ai.writer_org_input.read(cx).value().trim().to_string(),
+                    ai.writer_location.clone(),
+                    ai.writer_formatting_mode,
+                )
+            })
+            .unwrap_or_else(|| {
+                (
+                    "ỦY BAN NHÂN DÂN XÃ GIAO THỦY".to_string(),
+                    "Giao Thủy".to_string(),
+                    ibis_doc_service::admin_templates::FormattingMode::Nd30Strict,
+                )
+            });
+        self.ai_writer_apply_template_in_place(
+            pending.doc_type,
+            pending.topic.as_deref(),
+            &org_name,
             &location,
+            mode,
+            window,
+            cx,
+        );
+    }
+
+    pub(crate) fn ai_writer_apply_template_in_place(
+        &mut self,
+        doc_type: ibis_doc_service::structured_doc::DocType,
+        topic: Option<&str>,
+        org_name: &str,
+        location: &str,
+        mode: ibis_doc_service::admin_templates::FormattingMode,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let started = Instant::now();
+        let mut profile = ibis_doc_service::admin_templates::AgencyProfile::commune_preset(
+            if org_name.is_empty() { "[TÊN CƠ QUAN BAN HÀNH]" } else { org_name },
+            location,
         );
         profile.formatting_mode = mode;
 
-        let spec = ibis_doc_service::admin_templates::build_admin_template(doc_type, &profile, None);
+        let spec = ibis_doc_service::admin_templates::build_admin_template(doc_type, &profile, topic);
         let Some(before_flow_arc) = self.presentation().flow.clone() else {
             return;
         };
@@ -5844,21 +5984,21 @@ fn chat_body(ai: &AiPanel, kind: Kind, tier: &str, _plan: Option<&str>, _server_
         if kind == Kind::Document {
             let mode_label = ai.writer_formatting_mode.label_vi();
             let is_nd30 = ai.writer_formatting_mode == ibis_doc_service::admin_templates::FormattingMode::Nd30Strict;
-            let tpl_specs: [(ibis_doc_service::structured_doc::DocType, &'static str, &'static str); 4] = [
-                (ibis_doc_service::structured_doc::DocType::OfficialDispatch, "description", "Công văn"),
-                (ibis_doc_service::structured_doc::DocType::Decision, "notes", "Quyết định"),
-                (ibis_doc_service::structured_doc::DocType::PersonalApplication, "bookmark", "Đơn nghỉ phép"),
-                (ibis_doc_service::structured_doc::DocType::Invitation, "checklist", "Giấy mời"),
+            let tpl_specs: [(ibis_doc_service::structured_doc::DocType, Option<&'static str>, &'static str, &'static str); 4] = [
+                (ibis_doc_service::structured_doc::DocType::OfficialDispatch, None, "description", "Công văn"),
+                (ibis_doc_service::structured_doc::DocType::Decision, None, "notes", "Quyết định"),
+                (ibis_doc_service::structured_doc::DocType::PersonalApplication, Some("Đơn xin nghỉ phép"), "bookmark", "Đơn nghỉ phép"),
+                (ibis_doc_service::structured_doc::DocType::Invitation, None, "checklist", "Giấy mời"),
             ];
             let mut tpl_row = h_flex().w_full().flex_wrap().gap(px(5.));
-            for (dt, ic, lbl) in tpl_specs {
+            for (dt, topic_opt, ic, lbl) in tpl_specs {
                 tpl_row = tpl_row.child(glass_action_chip(
                     SharedString::from(format!("writer-tpl-{}", dt.as_str())),
                     ic,
                     lbl,
                     is_dark,
                     cx.listener(move |this, _, window, cx| {
-                        this.ai_writer_create_template(dt, window, cx);
+                        this.ai_writer_create_template(dt, topic_opt, window, cx);
                     }),
                 ));
             }
@@ -5926,7 +6066,72 @@ fn chat_body(ai: &AiPanel, kind: Kind, tier: &str, _plan: Option<&str>, _server_
                             )
                             .child(div().flex_1().min_w_0().child(Input::new(&ai.writer_org_input).small())),
                     )
-                    .child(tpl_row),
+                    .child(tpl_row)
+                    .when_some(ai.writer_pending_replace.clone(), |el, pending| {
+                        el.child(
+                            v_flex()
+                                .w_full()
+                                .gap(px(5.))
+                                .p(px(8.))
+                                .rounded(px(8.))
+                                .bg(if is_dark { gpui::rgba(0xF59E0B_1A) } else { gpui::rgba(0xFEF3C7_CC) })
+                                .border_1()
+                                .border_color(gpui::rgba(0xF59E0B_66))
+                                .child(
+                                    div()
+                                        .text_size(px(10.5))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(tokens.text.primary)
+                                        .child(format!("Xem trước thay thế: {}", pending.label_vi)),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(10.))
+                                        .text_color(tokens.text.secondary)
+                                        .child(pending.preview_summary),
+                                )
+                                .child(
+                                    h_flex()
+                                        .gap(px(6.))
+                                        .child(
+                                            div()
+                                                .id("writer-confirm-replace-tpl")
+                                                .px(px(8.))
+                                                .py(px(3.))
+                                                .rounded(px(6.))
+                                                .cursor_pointer()
+                                                .bg(gpui::rgb(0xD97706))
+                                                .text_size(px(10.))
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(gpui::rgb(0xFFFFFF))
+                                                .hover(|s| s.opacity(0.88))
+                                                .on_click(cx.listener(|this, _, window, cx| {
+                                                    this.ai_writer_confirm_replace_template(window, cx);
+                                                }))
+                                                .child("Xác nhận thay thế tài liệu hiện tại"),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("writer-cancel-replace-tpl")
+                                                .px(px(8.))
+                                                .py(px(3.))
+                                                .rounded(px(6.))
+                                                .cursor_pointer()
+                                                .bg(tokens.surfaces.pill_bg)
+                                                .text_size(px(10.))
+                                                .text_color(tokens.text.secondary)
+                                                .hover(|s| s.opacity(0.84))
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    if let Some(ai) = this.ai.as_mut() {
+                                                        ai.writer_pending_replace = None;
+                                                    }
+                                                    cx.notify();
+                                                }))
+                                                .child("Hủy"),
+                                        ),
+                                ),
+                        )
+                    }),
             );
         }
     }

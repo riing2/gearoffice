@@ -209,11 +209,27 @@ impl WorksheetChangeSet {
     }
 
     pub fn set_row_layout_versioned(&mut self, seq: u64, row: u32, patch: RowLayoutPatch) {
-        self.row_patches.insert(row, VersionedRowPatch { seq, patch });
+        let merged = if let Some(prev) = self.row_patches.get(&row) {
+            RowLayoutPatch {
+                height_pt: patch.height_pt.or(prev.patch.height_pt),
+                hidden: patch.hidden.or(prev.patch.hidden),
+            }
+        } else {
+            patch
+        };
+        self.row_patches.insert(row, VersionedRowPatch { seq, patch: merged });
     }
 
     pub fn set_col_layout_versioned(&mut self, seq: u64, col: u32, patch: ColLayoutPatch) {
-        self.col_patches.insert(col, VersionedColPatch { seq, patch });
+        let merged = if let Some(prev) = self.col_patches.get(&col) {
+            ColLayoutPatch {
+                width_chars: patch.width_chars.or(prev.patch.width_chars),
+                hidden: patch.hidden.or(prev.patch.hidden),
+            }
+        } else {
+            patch
+        };
+        self.col_patches.insert(col, VersionedColPatch { seq, patch: merged });
     }
 
     pub fn set_merges_override_versioned(&mut self, seq: u64, merges: Vec<crate::metadata::MergeRange>) {

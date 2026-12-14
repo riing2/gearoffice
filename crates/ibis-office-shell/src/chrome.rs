@@ -4514,12 +4514,23 @@ pub fn dropdown_button(id: impl Into<ElementId>, content: impl Into<DropdownButt
 }
 /// [`dropdown_button`] with the disabled state: the label and the arrow are drawn in the disabled colour.
 pub(crate) fn dropdown_button_state(id: impl Into<ElementId>, content: impl Into<DropdownButtonContent>, disabled: bool) -> Button {
+    let tokens = crate::design_system::GearTheme::current();
+    let fg = if disabled { tokens.text.tertiary } else { tokens.text.primary };
+    let arrow: Hsla = if disabled { tokens.text.tertiary } else { tokens.text.secondary };
     let content = match content.into() {
-        DropdownButtonContent::Label(label) => div().truncate().text_sm().line_height(px(20.)).py(px(1.)).when(disabled, |d| d.text_color(disabled_color())).child(label).into_any_element(),
+        DropdownButtonContent::Label(label) => div().truncate().text_sm().line_height(px(20.)).py(px(1.)).text_color(fg).child(label).into_any_element(),
         DropdownButtonContent::Custom(preview) => preview,
     };
-    let arrow: Hsla = if disabled { disabled_color() } else { rgb(ICON).into() };
-    action_button(id).small().h(px(BUTTON_HEIGHT)).w_full().rounded(px(10.)).bg(rgb(0xffffff))
+    action_button(id)
+        .ghost()
+        .small()
+        .h(px(BUTTON_HEIGHT))
+        .w_full()
+        .rounded(px(8.))
+        .bg(tokens.surfaces.pill_bg)
+        .border_1()
+        .border_color(tokens.borders.hairline)
+        .text_color(fg)
         .child(h_flex().w_full().min_w_0().items_center().justify_between().gap_2()
             .child(div().flex_1().min_w_0().overflow_hidden().child(content))
             .child(icon("arrow_drop_down",18.,arrow)))

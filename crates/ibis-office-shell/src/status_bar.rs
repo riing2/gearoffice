@@ -117,6 +117,80 @@ impl SlideEditor {
         );
         let status_accent = crate::design_system::GearTheme::format_accent(&tokens, self.kind());
         let has_hint = !hint.is_empty();
+
+        // Unified 30px Excel bottom bar: [Sheet navigation + Sheet tabs] | [Slim 7px Horizontal Scrollbar] | [Summary + Zoom]
+        if let Some(sheet_tabs_el) = with_format!(self, render_status_bar_tabs(self, cx)) {
+            let ws_scroll = self.workspace_scroll.clone();
+            let is_dark = tokens.scheme == crate::design_system::ColorScheme::Dark;
+            let track_bg: Hsla = gpui::rgba(if is_dark { 0xFFFFFF_14 } else { 0x0F172A_12 }).into();
+            let thumb_bg: Hsla = gpui::rgba(if is_dark { 0xFFFFFF_4D } else { 0x0F172A_38 }).into();
+            return h_flex()
+                .relative()
+                .w_full()
+                .h(px(30.))
+                .flex_shrink_0()
+                .px(px(8.))
+                .gap(px(8.))
+                .items_center()
+                .text_xs()
+                .text_color(tokens.text.secondary)
+                .bg(glass_bar.bg)
+                .border_t_1()
+                .border_color(tokens.borders.hairline)
+                .child(sheet_tabs_el)
+                .child(
+                    // Center slim 7px rounded horizontal scrollbar (drag + track click + wheel)
+                    div()
+                        .id("xlsx-bottom-h-scroll-slot")
+                        .relative()
+                        .flex_1()
+                        .min_w(px(110.))
+                        .h(px(12.))
+                        .flex()
+                        .items_center()
+                        .on_scroll_wheel(move |event: &ScrollWheelEvent, window, cx| {
+                            let delta = event.delta.pixel_delta(px(36.));
+                            let amount = if delta.x.abs() >= delta.y.abs() { delta.x } else { delta.y };
+                            let (offset, max) = (ws_scroll.offset(), ws_scroll.max_offset().x);
+                            let x = (offset.x + amount).clamp(-max.max(px(0.)), px(0.));
+                            ws_scroll.set_offset(point(x, offset.y));
+                            window.refresh();
+                            cx.stop_propagation();
+                        })
+                        .child(
+                            div()
+                                .relative()
+                                .w_full()
+                                .h(px(8.))
+                                .rounded_full()
+                                .bg(track_bg)
+                                .child(
+                                    div().absolute().inset_0().child(
+                                        Scrollbar::new(&self.workspace_scroll)
+                                            .id("xlsx-bottom-h-scrollbar")
+                                            .axis(ScrollbarAxis::Horizontal)
+                                            .viewport_from_layout()
+                                            .styles(move |s| {
+                                                s.track(|t| t.bg(gpui::transparent_black()))
+                                                    .thumb(move |t| t.bg(thumb_bg))
+                                            }),
+                                    ),
+                                ),
+                        ),
+                )
+                .child(
+                    h_flex()
+                        .flex_shrink_0()
+                        .h(px(26.))
+                        .px(px(6.))
+                        .gap(px(8.))
+                        .items_center()
+                        .children(right_texts)
+                        .child(self.render_zoom(narrow_touch, cx)),
+                )
+                .into_any_element();
+        }
+
         // True Optical Liquid Glass: distinct floating status capsules (Left: Doc Info, Center: Hint, Right: View & Zoom)
         h_flex()
             .relative()
@@ -206,6 +280,7 @@ impl SlideEditor {
                     .child(self.render_zoom(narrow_touch, cx)),
             )
             .children(tab_scrollbar)
+            .into_any_element()
     }
 
     /// Zoom of the status bar: − / slider / +, the percentage with ▲ for

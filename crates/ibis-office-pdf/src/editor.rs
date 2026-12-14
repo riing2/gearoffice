@@ -1393,7 +1393,7 @@ impl FormatEditor for PdfDocument {
                                                 (rw * scale, rh * scale)
                                             };
                                             let page_bottom = y + ph;
-                                            if page_bottom >= -260.0 && y <= view_h + 260.0 {
+                                            if page_bottom >= -420.0 && y <= view_h + 420.0 {
                                                 let x = f32::from(bounds.origin.x)
                                                     + ((f32::from(bounds.size.width) - pw) * 0.5)
                                                         .max(PAGE_PAD_PX);
@@ -1427,7 +1427,17 @@ impl FormatEditor for PdfDocument {
                                                         .border_widths(px(1.0))
                                                         .border_color(hsla(0.0, 0.0, 0.0, 0.12)),
                                                 );
-                                                if !sess.pages.contains_key(&idx)
+                                                // Smooth-scroll P0: do NOT synchronously re-parse raw PDF content streams
+                                                // on the UI paint thread during passive viewing/scrolling! Only analyze
+                                                // a page when editing/selection is active or the session has modifications.
+                                                let need_edit_analysis = drag_active
+                                                    || text_edit_open
+                                                    || has_text_sel
+                                                    || has_obj_sel
+                                                    || sess.has_modifications()
+                                                    || !matches!(sess.active_tool, crate::engine::PdfEditTool::Select);
+                                                if need_edit_analysis
+                                                    && !sess.pages.contains_key(&idx)
                                                     && let Ok(scene) = guard.page_scene(idx)
                                                 {
                                                     let stream_info = original_bytes_for_paint

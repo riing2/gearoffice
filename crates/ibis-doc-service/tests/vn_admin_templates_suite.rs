@@ -263,10 +263,14 @@ fn personal_application_vs_leave_certificate_strict_separation() {
     assert_eq!(detect_admin_doc_type("Tạo giấy nghỉ phép Mẫu 1.10 cho cán bộ"), DocType::LeaveCertificate);
 
     // Personal leave application: MUST NOT have Số:, issuing org header, or Nơi nhận:!
-    let don = build_admin_template(DocType::PersonalApplication, &profile, Some("xin nghỉ phép năm"));
+    let don = build_admin_template(DocType::PersonalApplication, &profile, Some("Đơn xin nghỉ phép"));
     let (_b1, flow_don) = build_and_roundtrip_docx(&don);
     let t_don = collect_all_text(&flow_don);
     assert!(t_don.contains("ĐƠN XIN NGHỈ PHÉP"));
+    assert!(t_don.contains("Thời gian xin nghỉ phép:"));
+    assert!(t_don.contains("Lý do xin nghỉ phép:"));
+    assert!(t_don.contains("Người được bàn giao công việc:"));
+    assert!(t_don.contains("Nơi nghỉ phép và số điện thoại liên hệ:"));
     assert!(t_don.contains("NGƯỜI LÀM ĐƠN"));
     assert!(!t_don.contains("Số: ..."), "Personal application must NOT contain state doc number!");
     assert!(!t_don.contains("Nơi nhận:"), "Personal application must NOT contain state Nơi nhận:!");

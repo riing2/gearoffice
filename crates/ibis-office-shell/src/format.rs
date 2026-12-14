@@ -395,6 +395,11 @@ pub trait FormatEditor {
         None
     }
 
+    /// Optional sheet-tab strip rendered inline on the left of the unified bottom bar (Excel).
+    fn render_status_bar_tabs(_editor: &SlideEditor, _cx: &mut Context<SlideEditor>) -> Option<AnyElement> {
+        None
+    }
+
     // ----- Text input (see `shell/input.rs`) -------------------------------
     // The system's typing and input method, in UTF-16 code units of the
     // text the format shows it (a paragraph, a cell). The meanings are
@@ -1478,6 +1483,7 @@ pub trait FormatDriver: Sync {
     fn status_items_at_right(&self) -> bool;
     fn status_hint(&self, _editor: &SlideEditor) -> Option<SharedString>;
     fn status_tab_scroll(&self, _editor: &SlideEditor) -> Option<ScrollHandle>;
+    fn render_status_bar_tabs(&self, _editor: &SlideEditor, _cx: &mut Context<SlideEditor>) -> Option<AnyElement>;
     fn wants_text_input(&self, _editor: &mut SlideEditor, _window: &mut Window, _cx: &mut Context<SlideEditor>) -> bool;
     fn tap_on_text_place(&self, _editor: &SlideEditor, _point: Point<Pixels>) -> bool;
     fn ime_thick_clause(&self, _editor: &SlideEditor) -> Option<Range<usize>>;
@@ -1775,6 +1781,9 @@ impl<F: FormatEditor> FormatDriver for Driver<F> {
     }
     fn status_tab_scroll(&self, _editor: &SlideEditor) -> Option<ScrollHandle> {
         F::status_tab_scroll(_editor)
+    }
+    fn render_status_bar_tabs(&self, _editor: &SlideEditor, _cx: &mut Context<SlideEditor>) -> Option<AnyElement> {
+        F::render_status_bar_tabs(_editor, _cx)
     }
     fn wants_text_input(&self, _editor: &mut SlideEditor, _window: &mut Window, _cx: &mut Context<SlideEditor>) -> bool {
         F::wants_text_input(_editor, _window, _cx)

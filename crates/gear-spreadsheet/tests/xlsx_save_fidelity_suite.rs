@@ -85,9 +85,12 @@ fn write_stored_zip(path: &std::path::Path, entries: &[(&str, &str)]) {
 }
 
 fn build_synthetic_two_sheet_xlsx() -> PathBuf {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(1);
+    let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
     let dir = std::env::temp_dir().join("gear_xlsx_save_fidelity_test");
     let _ = std::fs::create_dir_all(&dir);
-    let path = dir.join(format!("fixture_{}.xlsx", std::process::id()));
+    let path = dir.join(format!("fixture_{}_{seq}.xlsx", std::process::id()));
 
     let mut entries: Vec<(&str, &str)> = Vec::new();
     let mut add = |name: &'static str, body: &'static str| entries.push((name, body));
@@ -337,4 +340,244 @@ fn e2e_xlsx_styles_empty_cell_numfmt_layout_merges_and_unopened_sheet_preserved(
 
     // Keep out_path printed for optional Excel COM verification
     eprintln!("[GearSpreadsheet XLSX Fidelity] Saved verified package: {}", out_path.display());
+}
+
+#[test]
+fn p0_prefixed_and_self_closing_styles_xml_and_invalid_id_rejection() {
+    use gear_spreadsheet::styles::{StyleRegistry, patch_styles_xml_streaming};
+    use std::io::Cursor;
+
+    // 1. Prefixed namespace `x:` with self-closing `<x:numFmts/>` and missing `<x:borders>`
+    let prefixed_xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<x:styleSheet xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <x:numFmts/>
+  <x:fonts count="1"><x:font><x:sz val="11"/><x:name val="Calibri"/></x:font></x:fonts>
+  <x:fills count="2"><x:fill><x:patternFill patternType="none"/></x:fill><x:fill><x:patternFill patternType="gray125"/></x:fill></x:fills>
+  <x:cellXfs count="1"><x:xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/></x:cellXfs>
+  <x:extLst><x:ext uri="{TEST}"/></x:extLst>
+</x:styleSheet>"#;
+
+    let mut reg = StyleRegistry::parse_from_reader(Cursor::new(prefixed_xml.as_bytes())).unwrap();
+    let nf = reg.intern_num_fmt("#,##0 \"₫\"");
+    let f_id = reg.intern_font(FontSpec {
+        name: Some("Arial".into()),
+        size_pt: Some(12.0),
+        bold: true,
+        ..FontSpec::default()
+    });
+    let b_id = reg.intern_border(BorderSpec {
+        bottom: Some(BorderSideSpec {
+            style: "double".into(),
+            color: Some(ColorRef::Rgb(0xFF000000)),
+        }),
+        ..BorderSpec::default()
+    });
+    let xf_id = reg.intern_cell_xf(CellXf {
+        num_fmt_id: nf,
+        font_id: f_id,
+        fill_id: 0,
+        border_id: b_id,
+        apply_number_format: true,
+        apply_font: true,
+        apply_border: true,
+        ..CellXf::default()
+    });
+
+    let mut out = Vec::new();
+    patch_styles_xml_streaming(Cursor::new(prefixed_xml.as_bytes()), &mut out, &reg)
+        .expect("prefixed styles.xml patch must succeed");
+    let patched = String::from_utf8(out).unwrap();
+    assert!(patched.contains("<x:numFmts count=\"1\"><x:numFmt"));
+    assert!(patched.contains("<x:borders count=\"2\">"));
+    assert!(patched.contains("<x:cellXfs count=\"2\">"));
+    assert!(patched.contains("<x:extLst><x:ext uri=\"{TEST}\"/></x:extLst>"));
+    // Verify schema order: borders inserted BEFORE cellXfs!
+    assert!(
+        patched.find("<x:borders").unwrap() < patched.find("<x:cellXfs").unwrap(),
+        "borders must be inserted before cellXfs per ECMA-376 §18.8.39"
+    );
+
+    // Reparse patched prefixed styles.xml and verify full semantic fidelity
+    let reparsed = StyleRegistry::parse_from_reader(Cursor::new(patched.as_bytes())).unwrap();
+    assert_eq!(reparsed.cell_xfs.len(), 2);
+    assert_eq!(reparsed.font_for_xf(xf_id).unwrap().name.as_deref(), Some("Arial"));
+    assert_eq!(reparsed.num_fmt_code_for_xf(xf_id), Some("#,##0 \"₫\""));
+
+    // 2. Undefined style ID MUST be rejected explicitly (never silently written!)
+    assert!(
+        reparsed.validate_all_style_ids([999]).is_err(),
+        "Undefined style index 999 must fail validation"
+    );
+    // 3. Malformed styles.xml without <styleSheet> root MUST return Err!
+    let mut bad_out = Vec::new();
+    assert!(
+        patch_styles_xml_streaming(Cursor::new(b"<notStyleSheet/>"), &mut bad_out, &reg).is_err(),
+        "Missing <styleSheet> root must fail explicitly"
+    );
+}
+
+#[test]
+fn p0_non_overlapping_col_range_split_hide_unhide_and_self_closing_row() {
+    use gear_spreadsheet::changeset::WorksheetChangeSet;
+    use gear_spreadsheet::patch::patch_worksheet_xml_streaming;
+    use std::io::Cursor;
+
+    let src_sheet = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <cols>
+    <col min="1" max="5" width="14.50" customWidth="1" style="1"/>
+  </cols>
+  <sheetData>
+    <row r="1"><c r="A1"><v>10</v></c></row>
+    <row r="7" ht="18.00" customHeight="1"/>
+  </sheetData>
+</worksheet>"#;
+
+    let mut cs = WorksheetChangeSet::new();
+    // Hide col 3 (0-based col 2) WITHOUT specifying width: MUST split 1..5 into 1..2, 3..3(hidden, width=14.50), 4..5!
+    cs.set_col_layout_versioned(1, 2, ColLayoutPatch { width_chars: None, hidden: Some(true) });
+    // Multiple layout edits on row 7 (0-based row 6) before Save: set height then hide -> BOTH preserved!
+    cs.set_row_layout_versioned(2, 6, RowLayoutPatch { height_pt: Some(28.0), hidden: None });
+    cs.set_row_layout_versioned(3, 6, RowLayoutPatch { height_pt: None, hidden: Some(true) });
+    // Also insert a cell into self-closing `<row r="7"/>`!
+    cs.set_cell_versioned(
+        4,
+        CellPatch {
+            row: 6,
+            col: 1,
+            value: CellPatchValue::InlineString("ExpandedRow7".into()),
+            style_override: None,
+        },
+    );
+
+    let mut out = Vec::new();
+    patch_worksheet_xml_streaming(Cursor::new(src_sheet.as_bytes()), &mut out, &cs).unwrap();
+    let patched = String::from_utf8(out).unwrap();
+
+    // Verify strictly non-overlapping <col> ranges & preserved width 14.50 on hidden col 3!
+    assert!(patched.contains("<col min=\"1\" max=\"2\" width=\"14.50\" customWidth=\"1\" style=\"1\"/>"), "left split missing: {patched}");
+    assert!(patched.contains("<col min=\"3\" max=\"3\" width=\"14.50\" customWidth=\"1\" hidden=\"1\" style=\"1\"/>"), "hidden middle col lost width/style: {patched}");
+    assert!(patched.contains("<col min=\"4\" max=\"5\" width=\"14.50\" customWidth=\"1\" style=\"1\"/>"), "right split missing: {patched}");
+
+    // Verify self-closing <row r="7"/> was expanded with BOTH ht="28.00", hidden="1", and cell B7!
+    assert!(patched.contains("ht=\"28.00\" customHeight=\"1\""), "row 7 height lost: {patched}");
+    assert!(patched.contains("hidden=\"1\""), "row 7 hidden lost: {patched}");
+    assert!(patched.contains("ExpandedRow7"), "row 7 cell missing: {patched}");
+    assert!(patched.contains("</row>"), "row 7 not properly closed: {patched}");
+
+    // Now UNHIDE col 3 and verify width 14.50 is STILL preserved!
+    let mut cs2 = WorksheetChangeSet::new();
+    cs2.set_col_layout_versioned(1, 2, ColLayoutPatch { width_chars: None, hidden: Some(false) });
+    let mut out2 = Vec::new();
+    patch_worksheet_xml_streaming(Cursor::new(patched.as_bytes()), &mut out2, &cs2).unwrap();
+    let patched2 = String::from_utf8(out2).unwrap();
+    assert!(
+        patched2.contains("<col min=\"3\" max=\"3\" width=\"14.50\" customWidth=\"1\" style=\"1\"/>"),
+        "unhidden col 3 must keep width=14.50 and drop hidden=1: {patched2}"
+    );
+}
+
+#[test]
+fn p0_mid_save_style_snapshot_revision_and_save_edit_save_reopen() {
+    let src = build_synthetic_two_sheet_xlsx();
+    let out_path = src.with_file_name(format!("saved_mid_rev_{}.xlsx", std::process::id()));
+    let wb = GearWorkbook::open(&src, 64 * 1024 * 1024).unwrap();
+    wb.activate_sheet(0).unwrap();
+
+    // Edit 1 before Save 1
+    let xf1 = wb.with_styles_mut(|reg| {
+        let f = reg.intern_font(FontSpec { bold: true, ..FontSpec::default() });
+        reg.intern_cell_xf(CellXf { font_id: f, apply_font: true, ..CellXf::default() })
+    });
+    wb.apply_cell_patch(0, CellPatch { row: 0, col: 0, value: CellPatchValue::InlineString("S1".into()), style_override: Some(xf1) }).unwrap();
+
+    // During Save 1, concurrently intern a SECOND style (xf2) and edit cell A2!
+    let mut xf2_holder = 0u32;
+    let stats1 = wb
+        .save_lossless_with_hook(&out_path, SaveMode::SaveAsRebind, || {
+            xf2_holder = wb.with_styles_mut(|reg| {
+                let fill = reg.intern_fill(FillSpec {
+                    pattern_type: Some("solid".into()),
+                    fg_color: Some(ColorRef::Rgb(0xFF00FF00)),
+                    bg_color: None,
+                });
+                reg.intern_cell_xf(CellXf { fill_id: fill, apply_fill: true, ..CellXf::default() })
+            });
+            wb.apply_cell_patch(
+                0,
+                CellPatch {
+                    row: 1,
+                    col: 0,
+                    value: CellPatchValue::InlineString("MidSave".into()),
+                    style_override: Some(xf2_holder),
+                },
+            )
+            .unwrap();
+        })
+        .expect("save 1");
+
+    // CRITICAL: style xf2 arrived DURING Save 1 -> styles_dirty MUST STILL BE TRUE!
+    assert!(wb.styles_dirty(), "Mid-save style xf2 must NOT be marked saved!");
+    assert!(stats1.still_dirty_after_save, "Workbook must stay dirty after mid-save edit!");
+
+    // Save 2 commits xf2 + A2
+    let stats2 = wb.save_lossless_with_mode(&out_path, SaveMode::InPlace).expect("save 2");
+    assert!(!wb.styles_dirty(), "styles_dirty must clear after Save 2");
+    assert!(!stats2.still_dirty_after_save);
+
+    // Reopen and verify BOTH S1 (xf1) and MidSave (xf2) survived!
+    let wb2 = GearWorkbook::open(&out_path, 64 * 1024 * 1024).unwrap();
+    wb2.activate_sheet(0).unwrap();
+    assert_eq!(wb2.get_cell(0, 0, 0).unwrap().style_idx, xf1);
+    assert_eq!(wb2.get_cell(0, 1, 0).unwrap().style_idx, xf2_holder);
+    assert_eq!(
+        wb2.styles().fill_for_xf(xf2_holder).unwrap().fg_color,
+        Some(ColorRef::Rgb(0xFF00FF00))
+    );
+    let _ = std::fs::remove_file(&out_path);
+}
+
+#[test]
+fn p0_undo_redo_with_styles_save_reopen() {
+    let src = build_synthetic_two_sheet_xlsx();
+    let out_path = src.with_file_name(format!("saved_undo_redo_{}.xlsx", std::process::id()));
+    let wb = GearWorkbook::open(&src, 64 * 1024 * 1024).unwrap();
+    wb.activate_sheet(0).unwrap();
+
+    let xf_red = wb.with_styles_mut(|reg| {
+        let fill = reg.intern_fill(FillSpec {
+            pattern_type: Some("solid".into()),
+            fg_color: Some(ColorRef::Rgb(0xFFEF4444)),
+            bg_color: None,
+        });
+        reg.intern_cell_xf(CellXf { fill_id: fill, apply_fill: true, ..CellXf::default() })
+    });
+    wb.apply_cell_patch(
+        0,
+        CellPatch {
+            row: 0,
+            col: 0,
+            value: CellPatchValue::InlineString("EditedRed".into()),
+            style_override: Some(xf_red),
+        },
+    )
+    .unwrap();
+    wb.save_lossless_with_mode(&out_path, SaveMode::SaveAsRebind).unwrap();
+
+    // Undo -> Save -> Reopen must restore original A1 ("Old" with style 0)
+    assert!(wb.undo().unwrap());
+    wb.save_lossless_with_mode(&out_path, SaveMode::InPlace).unwrap();
+    let wb_after_undo = GearWorkbook::open(&out_path, 64 * 1024 * 1024).unwrap();
+    wb_after_undo.activate_sheet(0).unwrap();
+    assert_eq!(wb_after_undo.get_cell(0, 0, 0).unwrap().typed.display_text(), "Header");
+    assert_eq!(wb_after_undo.get_cell(0, 0, 0).unwrap().style_idx, 0);
+
+    // Redo -> Save -> Reopen must restore "EditedRed" with xf_red!
+    assert!(wb.redo().unwrap());
+    wb.save_lossless_with_mode(&out_path, SaveMode::InPlace).unwrap();
+    let wb_after_redo = GearWorkbook::open(&out_path, 64 * 1024 * 1024).unwrap();
+    wb_after_redo.activate_sheet(0).unwrap();
+    assert_eq!(wb_after_redo.get_cell(0, 0, 0).unwrap().typed.display_text(), "EditedRed");
+    assert_eq!(wb_after_redo.get_cell(0, 0, 0).unwrap().style_idx, xf_red);
+    let _ = std::fs::remove_file(&out_path);
 }

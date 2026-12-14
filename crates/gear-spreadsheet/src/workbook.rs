@@ -2213,12 +2213,30 @@ impl GearWorkbook {
                     .collect();
                 (seq, map)
             };
-            let styles_snapshot: Option<(String, Arc<StyleRegistry>)> = {
+            let styles_snapshot: Option<(
+                String,
+                Arc<StyleRegistry>,
+                crate::styles::StyleRegistrySnapshotBaseline,
+            )> = {
                 let guard = self.styles.lock().unwrap();
-                if let (Some(sp), Some(reg)) = (self.styles_part.as_ref(), guard.as_ref())
-                    && reg.is_dirty()
-                {
-                    Some((sp.clone(), Arc::clone(reg)))
+                if let Some(reg) = guard.as_ref() {
+                    // Fail fast if any patched cell references an undefined style index!
+                    let referenced_xfs = dirty_map
+                        .values()
+                        .flat_map(|cs| cs.entries.values())
+                        .filter_map(|v| v.patch.style_override);
+                    reg.validate_all_style_ids(referenced_xfs)?;
+
+                    if reg.is_dirty() {
+                        let sp = self.styles_part.as_ref().ok_or_else(|| {
+                            GearSpreadsheetError::SaveFailed(
+                                "workbook has modified styles but source package has no xl/styles.xml part".into(),
+                            )
+                        })?;
+                        Some((sp.clone(), Arc::clone(reg), reg.snapshot_baseline()))
+                    } else {
+                        None
+                    }
                 } else {
                     None
                 }
@@ -2237,11 +2255,11 @@ impl GearWorkbook {
                     dirty_map.contains_key(entry_name)
                         || styles_snapshot
                             .as_ref()
-                            .is_some_and(|(sp, _)| sp == entry_name)
+                            .is_some_and(|(sp, _, _)| sp == entry_name)
                 },
                 |entry_name, input, out| {
                     let pt0 = Instant::now();
-                    if let Some((ref sp, ref reg)) = styles_snapshot
+                    if let Some((ref sp, ref reg, _)) = styles_snapshot
                         && sp == entry_name
                     {
                         crate::styles::patch_styles_xml_streaming(input, out, reg)
@@ -2264,10 +2282,11 @@ impl GearWorkbook {
                 *self.package.write().unwrap() = refreshed;
                 self.saved_revision.store(snapshot_seq, Ordering::Release);
 
-                // Mark saved styles as baseline so subsequent saves only append new edits.
-                if styles_snapshot.is_some() {
+                // Commit ONLY the style entries actually present in the saved snapshot revision!
+                // Any style interned concurrently during Save stays dirty for the next Save.
+                if let Some((_, _, ref baseline)) = styles_snapshot {
                     if let Some(reg_arc) = self.styles.lock().unwrap().as_mut() {
-                        Arc::make_mut(reg_arc).mark_saved();
+                        Arc::make_mut(reg_arc).mark_saved_snapshot(baseline);
                     }
                 }
 
@@ -2281,7 +2300,8 @@ impl GearWorkbook {
                 }
             }
 
-            let still_dirty = self.slots.read().unwrap().iter().any(|s| s.is_dirty);
+            let still_dirty =
+                self.slots.read().unwrap().iter().any(|s| s.is_dirty) || self.styles_dirty();
 
             Ok(TargetedSaveStats {
                 copied_raw_parts: stats.copied_raw_parts,

@@ -1823,15 +1823,13 @@ impl FormatEditor for Workbook {
         if let Some(banner) = editor.render_links_banner(cx) {
             body = body.child(banner);
         }
-        // The data grid embedded in a chart's pane (its data lives on one sheet) shows no sheet tabs; a workbook
-        // with several sheets (one that was read, whose series point into more than one) shows them, to reach and add sheets.
-        let tabs = editor.shows_sheet_tabs();
-        let body = body.child(div().flex().flex_row().flex_1().min_h_0().child(editor.render_workspace(window, cx)));
-        if tabs {
-            body.child(editor.render_sheet_tabs(cx)).into_any_element()
-        } else {
-            body.into_any_element()
-        }
+        // Sheet tabs are rendered inline in the unified 30px bottom bar alongside the
+        // horizontal scrollbar and zoom controls (`render_status_bar_tabs`).
+        body.child(div().flex().flex_row().flex_1().min_h_0().child(editor.render_workspace(window, cx))).into_any_element()
+    }
+
+    fn render_status_bar_tabs(editor: &SlideEditor, cx: &mut Context<SlideEditor>) -> Option<AnyElement> {
+        editor.shows_sheet_tabs().then(|| editor.render_sheet_tabs(cx).into_any_element())
     }
 }
 

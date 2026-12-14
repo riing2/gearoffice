@@ -134,14 +134,23 @@ impl RenderOnce for NumberStepper {
                     } else { let changed = changed.clone(); let _ = editor.update(cx, |e, cx| changed(e, next, w, cx)); }
                 })
         };
+        let tokens = crate::design_system::GearTheme::current();
         let open = window.use_keyed_state(SharedString::from(format!("{}-open", self.id)), cx, |_, _| false);
         let is_open = *open.read(cx);
-        let border = if focused { PRIMARY_BUTTON_BG } else { BORDER };
+        let box_border = if focused { tokens.accents.primary } else { tokens.borders.hairline };
+        let box_bg = if self.plain {
+            gpui::transparent_black()
+        } else {
+            tokens.surfaces.pill_bg
+        };
+        let box_hover_bg = tokens.surfaces.pill_hover;
         let value_box = div()
             .id(SharedString::from(format!("{}-box", self.id)))
-            .relative().flex().flex_none().items_center().w(self.value_width).h(px(26.)).px_1().gap_1()
-            .border_1().border_color(rgb(border)).rounded(px(4.))
-            .when(!self.plain, |d| d.bg(rgb(0xffffff)))
+            .relative().flex().flex_none().items_center().w(self.value_width).h(px(26.)).px(px(6.)).gap_1()
+            .border_1().border_color(box_border).rounded(px(8.))
+            .bg(box_bg)
+            .text_color(if self.disabled { tokens.text.tertiary } else { tokens.text.primary })
+            .when(!self.disabled && !self.plain, |d| d.hover(move |s| s.bg(box_hover_bg)))
             .when_some(self.on_commit.clone(), |d, commit| {
                 let (a, b, c) = (commit.clone(), commit.clone(), commit);
                 let (e1, e2, e3) = (self.editor.clone(), self.editor.clone(), self.editor.clone());

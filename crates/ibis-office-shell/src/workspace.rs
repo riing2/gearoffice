@@ -149,6 +149,13 @@ impl SlideEditor {
             }))
             .when(self.dialog_is_modal(), |d| d.child(crate::dialog::viewport_shield()))
             .map(|d| {
+                // For Excel workbooks, the horizontal scrollbar lives in the unified 30px bottom bar
+                // next to sheet tabs and zoom (never floating over grid cells!).
+                let axis = if self.kind() == ibis_formats::Kind::Workbook {
+                    ScrollbarAxis::Vertical
+                } else {
+                    ScrollbarAxis::Both
+                };
                 if let Some(bars) = content.and_then(|content| with_format!(self, workspace_split_scrollbars(self, content, cx))) {
                     d.children(bars)
                 } else if with_format!(self, workspace_page_break_preview_on(self)) {
@@ -158,13 +165,13 @@ impl SlideEditor {
                         div().absolute().inset_0().child(
                             gpui_kit::component::scroll::Scrollbar::new(&self.workspace_scroll)
                                 .id("workspace-scrollbar-page-break")
-                                .axis(ScrollbarAxis::Both)
+                                .axis(axis)
                                 .viewport_from_layout()
                                 .styles(|s| s.track(|t| t.bg(hsla(0.0, 0.0, 1.0, PAGE_BREAK_SCROLL_TRACK_ALPHA)))),
                         ),
                     )
                 } else {
-                    d.scrollbar(&self.workspace_scroll, ScrollbarAxis::Both)
+                    d.scrollbar(&self.workspace_scroll, axis)
                 }
             })
     }

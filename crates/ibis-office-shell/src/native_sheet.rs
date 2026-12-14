@@ -1484,9 +1484,10 @@ pub fn flush_viewport_edits_into_native_session(
         NativeBackend::Xlsx(wb) => {
             let mut seen: HashSet<(u32, u32)> = HashSet::with_capacity(sheet.cells.len());
             let mut count = 0usize;
+            let mut style_resolver = StyleSyncResolver::new(wb);
             for cell in sheet.cells.iter() {
                 seen.insert((cell.row, cell.column));
-                let resolved_style = resolve_model_style_to_workbook_xf(wb, sheet, cell.style);
+                let resolved_style = style_resolver.resolve(wb, sheet, cell.style);
                 let existing = wb.get_cell(sheet_idx, cell.row, cell.column);
                 let same = match &existing {
                     Some(prev) => {
@@ -1611,177 +1612,282 @@ fn model_border_to_spec(b: Option<&Border>) -> Option<gear_spreadsheet::styles::
     })
 }
 
-/// **P0 Semantic Style Mapper (`Presentation CellStyle` → `GearWorkbook StyleRegistry`)**:
-/// - Preserves original workbook `cellXf` index untouched when the UI style was NOT modified.
-/// - When the user changed font, size, bold, italic, underline, strike, text color, fill/pattern,
-///   borders, alignment, wrap, indent, rotation, shrink, or number format, interns the new
-///   semantic components append-only into `GearWorkbook`'s `StyleRegistry` (deduplicated,
-///   preserving all existing indices `0..orig_len` and inheriting original theme/protection metadata).
+/// Per-pass cached, delta-preserving UI `CellStyle` → `GearWorkbook` `cellXf` resolver.
+/// - Computes `project_styles()` ONCE per flush/sync instead of once per cell.
+/// - Caches `ui_style_idx -> workbook_xf_idx` in O(1).
+/// - When a style derives from an original `xf`, diffs each component (numFmt, font, fill,
+///   border, alignment, protection) against the original projected style and re-interns ONLY
+///   the modified components, preserving original theme/tint, pattern/gradient fills, diagonal
+///   borders, rotation, shrink, and protection untouched!
+#[cfg(not(target_family = "wasm"))]
+pub struct StyleSyncResolver {
+    projected: Vec<CellStyle>,
+    cache: std::collections::HashMap<u32, u32>,
+}
+
+#[cfg(not(target_family = "wasm"))]
+impl StyleSyncResolver {
+    pub fn new(wb: &GearWorkbook) -> Self {
+        let styles_arc = wb.styles();
+        let theme = wb.theme();
+        let projected = project_styles(&styles_arc, &theme);
+        Self {
+            projected,
+            cache: std::collections::HashMap::new(),
+        }
+    }
+
+    pub fn resolve(&mut self, wb: &GearWorkbook, sheet: &Sheet, ui_style_idx: u32) -> u32 {
+        if let Some(&cached) = self.cache.get(&ui_style_idx) {
+            return cached;
+        }
+        let resolved = self.resolve_uncached(wb, sheet, ui_style_idx);
+        self.cache.insert(ui_style_idx, resolved);
+        resolved
+    }
+
+    fn resolve_uncached(&self, wb: &GearWorkbook, sheet: &Sheet, ui_style_idx: u32) -> u32 {
+        let Some(st) = sheet.styles.get(ui_style_idx as usize) else {
+            return 0;
+        };
+        let styles_arc = wb.styles();
+        let orig_xf_count = styles_arc.cell_xfs.len() as u32;
+        if let Some(orig_xf) = st.xf
+            && orig_xf < orig_xf_count
+            && self.projected.get(orig_xf as usize) == Some(st)
+        {
+            return orig_xf;
+        }
+
+        let orig_st = st.xf.and_then(|x| self.projected.get(x as usize));
+        let base_xf = st
+            .xf
+            .and_then(|x| styles_arc.get_xf(x))
+            .cloned()
+            .unwrap_or_default();
+        let base_font = st
+            .xf
+            .and_then(|x| styles_arc.font_for_xf(x))
+            .cloned()
+            .unwrap_or_default();
+
+        let num_fmt_changed = orig_st.map_or(!st.number_format.is_empty(), |o| {
+            st.number_format != o.number_format
+        });
+        let font_changed = orig_st.map_or(true, |o| {
+            st.font != o.font
+                || st.font_size != o.font_size
+                || st.bold != o.bold
+                || st.italic != o.italic
+                || st.underline != o.underline
+                || st.strike != o.strike
+                || st.color != o.color
+                || st.color_theme != o.color_theme
+        });
+        let fill_changed = orig_st.map_or(true, |o| {
+            st.fill != o.fill || st.fill_theme != o.fill_theme || st.pattern != o.pattern
+        });
+        let border_changed = orig_st.map_or(true, |o| {
+            st.left != o.left || st.right != o.right || st.top != o.top || st.bottom != o.bottom
+        });
+        let align_changed = orig_st.map_or(true, |o| {
+            st.align != o.align
+                || st.vertical != o.vertical
+                || st.vertical_set != o.vertical_set
+                || st.wrap != o.wrap
+                || st.indent != o.indent
+                || st.rotation != o.rotation
+                || st.shrink != o.shrink
+        });
+        let prot_changed = orig_st.map_or(st.unlocked || st.formula_hidden, |o| {
+            st.unlocked != o.unlocked || st.formula_hidden != o.formula_hidden
+        });
+
+        let font_spec = if font_changed {
+            let font_color = if let Some(ref tc) = st.color_theme {
+                Some(gear_spreadsheet::styles::ColorRef::Theme {
+                    theme: tc.index as u32,
+                    tint: tc.tint as f64 / 1_000_000.0,
+                })
+            } else if orig_st.is_some_and(|o| st.color == o.color && st.color_theme == o.color_theme) {
+                base_font.color.clone()
+            } else if st.color != Rgb::BLACK || base_font.color.is_some() {
+                Some(gear_spreadsheet::styles::ColorRef::Rgb(
+                    0xFF00_0000 | (st.color.0 & 0x00FF_FFFF),
+                ))
+            } else {
+                None
+            };
+            Some(gear_spreadsheet::styles::FontSpec {
+                name: st.font.clone().or(base_font.name),
+                size_pt: if st.font_size > 0 {
+                    Some(st.font_size as f64 / 100.0)
+                } else {
+                    base_font.size_pt
+                },
+                bold: st.bold,
+                italic: st.italic,
+                underline: st.underline != CellUnderline::None,
+                strike: st.strike,
+                color: font_color,
+            })
+        } else {
+            None
+        };
+
+        let fill_spec = if fill_changed {
+            Some(if let Some((ref pat, fg, bg)) = st.pattern {
+                gear_spreadsheet::styles::FillSpec {
+                    pattern_type: Some(pat.clone()),
+                    fg_color: Some(gear_spreadsheet::styles::ColorRef::Rgb(
+                        0xFF00_0000 | (fg.0 & 0x00FF_FFFF),
+                    )),
+                    bg_color: Some(gear_spreadsheet::styles::ColorRef::Rgb(
+                        0xFF00_0000 | (bg.0 & 0x00FF_FFFF),
+                    )),
+                }
+            } else if let Some(ref tc) = st.fill_theme {
+                gear_spreadsheet::styles::FillSpec {
+                    pattern_type: Some("solid".to_string()),
+                    fg_color: Some(gear_spreadsheet::styles::ColorRef::Theme {
+                        theme: tc.index as u32,
+                        tint: tc.tint as f64 / 1_000_000.0,
+                    }),
+                    bg_color: None,
+                }
+            } else if let Some(rgb) = st.fill {
+                gear_spreadsheet::styles::FillSpec {
+                    pattern_type: Some("solid".to_string()),
+                    fg_color: Some(gear_spreadsheet::styles::ColorRef::Rgb(
+                        0xFF00_0000 | (rgb.0 & 0x00FF_FFFF),
+                    )),
+                    bg_color: None,
+                }
+            } else {
+                gear_spreadsheet::styles::FillSpec {
+                    pattern_type: Some("none".to_string()),
+                    fg_color: None,
+                    bg_color: None,
+                }
+            })
+        } else {
+            None
+        };
+
+        let border_spec = if border_changed {
+            Some(gear_spreadsheet::styles::BorderSpec {
+                left: model_border_to_spec(st.left.as_ref()),
+                right: model_border_to_spec(st.right.as_ref()),
+                top: model_border_to_spec(st.top.as_ref()),
+                bottom: model_border_to_spec(st.bottom.as_ref()),
+            })
+        } else {
+            None
+        };
+
+        let alignment = if align_changed {
+            let horiz = match st.align {
+                CellAlign::General => None,
+                CellAlign::Left => Some("left".to_string()),
+                CellAlign::Center => Some("center".to_string()),
+                CellAlign::Right => Some("right".to_string()),
+                CellAlign::Fill => Some("fill".to_string()),
+                CellAlign::Justify => Some("justify".to_string()),
+                CellAlign::CenterAcross => Some("centerContinuous".to_string()),
+                CellAlign::Distributed => Some("distributed".to_string()),
+            };
+            let vert = if st.vertical_set || st.vertical != CellVerticalAlign::Bottom {
+                Some(match st.vertical {
+                    CellVerticalAlign::Top => "top".to_string(),
+                    CellVerticalAlign::Center => "center".to_string(),
+                    CellVerticalAlign::Bottom => "bottom".to_string(),
+                    CellVerticalAlign::Justify => "justify".to_string(),
+                    CellVerticalAlign::Distributed => "distributed".to_string(),
+                })
+            } else {
+                None
+            };
+            let has_align = horiz.is_some()
+                || vert.is_some()
+                || st.wrap
+                || st.indent > 0
+                || st.rotation != 0
+                || st.shrink;
+            has_align.then(|| gear_spreadsheet::styles::AlignmentSpec {
+                horizontal: horiz,
+                vertical: vert,
+                wrap_text: st.wrap,
+                indent: st.indent,
+                text_rotation: st.rotation as i32,
+                shrink_to_fit: st.shrink,
+            })
+        } else {
+            base_xf.alignment.clone()
+        };
+
+        let protection = if prot_changed {
+            if st.unlocked || st.formula_hidden {
+                Some(gear_spreadsheet::styles::ProtectionSpec {
+                    locked: Some(!st.unlocked),
+                    hidden: Some(st.formula_hidden),
+                })
+            } else {
+                None
+            }
+        } else {
+            base_xf.protection.clone()
+        };
+
+        drop(styles_arc);
+        wb.with_styles_mut(|reg| {
+            let num_fmt_id = if num_fmt_changed {
+                reg.intern_num_fmt(&st.number_format)
+            } else {
+                base_xf.num_fmt_id
+            };
+            let font_id = if let Some(fs) = font_spec {
+                reg.intern_font(fs)
+            } else {
+                base_xf.font_id
+            };
+            let fill_id = if let Some(fl) = fill_spec {
+                reg.intern_fill(fl)
+            } else {
+                base_xf.fill_id
+            };
+            let border_id = if let Some(bd) = border_spec {
+                reg.intern_border(bd)
+            } else {
+                base_xf.border_id
+            };
+            let xf = gear_spreadsheet::styles::CellXf {
+                num_fmt_id,
+                font_id,
+                fill_id,
+                border_id,
+                xf_id: base_xf.xf_id,
+                apply_number_format: base_xf.apply_number_format || num_fmt_id != 0,
+                apply_font: base_xf.apply_font || font_id != 0,
+                apply_fill: base_xf.apply_fill || fill_id != 0,
+                apply_border: base_xf.apply_border || border_id != 0,
+                apply_alignment: base_xf.apply_alignment || alignment.is_some(),
+                alignment,
+                protection,
+            };
+            reg.intern_cell_xf(xf)
+        })
+    }
+}
+
+/// **P0 Semantic Style Mapper (`Presentation CellStyle` → `GearWorkbook StyleRegistry`)**.
 #[cfg(not(target_family = "wasm"))]
 pub fn resolve_model_style_to_workbook_xf(
     wb: &GearWorkbook,
     sheet: &Sheet,
     ui_style_idx: u32,
 ) -> u32 {
-    let Some(st) = sheet.styles.get(ui_style_idx as usize) else {
-        return 0;
-    };
-    let styles_arc = wb.styles();
-    let orig_xf_count = styles_arc.cell_xfs.len() as u32;
-    if ui_style_idx < orig_xf_count && st.xf == Some(ui_style_idx) {
-        let theme = wb.theme();
-        let projected = project_styles(&styles_arc, &theme);
-        if projected.get(ui_style_idx as usize) == Some(st) {
-            return ui_style_idx;
-        }
-    }
-
-    let base_xf = st
-        .xf
-        .and_then(|x| styles_arc.get_xf(x))
-        .cloned()
-        .unwrap_or_default();
-    let base_font = st
-        .xf
-        .and_then(|x| styles_arc.font_for_xf(x))
-        .cloned()
-        .unwrap_or_default();
-
-    let font_color = if let Some(ref tc) = st.color_theme {
-        Some(gear_spreadsheet::styles::ColorRef::Theme {
-            theme: tc.index as u32,
-            tint: tc.tint as f64 / 1_000_000.0,
-        })
-    } else if st.color != Rgb::BLACK || base_font.color.is_some() {
-        Some(gear_spreadsheet::styles::ColorRef::Rgb(
-            0xFF00_0000 | (st.color.0 & 0x00FF_FFFF),
-        ))
-    } else {
-        None
-    };
-
-    let font_spec = gear_spreadsheet::styles::FontSpec {
-        name: st.font.clone().or(base_font.name),
-        size_pt: if st.font_size > 0 {
-            Some(st.font_size as f64 / 100.0)
-        } else {
-            base_font.size_pt
-        },
-        bold: st.bold,
-        italic: st.italic,
-        underline: st.underline != CellUnderline::None,
-        strike: st.strike,
-        color: font_color,
-    };
-
-    let fill_spec = if let Some((ref pat, fg, bg)) = st.pattern {
-        gear_spreadsheet::styles::FillSpec {
-            pattern_type: Some(pat.clone()),
-            fg_color: Some(gear_spreadsheet::styles::ColorRef::Rgb(
-                0xFF00_0000 | (fg.0 & 0x00FF_FFFF),
-            )),
-            bg_color: Some(gear_spreadsheet::styles::ColorRef::Rgb(
-                0xFF00_0000 | (bg.0 & 0x00FF_FFFF),
-            )),
-        }
-    } else if let Some(ref tc) = st.fill_theme {
-        gear_spreadsheet::styles::FillSpec {
-            pattern_type: Some("solid".to_string()),
-            fg_color: Some(gear_spreadsheet::styles::ColorRef::Theme {
-                theme: tc.index as u32,
-                tint: tc.tint as f64 / 1_000_000.0,
-            }),
-            bg_color: None,
-        }
-    } else if let Some(rgb) = st.fill {
-        gear_spreadsheet::styles::FillSpec {
-            pattern_type: Some("solid".to_string()),
-            fg_color: Some(gear_spreadsheet::styles::ColorRef::Rgb(
-                0xFF00_0000 | (rgb.0 & 0x00FF_FFFF),
-            )),
-            bg_color: None,
-        }
-    } else {
-        gear_spreadsheet::styles::FillSpec {
-            pattern_type: Some("none".to_string()),
-            fg_color: None,
-            bg_color: None,
-        }
-    };
-
-    let border_spec = gear_spreadsheet::styles::BorderSpec {
-        left: model_border_to_spec(st.left.as_ref()),
-        right: model_border_to_spec(st.right.as_ref()),
-        top: model_border_to_spec(st.top.as_ref()),
-        bottom: model_border_to_spec(st.bottom.as_ref()),
-    };
-
-    let horiz = match st.align {
-        CellAlign::General => None,
-        CellAlign::Left => Some("left".to_string()),
-        CellAlign::Center => Some("center".to_string()),
-        CellAlign::Right => Some("right".to_string()),
-        CellAlign::Fill => Some("fill".to_string()),
-        CellAlign::Justify => Some("justify".to_string()),
-        CellAlign::CenterAcross => Some("centerContinuous".to_string()),
-        CellAlign::Distributed => Some("distributed".to_string()),
-    };
-    let vert = if st.vertical_set || st.vertical != CellVerticalAlign::Bottom {
-        Some(match st.vertical {
-            CellVerticalAlign::Top => "top".to_string(),
-            CellVerticalAlign::Center => "center".to_string(),
-            CellVerticalAlign::Bottom => "bottom".to_string(),
-            CellVerticalAlign::Justify => "justify".to_string(),
-            CellVerticalAlign::Distributed => "distributed".to_string(),
-        })
-    } else {
-        None
-    };
-    let has_align = horiz.is_some()
-        || vert.is_some()
-        || st.wrap
-        || st.indent > 0
-        || st.rotation != 0
-        || st.shrink;
-    let alignment = has_align.then(|| gear_spreadsheet::styles::AlignmentSpec {
-        horizontal: horiz,
-        vertical: vert,
-        wrap_text: st.wrap,
-        indent: st.indent,
-        text_rotation: st.rotation as i32,
-        shrink_to_fit: st.shrink,
-    });
-    let protection = if st.unlocked || st.formula_hidden {
-        Some(gear_spreadsheet::styles::ProtectionSpec {
-            locked: Some(!st.unlocked),
-            hidden: Some(st.formula_hidden),
-        })
-    } else {
-        base_xf.protection
-    };
-
-    drop(styles_arc);
-    wb.with_styles_mut(|reg| {
-        let num_fmt_id = reg.intern_num_fmt(&st.number_format);
-        let font_id = reg.intern_font(font_spec);
-        let fill_id = reg.intern_fill(fill_spec);
-        let border_id = reg.intern_border(border_spec);
-        let xf = gear_spreadsheet::styles::CellXf {
-            num_fmt_id,
-            font_id,
-            fill_id,
-            border_id,
-            xf_id: base_xf.xf_id,
-            apply_number_format: num_fmt_id != 0,
-            apply_font: font_id != 0,
-            apply_fill: fill_id != 0,
-            apply_border: border_id != 0,
-            apply_alignment: alignment.is_some(),
-            alignment,
-            protection,
-        };
-        reg.intern_cell_xf(xf)
-    })
+    let mut resolver = StyleSyncResolver::new(wb);
+    resolver.resolve(wb, sheet, ui_style_idx)
 }
 
 /// Syncs edited row heights, hidden rows, column widths, hidden columns, and merge ranges
@@ -1996,9 +2102,10 @@ pub fn sync_and_recalc_native_session(
         let mut sheet_mutated = false;
         let mut changed_addrs: Vec<CellAddr> = Vec::new();
 
+        let mut style_resolver = StyleSyncResolver::new(wb);
         for cell in sheet.cells.iter() {
             seen_coords.insert((cell.row, cell.column));
-            let resolved_style = resolve_model_style_to_workbook_xf(wb, sheet, cell.style);
+            let resolved_style = style_resolver.resolve(wb, sheet, cell.style);
             let existing = wb.get_cell(sheet_idx, cell.row, cell.column);
             let same = match &existing {
                 Some(prev) => {

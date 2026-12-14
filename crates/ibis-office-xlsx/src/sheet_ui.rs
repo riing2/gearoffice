@@ -993,33 +993,37 @@ impl SlideEditor {
                 .flex()
                 .flex_shrink_0()
                 .items_center()
-                .h(px(26.))
+                .h(px(24.))
                 .my(px(2.))
                 .mx(px(2.))
-                .px(px(12.))
-                .rounded(px(8.))
+                .px(px(11.))
+                .rounded(px(7.))
+                .border_1()
                 .map(|d| {
                     if grouped && !overlay {
-                        let d = d.bg(background).text_color(gear_tokens.text.primary);
+                        let d = d.bg(background).border_color(border).text_color(gear_tokens.text.primary);
                         match tab_fill {
-                            Some(fill) => d.child(div().absolute().left(px(8.)).right(px(8.)).bottom(px(1.)).h(px(3.)).rounded_full().bg(fill)),
+                            Some(fill) => d.child(div().absolute().left(px(8.)).right(px(8.)).bottom(px(1.)).h(px(2.5)).rounded_full().bg(fill)),
                             None => d,
                         }
                     } else if current || overlay {
-                        let bar = tab_fill.unwrap_or(green);
+                        // Active tab: thin green border + soft green tint, NO extra bottom underline!
+                        // Only show bottom bar if the worksheet has an explicit user-assigned tab color.
                         let d = d
                             .bg(active_capsule_bg)
-                            .border_1()
                             .border_color(if current { green } else { gear_tokens.borders.hairline })
                             .text_color(if current { green } else { muted });
                         let d = if current { d.font_weight(FontWeight::SEMIBOLD) } else { d };
-                        d.child(div().absolute().left(px(10.)).right(px(10.)).bottom(px(1.)).h(px(if tab_fill.is_some() { 3. } else if current { 2. } else { 0. })).rounded_full().bg(bar))
+                        match tab_fill {
+                            Some(fill) => d.child(div().absolute().left(px(10.)).right(px(10.)).bottom(px(1.)).h(px(2.5)).rounded_full().bg(fill)),
+                            None => d,
+                        }
                     } else if let Some(fill) = tab_fill {
-                        d.text_color(muted).hover(move |s| s.bg(hover)).child(
-                            div().absolute().left(px(10.)).right(px(10.)).bottom(px(1.)).h(px(3.)).rounded_full().bg(fill),
+                        d.border_color(gpui::transparent_black()).text_color(muted).hover(move |s| s.bg(hover)).child(
+                            div().absolute().left(px(10.)).right(px(10.)).bottom(px(1.)).h(px(2.5)).rounded_full().bg(fill),
                         )
                     } else {
-                        d.text_color(muted).hover(move |s| s.bg(hover))
+                        d.border_color(gpui::transparent_black()).text_color(muted).hover(move |s| s.bg(hover))
                     }
                 });
             if overlay {
@@ -1178,18 +1182,18 @@ impl SlideEditor {
         };
         h_flex()
             .id("sheet-tabs")
-            .w_full()
-            .h(px(30.))
-            .flex_shrink_0()
-            .text_sm()
-            .bg(theme.title_bar)
-            .border_t_1()
-            .border_color(border)
+            .h(px(28.))
+            .flex_1()
+            .min_w(px(150.))
+            .max_w(px(540.))
+            .items_center()
+            .text_xs()
+            .bg(gpui::transparent_black())
             // Where the window leaves the tab bar too little room (an iPhone's width with the right pane open: about 100 pt), the arrows are left out so that the
             // strip keeps some width and the + is not pushed under the pane (K0085). The room is the window's, not the strip's: it does not depend on this layout.
             .when(!narrow_bar, |d| d.child(left).child(right))
             .child(list)
-            .child(div().w(px(1.)).h_full().flex_shrink_0().bg(border))
+            .child(div().w(px(1.)).h(px(16.)).flex_shrink_0().bg(border))
             .child(
                 div()
                     .relative()

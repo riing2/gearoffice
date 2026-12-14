@@ -679,7 +679,8 @@ pub fn build_admin_template(
         // C. Đơn cá nhân (Đơn xin nghỉ phép / nghỉ việc / xác nhận / đề nghị — KHÔNG gắn số hiệu/CQNN/Nơi nhận!)
         DocType::PersonalApplication => {
             let low = fold_vietnamese(topic);
-            let title = if low.contains("nghi phep") {
+            let is_leave = low.contains("nghi phep");
+            let title = if is_leave {
                 "ĐƠN XIN NGHỈ PHÉP"
             } else if low.contains("nghi viec") {
                 "ĐƠN XIN NGHỈ VIỆC"
@@ -690,6 +691,106 @@ pub fn build_admin_template(
             } else {
                 "ĐƠN ĐỀ NGHỊ"
             };
+            let mut blocks = vec![
+                DocBlock::NationalHeader {
+                    parent_org: None,
+                    issuing_org: None,
+                    doc_number: None,
+                    dispatch_subject: None,
+                    motto_top: "CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM".into(),
+                    motto_bottom: "Độc lập - Tự do - Hạnh phúc".into(),
+                    date_location: None,
+                },
+                DocBlock::Heading {
+                    level: 1,
+                    text: title.into(),
+                    subtitle: None,
+                    align: Some(TextAlignSpec::Center),
+                },
+                DocBlock::FormField {
+                    label: "Kính gửi:".into(),
+                    value: if is_leave {
+                        "[Thủ trưởng cơ quan, đơn vị / Trưởng phòng Tổ chức - Hành chính]".into()
+                    } else {
+                        "[Tên lãnh đạo / Cơ quan / Phòng ban có thẩm quyền]".into()
+                    },
+                    bold_label: true,
+                    indent_cm: Some(1.0),
+                },
+                DocBlock::FormField {
+                    label: "Tôi tên là:".into(),
+                    value: "[Họ và tên]".into(),
+                    bold_label: false,
+                    indent_cm: None,
+                },
+                DocBlock::FormField {
+                    label: "Chức vụ, đơn vị công tác:".into(),
+                    value: "[Chức vụ, phòng/ban công tác]".into(),
+                    bold_label: false,
+                    indent_cm: None,
+                },
+            ];
+            if is_leave {
+                blocks.push(DocBlock::FormField {
+                    label: "Thời gian xin nghỉ phép:".into(),
+                    value: "Từ ngày [dd/mm/yyyy] đến hết ngày [dd/mm/yyyy] (tổng số [...] ngày làm việc).".into(),
+                    bold_label: false,
+                    indent_cm: None,
+                });
+                blocks.push(DocBlock::FormField {
+                    label: "Lý do xin nghỉ phép:".into(),
+                    value: "[Ghi rõ lý do xin nghỉ phép].".into(),
+                    bold_label: false,
+                    indent_cm: None,
+                });
+                blocks.push(DocBlock::FormField {
+                    label: "Nơi nghỉ phép và số điện thoại liên hệ:".into(),
+                    value: "[Địa chỉ nơi nghỉ, số điện thoại liên hệ].".into(),
+                    bold_label: false,
+                    indent_cm: None,
+                });
+                blocks.push(DocBlock::FormField {
+                    label: "Người được bàn giao công việc:".into(),
+                    value: "[Họ và tên, chức vụ người nhận bàn giao công việc].".into(),
+                    bold_label: false,
+                    indent_cm: None,
+                });
+                blocks.push(body_para("Tôi xin cam kết đã bàn giao đầy đủ công việc đang phụ trách và sẽ trở lại làm việc đúng thời hạn quy định."));
+                blocks.push(body_para("Kính mong Thủ trưởng cơ quan, đơn vị xem xét, chấp thuận. Tôi xin trân trọng cảm ơn!"));
+            } else {
+                blocks.push(DocBlock::FormField {
+                    label: "Số điện thoại liên hệ:".into(),
+                    value: "[Số điện thoại]".into(),
+                    bold_label: false,
+                    indent_cm: None,
+                });
+                blocks.push(body_para(format!("Nay tôi làm đơn này kính đề nghị Quý lãnh đạo xem xét giải quyết nội dung: {topic}.")));
+                blocks.push(body_para("Lý do / căn cứ đề nghị: [Ghi rõ lý do, thông tin cụ thể]."));
+                blocks.push(body_para("Kính mong Quý lãnh đạo xem xét, chấp thuận. Tôi xin trân trọng cảm ơn!"));
+            }
+            blocks.push(DocBlock::SignatureBlock {
+                signers: vec![
+                    SignerSpec {
+                        role: "Ý KIẾN CỦA LÃNH ĐẠO PHÊ DUYỆT".into(),
+                        subtitle: None,
+                        instruction: Some("(Ký, ghi rõ họ tên)".into()),
+                        date_location: None,
+                        name: None,
+                        sign_space_pt: Some(48.0),
+                    },
+                    SignerSpec {
+                        role: "NGƯỜI LÀM ĐƠN".into(),
+                        subtitle: None,
+                        instruction: Some("(Ký và ghi rõ họ tên)".into()),
+                        date_location: Some(profile.date_location_placeholder()),
+                        name: Some("[Họ và tên]".into()),
+                        sign_space_pt: Some(48.0),
+                    },
+                ],
+                layout: SignatureLayout::Columns,
+                recipients_title: None,
+                recipients: Vec::new(),
+            });
             StructuredDocument {
                 doc_type: DocType::PersonalApplication,
                 font_family: Some("Times New Roman".into()),
@@ -697,74 +798,7 @@ pub fn build_admin_template(
                 margins_mm: Some(nd30_margins()),
                 header: None,
                 footer: None,
-                blocks: vec![
-                    DocBlock::NationalHeader {
-                        parent_org: None,
-                        issuing_org: None,
-                        doc_number: None,
-                        dispatch_subject: None,
-                        motto_top: "CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM".into(),
-                        motto_bottom: "Độc lập - Tự do - Hạnh phúc".into(),
-                        date_location: None,
-                    },
-                    DocBlock::Heading {
-                        level: 1,
-                        text: title.into(),
-                        subtitle: None,
-                        align: Some(TextAlignSpec::Center),
-                    },
-                    DocBlock::FormField {
-                        label: "Kính gửi:".into(),
-                        value: "[Tên lãnh đạo / Cơ quan / Phòng ban có thẩm quyền]".into(),
-                        bold_label: true,
-                        indent_cm: Some(1.0),
-                    },
-                    DocBlock::FormField {
-                        label: "Tôi tên là:".into(),
-                        value: "[Họ và tên]".into(),
-                        bold_label: false,
-                        indent_cm: None,
-                    },
-                    DocBlock::FormField {
-                        label: "Chức vụ / Đơn vị công tác:".into(),
-                        value: "[Chức vụ, phòng/ban hoặc địa chỉ liên hệ]".into(),
-                        bold_label: false,
-                        indent_cm: None,
-                    },
-                    DocBlock::FormField {
-                        label: "Số điện thoại liên hệ:".into(),
-                        value: "[Số điện thoại]".into(),
-                        bold_label: false,
-                        indent_cm: None,
-                    },
-                    body_para(format!("Nay tôi làm đơn này kính đề nghị Quý lãnh đạo xem xét giải quyết nội dung: {topic}.")),
-                    body_para("Thời gian đề nghị: Từ ngày [dd/mm/yyyy] đến hết ngày [dd/mm/yyyy] (tổng số [...] ngày)."),
-                    body_para("Lý do: [Ghi rõ lý do cụ thể]. Trong thời gian vắng mặt, tôi đã bàn giao công việc cho [Họ và tên người nhận bàn giao] và cam kết trở lại làm việc đúng thời hạn."),
-                    body_para("Kính mong Quý lãnh đạo xem xét, chấp thuận. Tôi xin trân trọng cảm ơn!"),
-                    DocBlock::SignatureBlock {
-                        signers: vec![
-                            SignerSpec {
-                                role: "Ý KIẾN CỦA LÃNH ĐẠO PHÊ DUYỆT".into(),
-                                subtitle: None,
-                                instruction: Some("(Ký, ghi rõ họ tên)".into()),
-                                date_location: None,
-                                name: None,
-                                sign_space_pt: Some(48.0),
-                            },
-                            SignerSpec {
-                                role: "NGƯỜI LÀM ĐƠN".into(),
-                                subtitle: None,
-                                instruction: Some("(Ký và ghi rõ họ tên)".into()),
-                                date_location: Some(profile.date_location_placeholder()),
-                                name: Some("[Họ và tên]".into()),
-                                sign_space_pt: Some(48.0),
-                            },
-                        ],
-                        layout: SignatureLayout::Columns,
-                        recipients_title: None,
-                        recipients: Vec::new(),
-                    },
-                ],
+                blocks,
             }
         }
 

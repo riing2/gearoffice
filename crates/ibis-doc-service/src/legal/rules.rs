@@ -772,12 +772,49 @@ pub fn autofix_administrative_formatting(
     }
 
     if fix_font {
-        let mut fixed_paras = 0usize;
-        for p in body_paragraphs(flow) {
+        use ibis_doc_model::{Block, FlowAlign, LineHeight, ParaChange};
+        fn collect_paragraphs<'a>(blocks: &'a [Block], in_table: bool, out: &mut Vec<(&'a ibis_doc_model::FlowParagraph, bool)>) {
+            for b in blocks {
+                match b {
+                    Block::Paragraph(p) => out.push((p, in_table)),
+                    Block::Table(t) => {
+                        for row in &t.rows {
+                            for cell in &row.cells {
+                                collect_paragraphs(&cell.blocks, true, out);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let mut all_paras = Vec::new();
+        collect_paragraphs(&flow.body, false, &mut all_paras);
+
+        let mut fixed_font_paras = 0usize;
+        let mut fixed_size_paras = 0usize;
+        let mut fixed_layout_paras = 0usize;
+        let mut fixed_table_paras = 0usize;
+
+        for (p, in_table) in all_paras {
             let total_len: usize = p.runs.iter().map(|r| r.len()).sum();
             if total_len == 0 {
                 continue;
             }
+            let text_joined: String = p
+                .runs
+                .iter()
+                .filter_map(|r| match &r.kind {
+                    FlowRunKind::Text(t) => Some(t.as_str()),
+                    _ => None,
+                })
+                .collect();
+            let trimmed = text_joined.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let has_inline_media = p.runs.iter().any(|r| !matches!(r.kind, FlowRunKind::Text(_)));
+
+            // 1. Font family synchronization (both body AND tables — preserves all inline images/objects)
             let needs_font = p.runs.iter().any(|r| {
                 matches!(&r.kind, FlowRunKind::Text(t) if !t.trim().is_empty())
                     && !r
@@ -792,13 +829,149 @@ pub fn autofix_administrative_formatting(
                     to: FlowPos::new(p.id, total_len),
                     change: RunChange::AllFonts(rule_set.required_font_family.clone()),
                 });
-                fixed_paras += 1;
+                fixed_font_paras += 1;
+                if in_table {
+                    fixed_table_paras += 1;
+                }
+            }
+
+            if in_table || has_inline_media {
+                continue;
+            }
+
+            // 2. Administrative layout classification (preserves 100% of text, tables, images)
+            let up = trimmed.to_uppercase();
+            let is_national_motto = up.contains("CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM")
+                || trimmed.starts_with("Độc lập") && trimmed.contains("Hạnh phúc");
+            let is_doc_title = matches!(
+                up.as_str(),
+                "QUYẾT ĐỊNH"
+                    | "TỜ TRÌNH"
+                    | "BÁO CÁO"
+                    | "KẾ HOẠCH"
+                    | "THÔNG BÁO"
+                    | "BIÊN BẢN"
+                    | "GIẤY MỜI"
+                    | "GIẤY NGHỈ PHÉP"
+                    | "ĐƠN XIN NGHỈ PHÉP"
+                    | "ĐƠN ĐỀ NGHỊ"
+                    | "CHƯƠNG TRÌNH"
+                    | "PHƯƠNG ÁN"
+                    | "QUY CHẾ"
+                    | "QUY ĐỊNH"
+            );
+            let is_dateline = trimmed.contains(", ngày ")
+                && trimmed.contains(" tháng ")
+                && trimmed.contains(" năm ");
+
+            let cur_align = p.direct.align;
+            if is_national_motto || is_doc_title {
+                if cur_align != Some(FlowAlign::Center) {
+                    commands.push(FlowCommand::SetParagraphFormat {
+                        first: p.id,
+                        last: p.id,
+                        change: ParaChange::Alignment(FlowAlign::Center),
+                    });
+                    fixed_layout_paras += 1;
+                }
+                if p.direct.first_line != Some(0) {
+                    commands.push(FlowCommand::SetParagraphFormat {
+                        first: p.id,
+                        last: p.id,
+                        change: ParaChange::FirstLineIndent(0),
+                    });
+                }
+                commands.push(FlowCommand::SetRunFormat {
+                    from: FlowPos::new(p.id, 0),
+                    to: FlowPos::new(p.id, total_len),
+                    change: RunChange::Bold(true),
+                });
+            } else if is_dateline {
+                if cur_align != Some(FlowAlign::Right) {
+                    commands.push(FlowCommand::SetParagraphFormat {
+                        first: p.id,
+                        last: p.id,
+                        change: ParaChange::Alignment(FlowAlign::Right),
+                    });
+                    fixed_layout_paras += 1;
+                }
+                commands.push(FlowCommand::SetRunFormat {
+                    from: FlowPos::new(p.id, 0),
+                    to: FlowPos::new(p.id, total_len),
+                    change: RunChange::Italic(true),
+                });
+            } else if cur_align != Some(FlowAlign::Center)
+                && cur_align != Some(FlowAlign::Right)
+                && p.direct.num_id.is_none()
+            {
+                // Standard ND30 body paragraph: Justify, first-line indent 1.0 cm (360_000 EMU),
+                // spacing after 6pt (76_200 EMU), line spacing 1.15x, body font size 14pt if out of 13-14pt range
+                let mut layout_changed = false;
+                if cur_align != Some(FlowAlign::Justify) && trimmed.chars().count() >= 45 {
+                    commands.push(FlowCommand::SetParagraphFormat {
+                        first: p.id,
+                        last: p.id,
+                        change: ParaChange::Alignment(FlowAlign::Justify),
+                    });
+                    layout_changed = true;
+                }
+                if p.direct.first_line.unwrap_or(0) == 0 && trimmed.chars().count() >= 30 {
+                    commands.push(FlowCommand::SetParagraphFormat {
+                        first: p.id,
+                        last: p.id,
+                        change: ParaChange::FirstLineIndent(360_000), // 1.0 cm (NĐ30 Phụ lục I)
+                    });
+                    layout_changed = true;
+                }
+                if p.direct.after.unwrap_or(0) == 0 {
+                    commands.push(FlowCommand::SetParagraphFormat {
+                        first: p.id,
+                        last: p.id,
+                        change: ParaChange::SpaceAfter(76_200), // 6 pt
+                    });
+                    layout_changed = true;
+                }
+                if p.direct.line.is_none() {
+                    commands.push(FlowCommand::SetParagraphFormat {
+                        first: p.id,
+                        last: p.id,
+                        change: ParaChange::LineSpacing(LineHeight::Auto(276)), // 1.15x (276/240)
+                    });
+                    layout_changed = true;
+                }
+                if layout_changed {
+                    fixed_layout_paras += 1;
+                }
+                // Normalize out-of-range body font sizes (< 12pt or > 15pt) to 14pt (1400)
+                let size_out_of_range = p.runs.iter().any(|r| {
+                    matches!(&r.kind, FlowRunKind::Text(t) if !t.trim().is_empty())
+                        && r.style.size > 0
+                        && (r.style.size < 1200 || r.style.size > 1500)
+                });
+                if size_out_of_range {
+                    commands.push(FlowCommand::SetRunFormat {
+                        from: FlowPos::new(p.id, 0),
+                        to: FlowPos::new(p.id, total_len),
+                        change: RunChange::Size(1400),
+                    });
+                    fixed_size_paras += 1;
+                }
             }
         }
-        if fixed_paras > 0 {
+        if fixed_font_paras > 0 {
             applied_fixes.push(format!(
-                "Đồng bộ phông chữ {} cho {fixed_paras} đoạn văn bản (không thay đổi nội dung câu chữ)",
+                "Đồng bộ phông chữ {} cho {fixed_font_paras} đoạn văn bản (gồm {fixed_table_paras} đoạn trong bảng)",
                 rule_set.required_font_family
+            ));
+        }
+        if fixed_size_paras > 0 {
+            applied_fixes.push(format!(
+                "Chuẩn hóa cỡ chữ nội dung 14pt cho {fixed_size_paras} đoạn văn bản"
+            ));
+        }
+        if fixed_layout_paras > 0 {
+            applied_fixes.push(format!(
+                "Chuẩn hóa bố cục hành chính NĐ30 (căn đều, thụt đầu dòng 1 cm, giãn dòng 1.15, giãn đoạn 6pt, căn giữa tiêu đề/căn phải ngày tháng) cho {fixed_layout_paras} đoạn — giữ nguyên toàn bộ nội dung, bảng và ảnh"
             ));
         }
     }

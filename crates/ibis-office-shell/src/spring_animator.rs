@@ -60,9 +60,9 @@ impl SpringParams {
         Self::new(1.0, 210.0, 22.0, 0.001)
     }
 
-    /// Silky critically-damped 120fps mouse-wheel smooth scroll preset (stiffness=160, damping=25.5, mass=1, ζ≈1.01 — zero overshoot/bounceback).
+    /// Crisp critically-damped 60–120fps smooth scroll preset (stiffness=260, damping=32.5, mass=1, ζ≈1.01 — fast stop, gentle inertia, zero overshoot).
     pub const fn canvas_scroll() -> Self {
-        Self::new(1.0, 160.0, 25.5, 0.12)
+        Self::new(1.0, 260.0, 32.5, 0.25)
     }
 
     /// Elastic boundary rubber-band snap-back preset.
@@ -482,8 +482,18 @@ impl SmoothScrollState {
         }
         if !self.x.is_animating() {
             self.x.snap_to(cx.clamp(min_x, max_x));
+        } else if dx != 0.0
+            && (((self.x.target() - cx) * dx < 0.0) || (self.x.velocity() * dx < 0.0))
+        {
+            // Instant direction reversal: cancel opposite inertia immediately.
+            self.x.snap_to(cx.clamp(min_x, max_x));
         }
         if !self.y.is_animating() {
+            self.y.snap_to(cy.clamp(min_y, max_y));
+        } else if dy != 0.0
+            && (((self.y.target() - cy) * dy < 0.0) || (self.y.velocity() * dy < 0.0))
+        {
+            // Instant direction reversal: cancel opposite inertia immediately.
             self.y.snap_to(cy.clamp(min_y, max_y));
         }
         let target_x = (self.x.target() + dx).clamp(min_x, max_x);

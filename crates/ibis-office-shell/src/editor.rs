@@ -3973,8 +3973,24 @@ impl SlideEditor {
                             if dx != 0.0 || dy != 0.0 {
                                 let current = self.workspace_scroll.offset();
                                 if self.smooth_scroll.add_delta(current, point(px(dx), px(dy)), min_off, max_off) {
-                                    let entity = cx.entity_id();
-                                    window.on_next_frame(move |_, cx| cx.notify(entity));
+                                    // Immediate first-frame step so motion starts with 0ms frame lag.
+                                    if let Some((first_offset, still_animating)) = self.smooth_scroll.tick(min_off, max_off) {
+                                        self.workspace_scroll.set_offset(first_offset);
+                                        if still_animating {
+                                            let entity = cx.entity_id();
+                                            window.on_next_frame(move |window, cx| {
+                                                cx.notify(entity);
+                                                window.refresh();
+                                            });
+                                        }
+                                    } else {
+                                        let entity = cx.entity_id();
+                                        window.on_next_frame(move |window, cx| {
+                                            cx.notify(entity);
+                                            window.refresh();
+                                        });
+                                    }
+                                    cx.notify();
                                 }
                                 cx.stop_propagation();
                             }
