@@ -147,11 +147,43 @@ pub struct VersionedCellPatch {
     pub patch: CellPatch,
 }
 
+/// Versioned row height / visibility mutation (0-based row index).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RowLayoutPatch {
+    pub height_pt: Option<f64>,
+    pub hidden: Option<bool>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct VersionedRowPatch {
+    pub seq: u64,
+    pub patch: RowLayoutPatch,
+}
+
+/// Versioned column width / visibility mutation (0-based col index).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ColLayoutPatch {
+    pub width_chars: Option<f64>,
+    pub hidden: Option<bool>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct VersionedColPatch {
+    pub seq: u64,
+    pub patch: ColLayoutPatch,
+}
+
 /// Authoritative dirty change set for a single worksheet, ordered by `(row, col)`.
 #[derive(Clone, Debug, Default)]
 pub struct WorksheetChangeSet {
     /// Map `(row, col)` -> latest `VersionedCellPatch`.
     pub entries: BTreeMap<(u32, u32), VersionedCellPatch>,
+    /// Map `row_0based` -> latest `VersionedRowPatch` (height / hidden).
+    pub row_patches: BTreeMap<u32, VersionedRowPatch>,
+    /// Map `col_0based` -> latest `VersionedColPatch` (width / hidden).
+    pub col_patches: BTreeMap<u32, VersionedColPatch>,
+    /// Authoritative merge cells list override when user merged/unmerged ranges.
+    pub merges_override: Option<(u64, Vec<crate::metadata::MergeRange>)>,
 }
 
 impl WorksheetChangeSet {
@@ -176,12 +208,30 @@ impl WorksheetChangeSet {
         self.set_cell_versioned(next_seq, patch);
     }
 
+    pub fn set_row_layout_versioned(&mut self, seq: u64, row: u32, patch: RowLayoutPatch) {
+        self.row_patches.insert(row, VersionedRowPatch { seq, patch });
+    }
+
+    pub fn set_col_layout_versioned(&mut self, seq: u64, col: u32, patch: ColLayoutPatch) {
+        self.col_patches.insert(col, VersionedColPatch { seq, patch });
+    }
+
+    pub fn set_merges_override_versioned(&mut self, seq: u64, merges: Vec<crate::metadata::MergeRange>) {
+        self.merges_override = Some((seq, merges));
+    }
+
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
+            && self.row_patches.is_empty()
+            && self.col_patches.is_empty()
+            && self.merges_override.is_none()
     }
 
     pub fn len(&self) -> usize {
         self.entries.len()
+            + self.row_patches.len()
+            + self.col_patches.len()
+            + usize::from(self.merges_override.is_some())
     }
 
     pub fn get(&self, row: u32, col: u32) -> Option<&CellPatch> {
@@ -196,7 +246,29 @@ impl WorksheetChangeSet {
             .filter(|(_, v)| v.seq <= max_seq)
             .map(|(&k, v)| (k, v.clone()))
             .collect();
-        Self { entries }
+        let row_patches = self
+            .row_patches
+            .iter()
+            .filter(|(_, v)| v.seq <= max_seq)
+            .map(|(&k, v)| (k, v.clone()))
+            .collect();
+        let col_patches = self
+            .col_patches
+            .iter()
+            .filter(|(_, v)| v.seq <= max_seq)
+            .map(|(&k, v)| (k, v.clone()))
+            .collect();
+        let merges_override = self
+            .merges_override
+            .as_ref()
+            .filter(|(seq, _)| *seq <= max_seq)
+            .cloned();
+        Self {
+            entries,
+            row_patches,
+            col_patches,
+            merges_override,
+        }
     }
 
     /// **P0 Concurrent Save Fix**: Retires ONLY mutations that were actually included in the
@@ -204,10 +276,18 @@ impl WorksheetChangeSet {
     /// is preserved, and `self.is_empty()` remains `false` so the sheet stays Dirty!
     pub fn commit_saved_up_to(&mut self, saved_seq: u64) {
         self.entries.retain(|_, v| v.seq > saved_seq);
+        self.row_patches.retain(|_, v| v.seq > saved_seq);
+        self.col_patches.retain(|_, v| v.seq > saved_seq);
+        if self.merges_override.as_ref().is_some_and(|(seq, _)| *seq <= saved_seq) {
+            self.merges_override = None;
+        }
     }
 
     pub fn clear(&mut self) {
         self.entries.clear();
+        self.row_patches.clear();
+        self.col_patches.clear();
+        self.merges_override = None;
     }
 }
 

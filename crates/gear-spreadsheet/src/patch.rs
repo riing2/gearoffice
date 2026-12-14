@@ -69,21 +69,32 @@ fn prefixed(prefix: Option<&str>, local: &str) -> String {
     }
 }
 
+fn cell_patch_emits_xml(patch: &CellPatch) -> bool {
+    !matches!(patch.value, CellPatchValue::Clear) || patch.style_override.is_some_and(|s| s > 0)
+}
+
 fn write_patched_cell<W: Write + ?Sized>(
     out: &mut W,
     prefix: Option<&str>,
     patch: &CellPatch,
     preserved_style: Option<&str>,
 ) -> std::io::Result<()> {
-    if matches!(patch.value, CellPatchValue::Clear) {
-        return Ok(());
-    }
     let a1 = format_a1_ref(patch.row, patch.col);
     let c_tag = prefixed(prefix, "c");
     let v_tag = prefixed(prefix, "v");
     let f_tag = prefixed(prefix, "f");
     let is_tag = prefixed(prefix, "is");
     let t_tag = prefixed(prefix, "t");
+
+    if matches!(patch.value, CellPatchValue::Clear) {
+        // P0 Empty-Cell Formatting Fidelity: keep `<c r="B2" s="..."/>` when a non-default style is set!
+        if let Some(s) = patch.style_override
+            && s > 0
+        {
+            return write!(out, "<{c_tag} r=\"{a1}\" s=\"{s}\"/>");
+        }
+        return Ok(());
+    }
 
     let style_attr = if let Some(s) = patch.style_override {
         format!(" s=\"{s}\"")
@@ -184,19 +195,110 @@ fn write_new_row<W: Write + ?Sized>(
     prefix: Option<&str>,
     row_0: u32,
     patches: &BTreeMap<u32, CellPatch>,
+    row_layout: Option<&crate::changeset::RowLayoutPatch>,
 ) -> std::io::Result<()> {
-    if patches
-        .values()
-        .all(|p| matches!(p.value, CellPatchValue::Clear))
-    {
+    let has_emitted_cells = patches.values().any(cell_patch_emits_xml);
+    if !has_emitted_cells && row_layout.is_none() {
         return Ok(());
     }
     let row_tag = prefixed(prefix, "row");
-    write!(out, "<{row_tag} r=\"{}\">", row_0 + 1)?;
+    write!(out, "<{row_tag} r=\"{}\"", row_0 + 1)?;
+    if let Some(rl) = row_layout {
+        if let Some(ht) = rl.height_pt {
+            write!(out, " ht=\"{ht:.2}\" customHeight=\"1\"")?;
+        }
+        if rl.hidden == Some(true) {
+            write!(out, " hidden=\"1\"")?;
+        }
+    }
+    if !has_emitted_cells {
+        return write!(out, "/>");
+    }
+    write!(out, ">")?;
     for patch in patches.values() {
         write_patched_cell(out, prefix, patch, None)?;
     }
     write!(out, "</{row_tag}>")
+}
+
+fn write_patched_row_start<W: Write + ?Sized>(
+    out: &mut W,
+    raw: &[u8],
+    rl: &crate::changeset::RowLayoutPatch,
+) -> std::io::Result<()> {
+    let mut tag = String::from_utf8_lossy(raw).into_owned();
+    let is_self_closing = tag.ends_with("/>");
+    let strip_attr = |s: &mut String, name: &str| {
+        let pat = format!(" {name}=\"");
+        if let Some(pos) = s.find(&pat) {
+            let val_start = pos + pat.len();
+            if let Some(end_rel) = s[val_start..].find('"') {
+                s.replace_range(pos..val_start + end_rel + 1, "");
+            }
+        }
+    };
+    if rl.height_pt.is_some() {
+        strip_attr(&mut tag, "ht");
+        strip_attr(&mut tag, "customHeight");
+    }
+    if rl.hidden.is_some() {
+        strip_attr(&mut tag, "hidden");
+    }
+    let mut extra = String::new();
+    if let Some(ht) = rl.height_pt {
+        extra.push_str(&format!(" ht=\"{ht:.2}\" customHeight=\"1\""));
+    }
+    if rl.hidden == Some(true) {
+        extra.push_str(" hidden=\"1\"");
+    }
+    let insert_at = if is_self_closing {
+        tag.len().saturating_sub(2)
+    } else {
+        tag.len().saturating_sub(1)
+    };
+    tag.insert_str(insert_at, &extra);
+    out.write_all(tag.as_bytes())
+}
+
+fn write_col_patches_xml<W: Write + ?Sized>(
+    out: &mut W,
+    prefix: Option<&str>,
+    col_patches: &BTreeMap<u32, crate::changeset::VersionedColPatch>,
+) -> std::io::Result<()> {
+    let col_tag = prefixed(prefix, "col");
+    for (&col_0, vp) in col_patches {
+        let c1 = col_0 + 1;
+        write!(out, "<{col_tag} min=\"{c1}\" max=\"{c1}\"")?;
+        if let Some(w) = vp.patch.width_chars {
+            write!(out, " width=\"{w:.2}\" customWidth=\"1\"")?;
+        } else {
+            write!(out, " width=\"8.43\"")?;
+        }
+        if vp.patch.hidden == Some(true) {
+            write!(out, " hidden=\"1\"")?;
+        }
+        write!(out, "/>")?;
+    }
+    Ok(())
+}
+
+fn write_merge_cells_xml<W: Write + ?Sized>(
+    out: &mut W,
+    prefix: Option<&str>,
+    merges: &[crate::metadata::MergeRange],
+) -> std::io::Result<()> {
+    if merges.is_empty() {
+        return Ok(());
+    }
+    let mc_tag = prefixed(prefix, "mergeCells");
+    let m_tag = prefixed(prefix, "mergeCell");
+    write!(out, "<{mc_tag} count=\"{}\">", merges.len())?;
+    for m in merges {
+        let r1 = format_a1_ref(m.r0, m.c0);
+        let r2 = format_a1_ref(m.r1, m.c1);
+        write!(out, "<{m_tag} ref=\"{r1}:{r2}\"/>")?;
+    }
+    write!(out, "</{mc_tag}>")
 }
 
 /// Streams a worksheet XML from `input` to `output`, applying ONLY the dirty cell mutations in
@@ -222,13 +324,19 @@ pub fn patch_worksheet_xml_streaming<R: BufRead, W: Write + ?Sized>(
             .or_default()
             .insert(c, v.patch.clone());
     }
+    // Ensure rows that only have row height/hidden patches are also visited & emitted!
+    for &r in changes.row_patches.keys() {
+        pending_by_row.entry(r).or_default();
+    }
 
     let mut xml = XmlStreamReader::new(input);
     let mut sheet_prefix: Option<String> = None;
     let mut in_sheet_data = false;
+    let mut saw_cols = false;
     let mut cur_row: Option<u32> = None;
     let mut cur_row_patches: BTreeMap<u32, CellPatch> = BTreeMap::new();
     let mut skipping_cell_depth = 0usize;
+    let mut skipping_merges_depth = 0usize;
 
     loop {
         let event = xml.next_event()?;
@@ -245,10 +353,33 @@ pub fn patch_worksheet_xml_streaming<R: BufRead, W: Write + ?Sized>(
                     skipping_cell_depth += 1;
                     continue;
                 }
+                if skipping_merges_depth > 0 {
+                    skipping_merges_depth += 1;
+                    continue;
+                }
                 let is_sml = is_spreadsheetml_ns(namespace_uri.as_deref());
                 let local = local_name_str(qname);
-                if is_sml && local == "sheetData" {
+                if is_sml && local == "cols" {
+                    saw_cols = true;
                     sheet_prefix = tag_prefix_str(qname).map(str::to_string);
+                    output
+                        .write_all(raw)
+                        .map_err(|e| GearSpreadsheetError::SaveFailed(e.to_string()))?;
+                } else if is_sml && local == "mergeCells" && changes.merges_override.is_some() {
+                    skipping_merges_depth = 1;
+                    continue;
+                } else if is_sml && local == "sheetData" {
+                    sheet_prefix = tag_prefix_str(qname).map(str::to_string);
+                    if !saw_cols && !changes.col_patches.is_empty() {
+                        let cols_tag = prefixed(sheet_prefix.as_deref(), "cols");
+                        write!(output, "<{cols_tag}>")
+                            .map_err(|e| GearSpreadsheetError::SaveFailed(e.to_string()))?;
+                        write_col_patches_xml(output, sheet_prefix.as_deref(), &changes.col_patches)
+                            .map_err(|e| GearSpreadsheetError::SaveFailed(e.to_string()))?;
+                        write!(output, "</{cols_tag}>")
+                            .map_err(|e| GearSpreadsheetError::SaveFailed(e.to_string()))?;
+                        saw_cols = true;
+                    }
                     in_sheet_data = true;
                     output
                         .write_all(raw)
@@ -267,20 +398,26 @@ pub fn patch_worksheet_xml_streaming<R: BufRead, W: Write + ?Sized>(
                         .collect();
                     for rk in before_keys {
                         if let Some(rp) = pending_by_row.remove(&rk) {
-                            let inserted = rp.values().filter(|p| !matches!(p.value, CellPatchValue::Clear)).count();
-                            if inserted > 0 {
+                            let rl = changes.row_patches.get(&rk).map(|v| &v.patch);
+                            let inserted = rp.values().filter(|p| cell_patch_emits_xml(p)).count();
+                            if inserted > 0 || rl.is_some() {
                                 stats.rows_inserted += 1;
                                 stats.cells_inserted += inserted;
                             }
-                            write_new_row(output, sheet_prefix.as_deref(), rk, &rp)
+                            write_new_row(output, sheet_prefix.as_deref(), rk, &rp, rl)
                                 .map_err(|e| GearSpreadsheetError::SaveFailed(e.to_string()))?;
                         }
                     }
                     cur_row = Some(row_0);
                     cur_row_patches = pending_by_row.remove(&row_0).unwrap_or_default();
-                    output
-                        .write_all(raw)
-                        .map_err(|e| GearSpreadsheetError::SaveFailed(e.to_string()))?;
+                    if let Some(rl) = changes.row_patches.get(&row_0).map(|v| &v.patch) {
+                        write_patched_row_start(output, raw, rl)
+                            .map_err(|e| GearSpreadsheetError::SaveFailed(e.to_string()))?;
+                    } else {
+                        output
+                            .write_all(raw)
+                            .map_err(|e| GearSpreadsheetError::SaveFailed(e.to_string()))?;
+                    }
                 } else if is_sml && cur_row.is_some() && local == "c" {
                     let row_0 = cur_row.unwrap();
                     let col_0 = attrs
@@ -339,30 +476,47 @@ pub fn patch_worksheet_xml_streaming<R: BufRead, W: Write + ?Sized>(
                 ref attrs,
                 ref raw,
             } => {
-                if skipping_cell_depth > 0 {
+                if skipping_cell_depth > 0 || skipping_merges_depth > 0 {
                     continue;
                 }
                 let is_sml = is_spreadsheetml_ns(namespace_uri.as_deref());
                 let local = local_name_str(qname);
-                if is_sml && local == "sheetData" {
+                if is_sml && local == "mergeCells" && changes.merges_override.is_some() {
+                    continue;
+                } else if is_sml && local == "sheetData" {
                     sheet_prefix = tag_prefix_str(qname).map(str::to_string);
+                    if !saw_cols && !changes.col_patches.is_empty() {
+                        let cols_tag = prefixed(sheet_prefix.as_deref(), "cols");
+                        write!(output, "<{cols_tag}>")
+                            .map_err(|e| GearSpreadsheetError::SaveFailed(e.to_string()))?;
+                        write_col_patches_xml(output, sheet_prefix.as_deref(), &changes.col_patches)
+                            .map_err(|e| GearSpreadsheetError::SaveFailed(e.to_string()))?;
+                        write!(output, "</{cols_tag}>")
+                            .map_err(|e| GearSpreadsheetError::SaveFailed(e.to_string()))?;
+                        saw_cols = true;
+                    }
                     let sd_tag = prefixed(sheet_prefix.as_deref(), "sheetData");
                     write!(output, "<{sd_tag}>")
                         .map_err(|e| GearSpreadsheetError::SaveFailed(e.to_string()))?;
                     let rem_keys: Vec<u32> = pending_by_row.keys().copied().collect();
                     for rk in rem_keys {
                         if let Some(rp) = pending_by_row.remove(&rk) {
-                            let inserted = rp.values().filter(|p| !matches!(p.value, CellPatchValue::Clear)).count();
-                            if inserted > 0 {
+                            let rl = changes.row_patches.get(&rk).map(|v| &v.patch);
+                            let inserted = rp.values().filter(|p| cell_patch_emits_xml(p)).count();
+                            if inserted > 0 || rl.is_some() {
                                 stats.rows_inserted += 1;
                                 stats.cells_inserted += inserted;
                             }
-                            write_new_row(output, sheet_prefix.as_deref(), rk, &rp)
+                            write_new_row(output, sheet_prefix.as_deref(), rk, &rp, rl)
                                 .map_err(|e| GearSpreadsheetError::SaveFailed(e.to_string()))?;
                         }
                     }
                     write!(output, "</{sd_tag}>")
                         .map_err(|e| GearSpreadsheetError::SaveFailed(e.to_string()))?;
+                    if let Some((_, ref merges)) = changes.merges_override {
+                        write_merge_cells_xml(output, sheet_prefix.as_deref(), merges)
+                            .map_err(|e| GearSpreadsheetError::SaveFailed(e.to_string()))?;
+                    }
                 } else if is_sml && cur_row.is_some() && local == "c" {
                     let col_0 = attrs
                         .iter()
@@ -420,12 +574,24 @@ pub fn patch_worksheet_xml_streaming<R: BufRead, W: Write + ?Sized>(
                     skipping_cell_depth -= 1;
                     continue;
                 }
+                if skipping_merges_depth > 0 {
+                    skipping_merges_depth -= 1;
+                    continue;
+                }
                 let is_sml = is_spreadsheetml_ns(namespace_uri.as_deref());
                 let local = local_name_str(qname);
-                if is_sml && cur_row.is_some() && local == "row" {
+                if is_sml && local == "cols" {
+                    if !changes.col_patches.is_empty() {
+                        write_col_patches_xml(output, sheet_prefix.as_deref(), &changes.col_patches)
+                            .map_err(|e| GearSpreadsheetError::SaveFailed(e.to_string()))?;
+                    }
+                    output
+                        .write_all(raw)
+                        .map_err(|e| GearSpreadsheetError::SaveFailed(e.to_string()))?;
+                } else if is_sml && cur_row.is_some() && local == "row" {
                     // Flush remaining patched/inserted cells at end of this row.
                     for cp in cur_row_patches.values() {
-                        if !matches!(cp.value, CellPatchValue::Clear) {
+                        if cell_patch_emits_xml(cp) {
                             stats.cells_inserted += 1;
                         }
                         write_patched_cell(output, sheet_prefix.as_deref(), cp, None)
@@ -441,12 +607,13 @@ pub fn patch_worksheet_xml_streaming<R: BufRead, W: Write + ?Sized>(
                     let rem_keys: Vec<u32> = pending_by_row.keys().copied().collect();
                     for rk in rem_keys {
                         if let Some(rp) = pending_by_row.remove(&rk) {
-                            let inserted = rp.values().filter(|p| !matches!(p.value, CellPatchValue::Clear)).count();
-                            if inserted > 0 {
+                            let rl = changes.row_patches.get(&rk).map(|v| &v.patch);
+                            let inserted = rp.values().filter(|p| cell_patch_emits_xml(p)).count();
+                            if inserted > 0 || rl.is_some() {
                                 stats.rows_inserted += 1;
                                 stats.cells_inserted += inserted;
                             }
-                            write_new_row(output, sheet_prefix.as_deref(), rk, &rp)
+                            write_new_row(output, sheet_prefix.as_deref(), rk, &rp, rl)
                                 .map_err(|e| GearSpreadsheetError::SaveFailed(e.to_string()))?;
                         }
                     }
@@ -454,6 +621,10 @@ pub fn patch_worksheet_xml_streaming<R: BufRead, W: Write + ?Sized>(
                     output
                         .write_all(raw)
                         .map_err(|e| GearSpreadsheetError::SaveFailed(e.to_string()))?;
+                    if let Some((_, ref merges)) = changes.merges_override {
+                        write_merge_cells_xml(output, sheet_prefix.as_deref(), merges)
+                            .map_err(|e| GearSpreadsheetError::SaveFailed(e.to_string()))?;
+                    }
                 } else {
                     output
                         .write_all(raw)
@@ -462,7 +633,7 @@ pub fn patch_worksheet_xml_streaming<R: BufRead, W: Write + ?Sized>(
             }
 
             XmlEvent::Text { ref raw } | XmlEvent::CData { ref raw, .. } | XmlEvent::Raw(ref raw) => {
-                if skipping_cell_depth == 0 {
+                if skipping_cell_depth == 0 && skipping_merges_depth == 0 {
                     output
                         .write_all(raw)
                         .map_err(|e| GearSpreadsheetError::SaveFailed(e.to_string()))?;

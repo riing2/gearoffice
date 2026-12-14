@@ -260,6 +260,7 @@ impl OdfStyleSheet {
                     wrap_text: st.wrap_text,
                     indent: 0,
                     text_rotation: 0,
+                    shrink_to_fit: false,
                 }),
                 protection: None,
                 ..CellXf::default()

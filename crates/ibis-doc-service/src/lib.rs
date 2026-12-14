@@ -6,6 +6,7 @@
 //! the assistant (#231) are thin doors over it. No window, no GPUI: the model (`ibis-doc-model`), the readers and writers (`ibis-formats`) and the
 //! calculation (`ibis-calc`) only.
 
+pub mod admin_templates;
 pub mod agent;
 pub mod clock;
 pub mod gear_ai;

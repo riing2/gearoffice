@@ -242,6 +242,10 @@ pub struct AiPanel {
     pub pdf_former_names: String,
     /// GearAI PDF Intelligence: cached status summary of the currently open PDF index.
     pub pdf_index_status: Option<String>,
+    /// GearAI Writer Administrative Intelligence: persisted Agency Profile (Hồ sơ cơ quan).
+    pub writer_org_input: Entity<InputState>,
+    pub writer_location: String,
+    pub writer_formatting_mode: ibis_doc_service::admin_templates::FormattingMode,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -397,6 +401,27 @@ impl SlideEditor {
             }
         });
 
+        let saved_writer_org = crate::settings::get("writer_ai.issuing_org")
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| "ỦY BAN NHÂN DÂN XÃ GIAO THỦY".to_string());
+        let saved_writer_loc = crate::settings::get("writer_ai.location")
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| "Giao Thủy".to_string());
+        let saved_writer_mode = crate::settings::get("writer_ai.formatting_mode")
+            .map(|k| ibis_doc_service::admin_templates::FormattingMode::from_key(&k))
+            .unwrap_or(ibis_doc_service::admin_templates::FormattingMode::Nd30Strict);
+        let writer_org_input = cx.new(|cx| {
+            let mut st = InputState::new(window, cx).placeholder("VD: ỦY BAN NHÂN DÂN XÃ GIAO THỦY");
+            st.set_value(saved_writer_org.clone(), window, cx);
+            st
+        });
+        let sub_writer_org = cx.subscribe_in(&writer_org_input, window, |_this, input, event: &InputEvent, _, cx| {
+            if matches!(event, InputEvent::Change | InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                let val = input.read(cx).value().trim().to_string();
+                crate::settings::set("writer_ai.issuing_org", &val);
+            }
+        });
+
         let (initial_context, initial_label) = self.ai_context(window, cx);
         let saved_privacy = crate::settings::get(PRIVACY_MODE_SETTING_KEY)
             .map(|k| PrivacyMode::from_key(&k))
@@ -432,7 +457,10 @@ impl SlideEditor {
             pdf_aliases: saved_aliases,
             pdf_former_names: saved_former,
             pdf_index_status: None,
-            _subscriptions: vec![sub_chat, sub_key, sub_commune],
+            writer_org_input,
+            writer_location: saved_writer_loc,
+            writer_formatting_mode: saved_writer_mode,
+            _subscriptions: vec![sub_chat, sub_key, sub_commune, sub_writer_org],
         });
         self.sidebar_open = true;
         self.sidebar_width = self.sidebar_width.max(AI_PANE_WIDTH);
@@ -998,11 +1026,11 @@ impl SlideEditor {
         // Structured Document Generation protocol when drafting a new document on a blank Word doc.
         if kind == Kind::Document && base_context.trim().is_empty() {
             system_context.push_str(
-                "\n\n[Soạn thảo văn bản Word mới (tài liệu đang TRỐNG):\n\
-                 - Ưu tiên gọi công cụ `docx_create_structured_document` hoặc xuất JSON chuẩn trong khối ```gearoffice-document\\n{...}\\n``` với schema: {\"doc_type\": \"personal_application|administrative|official_dispatch|decision|report|plan|proposal|minutes|contract|general\", \"font_family\": \"Times New Roman\", \"font_size_pt\": 13.5, \"blocks\": [...]}.\n\
-                 - Các loại block hỗ trợ: `national_header`, `date_location`, `heading`, `paragraph` (runs: [{text, bold, italic, underline}]), `form_field` ({label, value}), `list` ({ordered, items}), `table` ({headers, rows, bordered}), `signature_block` ({layout: \"right|left|center|columns\", recipients_title, recipients, signers: [{date_location, role, subtitle, instruction, name}]}), `horizontal_rule`, `page_break`.\n\
-                 - TUYỆT ĐỐI KHÔNG dùng marker văn bản như `[SPLIT_SIGN]`, `[/SPLIT_SIGN]`, `[2col]`, `||`, `[CENTER]`, hoặc nhiều khoảng trắng để căn lề.\n\
-                 - KHÔNG lặp lại tiêu đề. KHÔNG tự bịa thông tin cá nhân chưa được người dùng cung cấp (họ tên, địa danh, CCCD, SĐT, email, công ty) — hãy dùng placeholder rõ ràng như `[Họ và tên]`, `[Địa danh]`, `[Tên công ty]`.]",
+                "\n\n[Soạn thảo văn bản Word mới (tài liệu đang TRỐNG — chuẩn Nghị định 30/2020/NĐ-CP):\n\
+                 - Ưu tiên gọi `docx_create_structured_document` hoặc xuất JSON chuẩn trong khối ```gearoffice-document\\n{...}\\n``` với schema: {\"doc_type\": \"official_dispatch|decision|decision_with_attachment|personal_application|leave_certificate|invitation|notice|proposal|report|plan|minutes|resolution|introduction_letter|power_of_attorney|appendix|contract|general\", \"font_family\": \"Times New Roman\", \"font_size_pt\": 14.0, \"blocks\": [...]}.\n\
+                 - Với Công văn (`official_dispatch`): TUYỆT ĐỐI KHÔNG tạo heading \"CÔNG VĂN\"; đặt trích yếu `V/v ...` vào `national_header.dispatch_subject` (cột trái dưới Số/ký hiệu).\n\
+                 - Các loại block hỗ trợ: `national_header` ({parent_org, issuing_org, doc_number, dispatch_subject, motto_top, motto_bottom, date_location}), `date_location`, `heading`, `paragraph`, `form_field`, `list`, `table`, `signature_block`, `horizontal_rule`, `page_break`.\n\
+                 - TUYỆT ĐỐI KHÔNG dùng `[SPLIT_SIGN]`, `[2col]`, `||`, `[CENTER]` hay khoảng trắng giả. KHÔNG tự bịa số văn bản, căn cứ pháp lý, tên người ký hay ký hiệu TM./KT./TL./TUQ.]",
             );
         }
 
@@ -3490,6 +3518,37 @@ impl SlideEditor {
         if self.kind() != Kind::Document {
             return;
         }
+        // Never mutate digitally signed Word documents (would invalidate existing digital signature!).
+        if self.has_digital_signature() {
+            if let Some(ai) = self.ai.as_mut() {
+                ai.messages.push(AiMessage {
+                    from_user: false,
+                    text: "Tài liệu Word hiện tại có **chữ ký số**. GearOffice không tự động sửa trực tiếp để tránh làm mất hiệu lực chữ ký số; hãy dùng **Lưu bản sao** trước khi chuẩn hóa thể thức.".into(),
+                    revealed_chars: usize::MAX,
+                    revealing: false,
+                    note: Some("Bảo vệ chữ ký số".into()),
+                    error: false,
+                    streaming: false,
+                    pending_command: None,
+                    edit_preview: None,
+                    executed_actions: Vec::new(),
+                    citations: Vec::new(),
+                    warnings: Vec::new(),
+                    can_undo_turn: false,
+                    undone: false,
+                    process_expanded: false,
+                    citations_expanded: false,
+                    total_duration_ms: 0,
+                    has_autofixable_legal: false,
+                    status_badge: Some("Đã chặn bảo vệ".into()),
+                    pdf_citations: Vec::new(),
+                    pdf_export_tsv: None,
+                });
+            }
+            self.ai_scroll_to_bottom(cx);
+            cx.notify();
+            return;
+        }
         let started = Instant::now();
         let expected_generation = self.closed;
         let (doc_ctx, _, _) = self.ai_capture_document_context("sửa thể thức pháp lý", window, cx);
@@ -3758,6 +3817,179 @@ impl SlideEditor {
     /// - Spreadsheet (.xlsx) -> **GearAI Spreadsheet Intelligence**
     /// - Presentation (.pptx) -> **GearOffice AI** (unchanged legacy)
     /// - PDF (.pdf) -> Manual PDF Editor info card (AI disabled on PDF in this phase)
+    /// Generates a native NĐ30/2020 Vietnamese administrative or personal DOCX template locally
+    /// in ONE atomic Undo gesture with Before/After Edit Preview (never mutates signed files!).
+    pub(crate) fn ai_writer_create_template(
+        &mut self,
+        doc_type: ibis_doc_service::structured_doc::DocType,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.kind() != Kind::Document {
+            return;
+        }
+        if self.has_digital_signature() {
+            if let Some(ai) = self.ai.as_mut() {
+                ai.messages.push(AiMessage {
+                    from_user: false,
+                    text: "Tài liệu đang mở có **chữ ký số** — không ghi đè trực tiếp để bảo vệ hiệu lực chữ ký. Hãy mở tài liệu Word mới để tạo mẫu.".into(),
+                    revealed_chars: usize::MAX,
+                    revealing: false,
+                    note: Some("Bảo vệ chữ ký số".into()),
+                    error: false,
+                    streaming: false,
+                    pending_command: None,
+                    edit_preview: None,
+                    executed_actions: Vec::new(),
+                    citations: Vec::new(),
+                    warnings: Vec::new(),
+                    can_undo_turn: false,
+                    undone: false,
+                    process_expanded: false,
+                    citations_expanded: false,
+                    total_duration_ms: 0,
+                    has_autofixable_legal: false,
+                    status_badge: Some("Đã chặn bảo vệ".into()),
+                    pdf_citations: Vec::new(),
+                    pdf_export_tsv: None,
+                });
+            }
+            self.ai_scroll_to_bottom(cx);
+            cx.notify();
+            return;
+        }
+        let started = Instant::now();
+        let (org_name, location, mode) = self
+            .ai
+            .as_ref()
+            .map(|ai| {
+                (
+                    ai.writer_org_input.read(cx).value().trim().to_string(),
+                    ai.writer_location.clone(),
+                    ai.writer_formatting_mode,
+                )
+            })
+            .unwrap_or_else(|| {
+                (
+                    "ỦY BAN NHÂN DÂN XÃ GIAO THỦY".to_string(),
+                    "Giao Thủy".to_string(),
+                    ibis_doc_service::admin_templates::FormattingMode::Nd30Strict,
+                )
+            });
+        let mut profile = ibis_doc_service::admin_templates::AgencyProfile::commune_preset(
+            if org_name.is_empty() { "[TÊN CƠ QUAN BAN HÀNH]" } else { &org_name },
+            &location,
+        );
+        profile.formatting_mode = mode;
+
+        let spec = ibis_doc_service::admin_templates::build_admin_template(doc_type, &profile, None);
+        let Some(before_flow_arc) = self.presentation().flow.clone() else {
+            return;
+        };
+        let keep_first_para_id = before_flow_arc.body.iter().find_map(|b| match b {
+            ibis_doc_model::Block::Paragraph(p) => Some(p.id),
+            _ => None,
+        });
+        let mut next_id = before_flow_arc.new_id();
+        let mut built = ibis_doc_service::structured_doc::build_flow_document_blocks(
+            &spec,
+            &before_flow_arc.page,
+            &before_flow_arc.styles,
+            &mut next_id,
+        );
+        if let Some(keep_id) = keep_first_para_id
+            && let Some(ibis_doc_model::Block::Paragraph(first_p)) =
+                built.blocks.iter_mut().find(|b| matches!(b, ibis_doc_model::Block::Paragraph(_)))
+        {
+            first_p.id = keep_id;
+        }
+        let old_count = before_flow_arc.body.len();
+        let mut cmds: Vec<ibis_doc_model::Command> = Vec::new();
+        if let Some(ps) = built.page_setup {
+            cmds.push(ibis_doc_model::Command::Flow(ibis_doc_model::FlowCommand::SetPage { page: ps }));
+        }
+        cmds.push(ibis_doc_model::Command::Flow(
+            ibis_doc_model::FlowCommand::ReplaceBlockRange {
+                container: ibis_doc_model::Container::Body,
+                index: 0,
+                remove: old_count,
+                blocks: built.blocks,
+            },
+        ));
+        let mark = self.document.begin_gesture();
+        let _ = self.document.execute(cmds);
+        self.document.commit_gesture(mark);
+        let after_flow_arc = self
+            .presentation()
+            .flow
+            .clone()
+            .unwrap_or_else(|| std::sync::Arc::clone(&before_flow_arc));
+        with_format!(self, view_from_model(self));
+        let elapsed_ms = started.elapsed().as_millis() as u64;
+
+        let meta = ibis_doc_service::admin_templates::template_registry()
+            .iter()
+            .find(|m| m.doc_type == doc_type);
+        let label_vi = meta.map_or("Văn bản hành chính", |m| m.label_vi);
+        let sample_ref = meta.map_or("Nghị định 30/2020/NĐ-CP", |m| m.legal_sample_ref);
+
+        if let Some(ai) = self.ai.as_mut() {
+            ai.messages.push(AiMessage {
+                from_user: false,
+                text: format!(
+                    "Đã khởi tạo mẫu **{label_vi}** trực tiếp vào tài liệu Word ({}).\n\n\
+                     - **Cơ sở thể thức:** {sample_ref}\n\
+                     - **Chế độ:** {}\n\
+                     - **Khổ trang & phông:** A4 (210×297 mm), lề 20/20/30/20 mm, Times New Roman Unicode\n\
+                     - Các vị trí `[...]` được để trống có chủ đích để bạn điền thông tin thực tế (không tự bịa số văn bản, căn cứ hay người ký).\n\
+                     - Bạn có thể nhấn **Chưa sửa / Đã sửa** hoặc **Hoàn tác** ngay bên dưới.",
+                    if org_name.is_empty() { "Mẫu chuẩn" } else { &org_name },
+                    mode.label_vi()
+                ),
+                revealed_chars: usize::MAX,
+                revealing: false,
+                note: Some(format!("Tạo cục bộ · {sample_ref}")),
+                error: false,
+                streaming: false,
+                pending_command: None,
+                edit_preview: Some(AiEditPreview {
+                    before_flow: before_flow_arc,
+                    after_flow: after_flow_arc,
+                    showing_after: true,
+                }),
+                executed_actions: Vec::new(),
+                citations: Vec::new(),
+                warnings: Vec::new(),
+                can_undo_turn: self.document.can_undo(),
+                undone: false,
+                process_expanded: false,
+                citations_expanded: false,
+                total_duration_ms: elapsed_ms,
+                has_autofixable_legal: false,
+                status_badge: Some("Hoàn thành · Cục bộ".into()),
+                pdf_citations: Vec::new(),
+                pdf_export_tsv: None,
+            });
+        }
+        self.ai_scroll_to_bottom(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn ai_writer_toggle_formatting_mode(&mut self, cx: &mut Context<Self>) {
+        if let Some(ai) = self.ai.as_mut() {
+            ai.writer_formatting_mode = match ai.writer_formatting_mode {
+                ibis_doc_service::admin_templates::FormattingMode::Nd30Strict => {
+                    ibis_doc_service::admin_templates::FormattingMode::AgencyTemplate
+                }
+                ibis_doc_service::admin_templates::FormattingMode::AgencyTemplate => {
+                    ibis_doc_service::admin_templates::FormattingMode::Nd30Strict
+                }
+            };
+            crate::settings::set("writer_ai.formatting_mode", ai.writer_formatting_mode.as_key());
+        }
+        cx.notify();
+    }
+
     /// Runs the on-device GearAI PDF Intelligence engine (indexed text, tables, appendices,
     /// administrative jurisdiction disambiguation, clickable `[Trang N]` citations, zero network calls).
     pub(crate) fn ai_pdf_run_query(
@@ -5609,6 +5841,94 @@ fn chat_body(ai: &AiPanel, kind: Kind, tier: &str, _plan: Option<&str>, _server_
         );
     } else {
         body = body.child(tier_segmented_pill(tier, ai.preferred_mode.as_deref(), &tokens, cx));
+        if kind == Kind::Document {
+            let mode_label = ai.writer_formatting_mode.label_vi();
+            let is_nd30 = ai.writer_formatting_mode == ibis_doc_service::admin_templates::FormattingMode::Nd30Strict;
+            let tpl_specs: [(ibis_doc_service::structured_doc::DocType, &'static str, &'static str); 4] = [
+                (ibis_doc_service::structured_doc::DocType::OfficialDispatch, "description", "Công văn"),
+                (ibis_doc_service::structured_doc::DocType::Decision, "notes", "Quyết định"),
+                (ibis_doc_service::structured_doc::DocType::PersonalApplication, "bookmark", "Đơn nghỉ phép"),
+                (ibis_doc_service::structured_doc::DocType::Invitation, "checklist", "Giấy mời"),
+            ];
+            let mut tpl_row = h_flex().w_full().flex_wrap().gap(px(5.));
+            for (dt, ic, lbl) in tpl_specs {
+                tpl_row = tpl_row.child(glass_action_chip(
+                    SharedString::from(format!("writer-tpl-{}", dt.as_str())),
+                    ic,
+                    lbl,
+                    is_dark,
+                    cx.listener(move |this, _, window, cx| {
+                        this.ai_writer_create_template(dt, window, cx);
+                    }),
+                ));
+            }
+            tpl_row = tpl_row
+                .child(glass_action_chip(
+                    SharedString::new_static("writer-nd30-review"),
+                    "checklist",
+                    "Rà soát NĐ30",
+                    is_dark,
+                    cx.listener(|this, _, window, cx| this.ai_run_local_legal_review(window, cx)),
+                ))
+                .child(glass_action_chip(
+                    SharedString::new_static("writer-nd30-autofix"),
+                    "auto_fix_high",
+                    "Chuẩn hóa NĐ30",
+                    is_dark,
+                    cx.listener(|this, _, window, cx| this.ai_run_local_legal_autofix(usize::MAX, window, cx)),
+                ));
+
+            body = body.child(
+                glass_card(&tokens)
+                    .gap(px(7.))
+                    .p(px(10.))
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(6.))
+                            .child(
+                                div()
+                                    .text_size(px(10.5))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(tokens.text.secondary)
+                                    .child("Hồ sơ cơ quan & Mẫu hành chính"),
+                            )
+                            .child(
+                                div()
+                                    .id("writer-formatting-mode-toggle")
+                                    .px(px(7.))
+                                    .py(px(2.))
+                                    .rounded_full()
+                                    .cursor_pointer()
+                                    .bg(if is_nd30 { gpui::rgba(0x2563EB_22) } else { gpui::rgba(0x059669_22) })
+                                    .text_size(px(9.5))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(if is_nd30 { gpui::rgb(0x2563EB) } else { gpui::rgb(0x059669) })
+                                    .hover(|s| s.opacity(0.84))
+                                    .on_click(cx.listener(|this, _, _, cx| this.ai_writer_toggle_formatting_mode(cx)))
+                                    .child(SharedString::new_static(mode_label)),
+                            ),
+                    )
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(
+                                div()
+                                    .text_size(px(10.5))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(tokens.text.secondary)
+                                    .whitespace_nowrap()
+                                    .child("Cơ quan:"),
+                            )
+                            .child(div().flex_1().min_w_0().child(Input::new(&ai.writer_org_input).small())),
+                    )
+                    .child(tpl_row),
+            );
+        }
     }
 
     if ai.messages.is_empty() {

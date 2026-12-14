@@ -211,7 +211,7 @@ pub fn compose_writer_system_prompt(
             WriterPromptPack::Core => {}
             WriterPromptPack::DocumentCreation => {
                 module_rules.push(
-                    "[Soạn thảo mới] Dùng `docx_create_structured_document` (hoặc khối ```gearoffice-document``` JSON hợp lệ) với cấu trúc ngữ nghĩa rõ ràng (`national_header`, `date_location`, `heading`, `paragraph`, `form_field`, `list`, `table`, `signature_block`, `page_break`). TUYỆT ĐỐI KHÔNG dùng marker `[SPLIT_SIGN]`, `[/SPLIT_SIGN]`, `[2col]`, `||` hay nhiều khoảng trắng để căn lề. Không lặp tiêu đề. Không bắt buộc quốc hiệu/tiêu ngữ cho mọi loại văn bản.",
+                    "[Soạn thảo mới] Dùng `docx_create_structured_document` (hoặc khối ```gearoffice-document``` JSON hợp lệ) với `doc_type` chính xác (`official_dispatch`, `decision`, `decision_with_attachment`, `personal_application`, `leave_certificate`, `invitation`, `notice`, `proposal`, `report`, `plan`, `minutes`, `resolution`, `introduction_letter`, `power_of_attorney`, `appendix`, `contract`, `general`) và các block ngữ nghĩa (`national_header`, `date_location`, `heading`, `paragraph`, `form_field`, `list`, `table`, `signature_block`, `horizontal_rule`, `page_break`). TUYỆT ĐỐI KHÔNG dùng marker `[SPLIT_SIGN]`, `[2col]`, `[CENTER]`, `||` hay nhiều khoảng trắng để căn lề. Không lặp tiêu đề.",
                 );
             }
             WriterPromptPack::DocumentEditing => {
@@ -231,7 +231,12 @@ pub fn compose_writer_system_prompt(
             }
             WriterPromptPack::AdministrativeWriting => {
                 module_rules.push(
-                    "[Văn bản hành chính Việt Nam] Áp dụng đúng cấu trúc thể thức (Nghị định 30/2020/NĐ-CP khi là văn bản hành chính nhà nước: cơ quan ban hành, số ký hiệu, quốc hiệu tiêu ngữ, địa danh ngày tháng, tên loại và trích yếu, nội dung, nơi nhận, khối chữ ký nhiều cột đúng quan hệ). Không áp dụng máy móc thể thức cơ quan nhà nước cho đơn cá nhân thông thường.",
+                    "[Văn bản hành chính Việt Nam — Nghị định 30/2020/NĐ-CP]\n\
+                     - CÔNG VĂN (`official_dispatch`, Mẫu 1.5): TUYỆT ĐỐI KHÔNG tạo heading \"CÔNG VĂN\" giữa trang; đặt trích yếu `V/v ...` vào trường `dispatch_subject` của `national_header` (nằm dưới Số/ký hiệu ở cột trái), `Kính gửi:` là `form_field` toàn chiều rộng ngay dưới khối đầu trang.\n\
+                     - QUYẾT ĐỊNH (`decision` Mẫu 1.2 / `decision_with_attachment` Mẫu 1.3): tiêu đề `QUYẾT ĐỊNH` + trích yếu căn giữa, gạch ngang ngắn, dòng thẩm quyền ban hành in hoa đậm căn giữa, mỗi `Căn cứ ...;` là một đoạn nghiêng riêng, dòng `QUYẾT ĐỊNH:` căn giữa đậm, các `Điều 1.`, `Điều 2.` in đậm nhãn điều.\n\
+                     - ĐƠN CÁ NHÂN (`personal_application`): KHÔNG tự thêm số hiệu, cơ quan ban hành hay `Nơi nhận:` của CQNN; phân biệt rạch ròi với GIẤY NGHỈ PHÉP cơ quan cấp (`leave_certificate`, Mẫu 1.10).\n\
+                     - Ngày dưới 10 và tháng 1, 2 phải có số 0 ở đầu (`ngày 05 tháng 02`); KHÔNG tự bịa số văn bản, căn cứ pháp lý, tên người ký hay ký hiệu `TM.`, `KT.`, `TL.`, `TUQ.` khi chưa được xác nhận.\n\
+                     - Khi người dùng chỉ yêu cầu CHUẨN HÓA / ĐỊNH DẠNG văn bản có sẵn: giữ nguyên 100% câu chữ, số liệu, ngày tháng, tên người, căn cứ pháp lý, bảng và ảnh — KHÔNG viết lại nội dung.",
                 );
             }
             WriterPromptPack::LegalIntelligence => {

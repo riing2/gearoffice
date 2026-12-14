@@ -502,6 +502,82 @@ pub fn review_flow_document(
                 auto_fix_supported: false,
             });
         }
+        // NĐ30/2020 Phụ lục I: Ngày < 10 và tháng 1, 2 phải có số 0 ở đầu.
+        if crate::admin_templates::has_unpadded_vn_date(&full_text) {
+            findings.push(ReviewFinding {
+                rule_id: "ND30-DATE-ZERO-PAD".into(),
+                rule_source: "Nghị định 30/2020/NĐ-CP (Phụ lục I — Mục 3 Phần I)".into(),
+                severity: FindingSeverity::Warning,
+                category: "Ngày, tháng ban hành".into(),
+                message: "Ngày dưới 10 hoặc tháng 1, 2 chưa có số 0 ở đầu (ví dụ: phải ghi \"ngày 05 tháng 02\").".into(),
+                expected: "ngày 01..09; tháng 01, 02".into(),
+                actual: "Thiếu số 0 ở đầu ngày/tháng".into(),
+                location: "Địa danh và ngày, tháng, năm".into(),
+                auto_fix_supported: false,
+            });
+        }
+        // NĐ30/2020 Mẫu 1.5 (Công văn): KHÔNG được có tiêu đề "CÔNG VĂN" giữa trang và KHÔNG để "V/v..." làm đoạn/heading toàn trang!
+        let top_level_paras: Vec<String> = flow
+            .body
+            .iter()
+            .filter_map(|b| match b {
+                Block::Paragraph(p) => Some(p.text().trim().to_string()),
+                _ => None,
+            })
+            .filter(|s| !s.is_empty())
+            .collect();
+        if top_level_paras
+            .iter()
+            .take(5)
+            .any(|t| fold_vietnamese(t).trim() == "cong van")
+        {
+            findings.push(ReviewFinding {
+                rule_id: "ND30-DISPATCH-NO-HEADING".into(),
+                rule_source: "Nghị định 30/2020/NĐ-CP (Phụ lục III — Mẫu 1.5 Công văn)".into(),
+                severity: FindingSeverity::Error,
+                category: "Thể thức Công văn".into(),
+                message: "Công văn hành chính KHÔNG ghi tiêu đề \"CÔNG VĂN\" giữa trang.".into(),
+                expected: "Không có tiêu đề \"CÔNG VĂN\"; trích yếu V/v nằm dưới Số/ký hiệu ở cột trái".into(),
+                actual: "Xuất hiện tiêu đề \"CÔNG VĂN\" giữa trang".into(),
+                location: "Phần đầu văn bản".into(),
+                auto_fix_supported: false,
+            });
+        }
+        if top_level_paras.iter().take(4).any(|t| {
+            let low = t.to_lowercase();
+            low.starts_with("v/v ") || low.starts_with("v/v:")
+        }) {
+            findings.push(ReviewFinding {
+                rule_id: "ND30-DISPATCH-SUBJECT-LEFT-COL".into(),
+                rule_source: "Nghị định 30/2020/NĐ-CP (Phụ lục III — Mẫu 1.5 Công văn)".into(),
+                severity: FindingSeverity::Error,
+                category: "Thể thức Công văn".into(),
+                message: "Trích yếu công văn \"V/v...\" đang đặt thành đoạn toàn trang thay vì nằm dưới Số/ký hiệu trong cột trái khối đầu trang.".into(),
+                expected: "Trích yếu \"V/v...\" đặt trong cột trái khối đầu trang (12–13 pt, chữ đứng, căn giữa cột, cách Số 6 pt)".into(),
+                actual: "Đoạn/Heading toàn trang ngoài bảng đầu trang".into(),
+                location: "Phần đầu văn bản".into(),
+                auto_fix_supported: false,
+            });
+        }
+    }
+
+    // 3b. Leaked internal control markers check (applies to ALL categories).
+    let leaked_markers = crate::structured_doc::find_leaked_control_markers(&full_text);
+    if !leaked_markers.is_empty() {
+        findings.push(ReviewFinding {
+            rule_id: "GEAR-NO-MARKERS".into(),
+            rule_source: "GearOffice Document Quality Gate".into(),
+            severity: FindingSeverity::Error,
+            category: "Định dạng kỹ thuật".into(),
+            message: format!(
+                "Phát hiện thẻ định dạng nội bộ bị lọt vào văn bản ({}). Cần dựng bằng bảng/paragraph thực.",
+                leaked_markers.join(", ")
+            ),
+            expected: "Không có marker nội bộ trong văn bản cuối".into(),
+            actual: leaked_markers.join(", "),
+            location: "Toàn văn".into(),
+            auto_fix_supported: false,
+        });
     }
 
     // 4. Unfilled Placeholders Check (all document categories).

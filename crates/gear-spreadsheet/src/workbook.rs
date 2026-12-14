@@ -539,13 +539,40 @@ pub fn stream_worksheet_from_reader_with_layout<R: BufRead>(
                 }
                 "c" if in_row => {
                     let mut parsed_col = None;
+                    let mut parsed_row = cur_row_num;
+                    let mut parsed_style = 0u32;
                     for i in 0..scratch.attr_count() {
-                        if scratch.attr_name(i) == "r" {
-                            parsed_col = Some(parse_a1_ref(scratch.attr_raw_value(i)).1);
-                            break;
+                        match scratch.attr_name(i) {
+                            "r" => {
+                                let (rr, cc) = parse_a1_ref(scratch.attr_raw_value(i));
+                                parsed_row = rr;
+                                parsed_col = Some(cc);
+                            }
+                            "s" => {
+                                parsed_style = scratch.attr_raw_value(i).parse::<u32>().unwrap_or(0);
+                            }
+                            _ => {}
                         }
                     }
-                    fallback_col = parsed_col.unwrap_or(fallback_col) + 1;
+                    let col_val = parsed_col.unwrap_or(fallback_col);
+                    fallback_col = col_val + 1;
+                    // Preserve formatted empty cells (`<c r="B2" s="2"/>`) so fill/border/numFmt
+                    // on empty cells survive open -> edit -> save -> reopen!
+                    if parsed_style > 0 {
+                        if chunk_first_row == u32::MAX {
+                            chunk_first_row = parsed_row;
+                        }
+                        chunk_last_row = parsed_row;
+                        chunk_cells.push(StreamedCell {
+                            row: parsed_row,
+                            col: col_val,
+                            raw_value: String::new(),
+                            typed: CellValue::Blank,
+                            formula: None,
+                            is_string: false,
+                            style_idx: parsed_style,
+                        });
+                    }
                 }
                 "pane" => {
                     let mut frozen = false;
@@ -2051,6 +2078,93 @@ impl GearWorkbook {
         Ok(true)
     }
 
+    /// Mutably accesses the append-only [`StyleRegistry`] (loading it lazily if needed)
+    /// so new fonts, fills, borders, number formats, and `cellXfs` can be interned without
+    /// renumbering any existing index.
+    pub fn with_styles_mut<F, R>(&self, f: F) -> R
+    where
+        F: FnOnce(&mut StyleRegistry) -> R,
+    {
+        let _ = self.styles();
+        let mut guard = self.styles.lock().unwrap();
+        let arc_reg = guard.get_or_insert_with(|| Arc::new(StyleRegistry::new()));
+        let reg = Arc::make_mut(arc_reg);
+        f(reg)
+    }
+
+    pub fn styles_dirty(&self) -> bool {
+        self.styles
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|s| s.is_dirty())
+    }
+
+    /// Records a versioned row height/hidden patch in the worksheet changeset and updates in-memory layout.
+    pub fn set_row_layout_patch(
+        &self,
+        sheet_index: usize,
+        row: u32,
+        patch: crate::changeset::RowLayoutPatch,
+    ) -> Result<(), GearSpreadsheetError> {
+        let seq = self.change_seq.fetch_add(1, Ordering::AcqRel) + 1;
+        let mut slots = self.slots.write().unwrap();
+        let slot = slots
+            .get_mut(sheet_index)
+            .ok_or(GearSpreadsheetError::SheetOutOfRange(sheet_index))?;
+        let entry = slot.layout_meta.rows.entry(row).or_default();
+        if let Some(h) = patch.height_pt {
+            entry.height_pt = Some(h);
+        }
+        if let Some(hid) = patch.hidden {
+            entry.hidden = hid;
+        }
+        slot.change_set.set_row_layout_versioned(seq, row, patch);
+        slot.is_dirty = true;
+        Ok(())
+    }
+
+    /// Records a versioned column width/hidden patch in the worksheet changeset and updates in-memory layout.
+    pub fn set_col_layout_patch(
+        &self,
+        sheet_index: usize,
+        col: u32,
+        patch: crate::changeset::ColLayoutPatch,
+    ) -> Result<(), GearSpreadsheetError> {
+        let seq = self.change_seq.fetch_add(1, Ordering::AcqRel) + 1;
+        let mut slots = self.slots.write().unwrap();
+        let slot = slots
+            .get_mut(sheet_index)
+            .ok_or(GearSpreadsheetError::SheetOutOfRange(sheet_index))?;
+        let entry = slot.layout_meta.cols.entry(col).or_default();
+        if let Some(w) = patch.width_chars {
+            entry.width_chars = Some(w);
+        }
+        if let Some(hid) = patch.hidden {
+            entry.hidden = hid;
+        }
+        slot.change_set.set_col_layout_versioned(seq, col, patch);
+        slot.is_dirty = true;
+        Ok(())
+    }
+
+    /// Records an authoritative merged-ranges override in the worksheet changeset and updates in-memory layout.
+    pub fn set_merges_override(
+        &self,
+        sheet_index: usize,
+        merges: Vec<MergeRange>,
+    ) -> Result<(), GearSpreadsheetError> {
+        let seq = self.change_seq.fetch_add(1, Ordering::AcqRel) + 1;
+        let mut slots = self.slots.write().unwrap();
+        let slot = slots
+            .get_mut(sheet_index)
+            .ok_or(GearSpreadsheetError::SheetOutOfRange(sheet_index))?;
+        slot.layout_meta.merges = merges.clone();
+        slot.change_set.set_merges_override_versioned(seq, merges);
+        slot.is_dirty = true;
+        Ok(())
+    }
+
     /// True Streaming Lossless Save (infers `SaveMode::InPlace` when `output_path == source_path`,
     /// or `SaveMode::ExportCopy` otherwise).
     pub fn save_lossless(&self, output_path: &Path) -> Result<TargetedSaveStats, GearSpreadsheetError> {
@@ -2087,7 +2201,7 @@ impl GearWorkbook {
         *self.save_state.lock().unwrap() = SaveState::Saving;
 
         let result = (|| -> Result<TargetedSaveStats, GearSpreadsheetError> {
-            // 1. Capture immutable revision + snapshot of all mutations <= snapshot_seq.
+            // 1. Capture immutable revision + snapshot of all mutations <= snapshot_seq + dirty styles!
             let (snapshot_seq, dirty_map) = {
                 let slots = self.slots.read().unwrap();
                 let seq = self.change_seq.load(Ordering::Acquire);
@@ -2099,6 +2213,16 @@ impl GearWorkbook {
                     .collect();
                 (seq, map)
             };
+            let styles_snapshot: Option<(String, Arc<StyleRegistry>)> = {
+                let guard = self.styles.lock().unwrap();
+                if let (Some(sp), Some(reg)) = (self.styles_part.as_ref(), guard.as_ref())
+                    && reg.is_dirty()
+                {
+                    Some((sp.clone(), Arc::clone(reg)))
+                } else {
+                    None
+                }
+            };
 
             // Invoke mid-save hook (allows tests to apply concurrent edits/Undo/Redo while save runs!).
             on_mid_save();
@@ -2109,12 +2233,24 @@ impl GearWorkbook {
             let stats = StreamingPackageWriter::write_from_package(
                 &pkg_snapshot,
                 output_path,
-                |entry_name| dirty_map.contains_key(entry_name),
+                |entry_name| {
+                    dirty_map.contains_key(entry_name)
+                        || styles_snapshot
+                            .as_ref()
+                            .is_some_and(|(sp, _)| sp == entry_name)
+                },
                 |entry_name, input, out| {
-                    let cs = dirty_map.get(entry_name).expect("dirty entry");
                     let pt0 = Instant::now();
-                    patch_worksheet_xml_streaming(input, out, cs)
-                        .map_err(|e| gear_ooxml::PackageError::Xml(e.to_string()))?;
+                    if let Some((ref sp, ref reg)) = styles_snapshot
+                        && sp == entry_name
+                    {
+                        crate::styles::patch_styles_xml_streaming(input, out, reg)
+                            .map_err(|e| gear_ooxml::PackageError::Xml(e.to_string()))?;
+                    } else {
+                        let cs = dirty_map.get(entry_name).expect("dirty entry");
+                        patch_worksheet_xml_streaming(input, out, cs)
+                            .map_err(|e| gear_ooxml::PackageError::Xml(e.to_string()))?;
+                    }
                     patch_ms_acc += pt0.elapsed().as_secs_f64() * 1000.0;
                     Ok(())
                 },
@@ -2127,6 +2263,13 @@ impl GearWorkbook {
                 let refreshed = PackageReader::open_with_limits(output_path, pkg_snapshot.limits())?;
                 *self.package.write().unwrap() = refreshed;
                 self.saved_revision.store(snapshot_seq, Ordering::Release);
+
+                // Mark saved styles as baseline so subsequent saves only append new edits.
+                if styles_snapshot.is_some() {
+                    if let Some(reg_arc) = self.styles.lock().unwrap().as_mut() {
+                        Arc::make_mut(reg_arc).mark_saved();
+                    }
+                }
 
                 // Selectively retire ONLY mutations with `seq <= snapshot_seq`!
                 let mut slots = self.slots.write().unwrap();

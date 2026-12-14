@@ -57,3 +57,9 @@ impl From<PackageError> for GearSpreadsheetError {
         }
     }
 }
+
+impl From<std::io::Error> for GearSpreadsheetError {
+    fn from(err: std::io::Error) -> Self {
+        Self::SaveFailed(err.to_string())
+    }
+}

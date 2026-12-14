@@ -25,7 +25,11 @@
 7. **P1 — PDF Export (`Word .docx` / `Excel .xlsx`) không commit nội dung chữ đang gõ dở:**
    - `convert_open_docx()` và `convert_open_xlsx()` chưa gọi `<PdfDocument as FormatEditor>::enter_pending_edit(editor, cx)`.
 8. **P1 — Lỗi UI thực tế do chủ dự án báo cáo:**
-   - Nút `File` ở chế độ Liquid Glass bị oval xám của `Button` đè lên; màu đặc trưng 4 ứng dụng bị mất trên Title Bar/Menu Bar; chữ mô tả ở Header màn hình Home tràn đè lên cụm nút; cập nhật logo **`G`** xanh ánh kim trong suốt + lockup `[G]earOffice`.
+   - Nút `File` ở chế độ Liquid Glass bị oval xám của `Button` đè lên; màu đặc trưng 4 ứng dụng bị mất trên Title Bar/Menu Bar; chữ mô tả ở Header màn hình Home tràn đè lên cụm nút; cập nhật logo Gear-G xanh chống răng cưa (`GearOffice_G_64/128/512.png`, `GearOffice.ico` 7 lớp) + bỏ logo trùng lặp tại dòng nút `Open...`.
+9. **P0 — GearSpreadsheet XLSX Save Fidelity (mất định dạng sau Save khi mở bằng Microsoft Excel):**
+   - `ibis-office-shell/src/native_sheet.rs` trước đây chỉ truyền nguyên chỉ số `style_override: Some(cell.style)` của UI mà không map sang `GearWorkbook StyleRegistry`; `gear-spreadsheet/src/workbook.rs` không ghi định nghĩa mới vào `xl/styles.xml`.
+   - `gear-spreadsheet/src/patch.rs` trước đây bỏ hẳn ô trống có định dạng (`CellPatchValue::Clear` mất màu nền/viền) và chưa vá `<row ht/hidden>`, `<cols>`, `<mergeCells>`.
+   - `gear-spreadsheet/src/workbook.rs` trước đây bỏ qua thẻ tự đóng `<c r="B2" s="2"/>` khi mở lại file.
 
 ---
 
@@ -40,8 +44,19 @@
   - `test/signature/signed-docx-paste-source.docx`, `signed-xlsx-sales.xlsx`, `signed-text-outline-glow.pptx` (chứng thư self-signed thử nghiệm, không dùng chứng thư thật)
   - `crates/ibis-office-shell/icons/material/{approval,hide_image,sort_by_alpha,strikethrough_s,verified_user,workspace_premium}.svg`
 - **Shell, Branding & UI Fixes:**
-  - [design_system.rs](file:///c:/Users/Admin/Desktop/office/crates/ibis-office-shell/src/design_system.rs), [chrome.rs](file:///c:/Users/Admin/Desktop/office/crates/ibis-office-shell/src/chrome.rs), [menu_bar.rs](file:///c:/Users/Admin/Desktop/office/crates/ibis-office-shell/src/menu_bar.rs), [start_view.rs](file:///c:/Users/Admin/Desktop/office/crates/ibis-office-shell/src/start_view.rs), [resource_list.rs](file:///c:/Users/Admin/Desktop/office/crates/ibis-office-shell/src/resource_list.rs)
-  - [GearOffice.ico](file:///c:/Users/Admin/Desktop/office/crates/ibis-office-app/windows/GearOffice.ico), [GearOffice_G.png](file:///c:/Users/Admin/Desktop/office/crates/ibis-office-shell/logo/GearOffice_G.png)
+  - [design_system.rs](file:///c:/Users/Admin/Desktop/office/crates/ibis-office-shell/src/design_system.rs), [chrome.rs](file:///c:/Users/Admin/Desktop/office/crates/ibis-office-shell/src/chrome.rs) (thêm `app_logo_mark_for_size()` mipmap chọn ảnh 64/128/512px sắc nét không răng cưa), [menu_bar.rs](file:///c:/Users/Admin/Desktop/office/crates/ibis-office-shell/src/menu_bar.rs), [start_view.rs](file:///c:/Users/Admin/Desktop/office/crates/ibis-office-shell/src/start_view.rs) (gỡ lockup lặp ở dòng `Open...`), [resource_list.rs](file:///c:/Users/Admin/Desktop/office/crates/ibis-office-shell/src/resource_list.rs)
+  - [GearOffice.ico](file:///c:/Users/Admin/Desktop/office/crates/ibis-office-app/windows/GearOffice.ico) (7 lớp 16–256px nhúng vào `GearOffice.exe` qua `build.rs`), [GearOffice_G.png](file:///c:/Users/Admin/Desktop/office/crates/ibis-office-shell/logo/GearOffice_G.png), `GearOffice_G_64.png`, `GearOffice_G_128.png`
+- **GearSpreadsheet XLSX Save Fidelity (P0):**
+  - [crates/gear-spreadsheet/src/styles.rs](file:///c:/Users/Admin/Desktop/office/crates/gear-spreadsheet/src/styles.rs): Append-only semantic `StyleRegistry` (`intern_num_fmt`, `intern_font`, `intern_fill`, `intern_border`, `intern_cell_xf` có khử trùng lặp và giữ nguyên toàn bộ index gốc `0..orig_len`), bổ sung `shrink_to_fit`, và streaming lossless `patch_styles_xml_streaming()` (bảo toàn 100% theme/tint, `cellStyleXfs`, `cellStyles`, `dxfs`, `tableStyles`, `extLst`).
+  - [crates/gear-spreadsheet/src/changeset.rs](file:///c:/Users/Admin/Desktop/office/crates/gear-spreadsheet/src/changeset.rs), [crates/gear-spreadsheet/src/patch.rs](file:///c:/Users/Admin/Desktop/office/crates/gear-spreadsheet/src/patch.rs), [crates/gear-spreadsheet/src/workbook.rs](file:///c:/Users/Admin/Desktop/office/crates/gear-spreadsheet/src/workbook.rs), [crates/gear-spreadsheet/src/error.rs](file:///c:/Users/Admin/Desktop/office/crates/gear-spreadsheet/src/error.rs), [crates/gear-odf/src/styles.rs](file:///c:/Users/Admin/Desktop/office/crates/gear-odf/src/styles.rs): Bổ sung `RowLayoutPatch`, `ColLayoutPatch`, `merges_override`; phát ra `<c r="..." s="..."/>` cho ô trống có định dạng và đọc lại đúng thẻ tự đóng `<c .../>`; vá streaming `<row ht/customHeight/hidden>`, `<cols>`, `<mergeCells>`; ghi nguyên tử `xl/styles.xml` trong `save_lossless_with_hook()`.
+  - [crates/ibis-office-shell/src/native_sheet.rs](file:///c:/Users/Admin/Desktop/office/crates/ibis-office-shell/src/native_sheet.rs): Semantic style mapper `resolve_model_style_to_workbook_xf()` (kế thừa theme/tint theo triệu phần, font, fill/pattern, 13 kiểu viền `BorderLine`, căn lề/wrap/indent/rotation/shrink/protection, `numFmt`) + `sync_sheet_layout_to_workbook()` kết nối vào `flush_viewport_edits_into_native_session()` và `sync_and_recalc_native_session()`.
+  - [crates/gear-spreadsheet/tests/xlsx_save_fidelity_suite.rs](file:///c:/Users/Admin/Desktop/office/crates/gear-spreadsheet/tests/xlsx_save_fidelity_suite.rs): Kiểm thử E2E lưu/mở lại XLSX với đầy đủ font, màu nền, viền, căn lề, wrap, ô trống có nền (`B2`), `%`, ngày `dd/mm/yyyy`, số `0` đầu (`001234`), chiều cao hàng/ẩn hàng, độ rộng cột/ẩn cột, merge ô, và sheet chưa mở nguyên vẹn.
+- **GearAI Writer: Vietnamese Administrative Document Intelligence (Nghị định 30/2020/NĐ-CP):**
+  - [crates/ibis-doc-service/src/admin_templates.rs](file:///c:/Users/Admin/Desktop/office/crates/ibis-doc-service/src/admin_templates.rs): Layer 2 Administrative Template Registry (15 profile mẫu theo NĐ 30/2020/NĐ-CP Phụ lục I–III + đơn cá nhân), `AgencyProfile` (Hồ sơ cơ quan), `FormattingMode` (`Chuẩn Nghị định 30` vs `Theo mẫu cơ quan`), chuẩn hóa số `0` đầu ngày `< 10` & tháng `1–2`, tự nhận diện loại văn bản (tách rạch ròi `Đơn xin nghỉ phép` vs `Giấy nghỉ phép` Mẫu 1.10, `Quyết định` Mẫu 1.2 vs Mẫu 1.3), dựng mẫu cục bộ 100% không cần AI API.
+  - [crates/ibis-doc-service/src/structured_doc.rs](file:///c:/Users/Admin/Desktop/office/crates/ibis-doc-service/src/structured_doc.rs): Layer 3 Native DOCX Layout Engine — mở rộng `DocType` (17 loại), thêm `dispatch_subject` vào `DocBlock::NationalHeader`, dựng khối đầu trang **bảng không viền 2 hàng** đảm bảo `Số:` luôn ngang hàng `Địa danh, ngày...` dù tên cơ quan 2–3 dòng, đưa `V/v...` vào cột trái dưới `Số:`, tự động gỡ heading `"CÔNG VĂN"` và tự đẩy `V/v` về cột trái, dùng border WordprocessingML thật (`w:pBdr/w:bottom`) thay cho gạch chân chữ và ký tự `───`, bảo toàn `keep_first_para_id` khi lưu tăng dần.
+  - [crates/ibis-doc-service/src/legal/rules.rs](file:///c:/Users/Admin/Desktop/office/crates/ibis-doc-service/src/legal/rules.rs) & [crates/gear-ai-writer/src/prompts.rs](file:///c:/Users/Admin/Desktop/office/crates/gear-ai-writer/src/prompts.rs): Bổ sung 4 quy tắc validator NĐ30 mới (`ND30-DISPATCH-NO-HEADING`, `ND30-DISPATCH-SUBJECT-LEFT-COL`, `ND30-DATE-ZERO-PAD`, `GEAR-NO-MARKERS`) và nâng cấp Writer system prompt.
+  - [crates/ibis-office-shell/src/ai_panel.rs](file:///c:/Users/Admin/Desktop/office/crates/ibis-office-shell/src/ai_panel.rs): Tích hợp thẻ **Hồ sơ cơ quan & Mẫu hành chính** trong sidebar Word (ô nhập Cơ quan lưu bền vững, chuyển chế độ `Chuẩn NĐ30` / `Mẫu cơ quan`, 4 nút tạo mẫu tức thì Công văn / Quyết định / Đơn nghỉ phép / Giấy mời + Rà soát NĐ30 + Chuẩn hóa NĐ30 với 1 bước Undo, xem trước Chưa sửa/Đã sửa, và khóa bảo vệ tài liệu có chữ ký số).
+  - [crates/ibis-doc-service/tests/vn_admin_templates_suite.rs](file:///c:/Users/Admin/Desktop/office/crates/ibis-doc-service/tests/vn_admin_templates_suite.rs): 6 bài kiểm thử nghiệm thu + round-trip lưu/mở lại thực tế **16 fixture DOCX tổng hợp** không chứa dữ liệu cá nhân thật.
 - **PDF Studio Fidelity & GearAI PDF Intelligence:**
   - [crates/ibis-office-pdf/src/intelligence.rs](file:///c:/Users/Admin/Desktop/office/crates/ibis-office-pdf/src/intelligence.rs): Engine đọc hiểu tài liệu PDF cục bộ (`PdfDocumentIndex`, cache theo SHA-256 + `clear_index_cache()`, tách cột/bảng/phụ lục, phát hiện trang scan ảnh, chuẩn hóa tiếng Việt & tên ngắt dòng, `AdminJurisdictionProfile` tách biệt nội dung trực tiếp / chỉ đạo chung *"UBND các xã, phường"* / đơn vị cùng tên khác cấp & tên cũ, vô hiệu hóa prompt-injection, phản hồi 6 mục có trích dẫn `[Trang N]` & xuất TSV).
   - [crates/ibis-office-pdf/src/editor.rs](file:///c:/Users/Admin/Desktop/office/crates/ibis-office-pdf/src/editor.rs): Commit pending inline text trước khi Export DOCX/XLSX; triển khai 4 hook `pdf_intelligence_status`, `pdf_intelligence_query`, `pdf_jump_to_citation`, `pdf_clear_intelligence_cache` + tô sáng khung trích dẫn (`citation_highlight`) trực tiếp trên canvas PDF.
@@ -51,13 +66,13 @@
 
 ---
 
-## 3. Bảng kiểm thử thực tế theo 4 module (Tổng: **258 PASS / 0 FAIL**)
+## 3. Bảng kiểm thử thực tế theo 4 module (Tổng: **271 PASS / 0 FAIL**)
 
 | Module / Crate | Bộ kiểm thử đã chạy | Kết quả | Nội dung xác minh chính |
 |---|---|---|---|
-| **Shell & UI Contracts** | `cargo test -p ibis-office-shell --lib` | **183 PASS / 0 FAIL** (1 ignored) | Toàn bộ icon SVG bundled (gồm các icon mới cho GearAI PDF), `design_system` tokens/MaterialRole, font/resource list, `pdf_picture`, mã hóa mật khẩu DOCX, kiểm tra chữ ký self-signed Windows CryptoAPI, atomic save, undo/redo, IME/word navigation |
-| **Writer (DOCX)** | `cargo test -p gear-writer-formats --lib` | **3 PASS / 0 FAIL** (`0.03s`) | Run-aware edit bảo toàn sibling runs, khóa silent mutation trên file ký số, tiếng Việt Unicode DOCX round-trip bảo toàn VBA & unknown XML |
-| **Spreadsheet (XLSX / ODS / Calc)** | `cargo test -p gear-calc -p gear-spreadsheet -p gear-odf -p gear-shell` | **20 PASS / 0 FAIL** (`gear-calc` 4/4, `gear-spreadsheet` 6/6, `gear-odf` 3/3, `gear-shell` 7/7) | Công thức Excel (`XLOOKUP`, cross-sheet, circular detection), bảo toàn số 0 đầu & tiếng Việt, lưu giao dịch không mất sheet chưa mở, **ODS Sheet 3 45.917 dòng** streaming + lossless save |
+| **Shell & UI Contracts** | `cargo test -p ibis-office-shell --lib` | **183 PASS / 0 FAIL** (1 ignored) | Toàn bộ icon SVG bundled, `design_system` tokens/MaterialRole, font/resource list, `pdf_picture`, mã hóa mật khẩu DOCX, kiểm tra chữ ký self-signed Windows CryptoAPI, atomic save, undo/redo, IME/word navigation |
+| **Writer (DOCX & NĐ30)** | `cargo test -p gear-writer-formats --lib` + `cargo test -p ibis-doc-service --test vn_admin_templates_suite --test structured_doc_suite` | **15 PASS / 0 FAIL** (`gear-writer-formats` 3/3, **`vn_admin_templates_suite` 6/6**, **`structured_doc_suite` 6/6**) | **16 fixture DOCX tổng hợp** round-trip lưu/mở lại (A4 210×297mm, lề 20/20/30/20mm, bảng đầu trang 2 hàng `Số:` ngang hàng `Địa danh/ngày`, `V/v` trong cột trái, không có heading `CÔNG VĂN`, Quyết định Mẫu 1.2/1.3, Đơn xin nghỉ phép vs Giấy nghỉ phép Mẫu 1.10, số `0` đầu ngày/tháng, 0 lỗi NĐ30 validator, 0 marker nội bộ) |
+| **Spreadsheet (XLSX / ODS / Calc)** | `cargo test -p gear-calc -p gear-spreadsheet -p gear-odf -p gear-shell` + `cargo test -p gear-spreadsheet --test xlsx_save_fidelity_suite` | **21 PASS / 0 FAIL** (`gear-calc` 4/4, `gear-spreadsheet` 6/6 + **`xlsx_save_fidelity_suite` 1/1**, `gear-odf` 3/3, `gear-shell` 7/7) | Công thức Excel (`XLOOKUP`, cross-sheet, circular detection), bảo toàn số 0 đầu & tiếng Việt, lưu giao dịch không mất sheet chưa mở, **ODS Sheet 3 45.917 dòng** streaming + lossless save, **XLSX Save Fidelity** (font/fill/border/align/wrap/empty formatted cell `B2`/`numFmt`/row-col layout/merges + **xác minh trực tiếp bằng Microsoft Excel COM không lỗi repair**) |
 | **Presentation (PPTX)** | `cargo test -p gear-presentation -p gear-presentation-formats --lib` | **4 PASS / 0 FAIL** (`gear-presentation` 3/3, `gear-presentation-formats` 1/1) | Progressive 100 slides, Undo-after-Save, slideshow/animation/shortcuts, bảo toàn VBA & timing |
 | **PDF Studio & GearAI PDF** | `cargo test -p gear-pdf --lib` + `cargo test -p ibis-office-pdf` | **48 PASS / 0 FAIL** (`gear-pdf` 2/2, `ibis-office-pdf` unit 10/10 + `pdf_native_2_1_regression` 10/10 + `pdf_native_edit_suite` 16/16 + `pdf_open_and_edit_acceptance` 5/5 + **`pdf_intelligence_suite` 5/5**) | Sửa/thêm/xóa chữ không ghosting, tiếng Việt CID/ToUnicode, tách riêng xóa dấu vs ảnh, bảo vệ chữ ký số, PDF 500 trang lazy render, **GearAI PDF Intelligence** (cô lập tuyệt đối dữ liệu từng xã, tách chỉ đạo chung vs riêng, cảnh báo tên cũ/cùng tên/trang scan, vô hiệu hóa prompt-injection, PDF 150 trang trích dẫn chính xác `[Trang 75]`) |
 
@@ -65,7 +80,15 @@
 
 ## 4. Kết quả so sánh với Microsoft Office
 
-- **So sánh trực tiếp với Microsoft Word / Excel (`scripts/compare-word-windows.ps1`, `scripts/compare-excel-windows.ps1`):** `NOT VERIFIED` (chưa chạy đối chiếu trực quan với ứng dụng Microsoft Office cài trên máy).
+- **Microsoft Excel COM Automation (XLSX Save Fidelity — VERIFIED):** Mở trực tiếp file `.xlsx` xuất bởi `GearWorkbook::save_lossless` bằng `Excel.Application` thật trên Windows với **0 cảnh báo sửa file (zero repair alerts)**:
+  - `A1`: `Header Styled`, `Times New Roman 14pt Bold Italic`, nền `#1D4ED8` (`BGR=14175773`), `WrapText=True`
+  - `B2` (ô trống có định dạng): nền `#FEF08A` (`BGR=9105662`) được giữ nguyên
+  - `C1`: giá trị số `0.15`, `NumberFormat=0%`, hiển thị `15%`
+  - `D1`: `NumberFormat=dd/mm/yyyy` (custom `numFmt` ghi vào `xl/styles.xml`)
+  - `E1`: `001234` (bảo toàn số `0` đầu)
+  - `Col1.ColumnWidth=23.36`, `Col6.Hidden=True`, `A5:C5` (`MergeCells=True`), `Sheet2_Unopened!A1=99999` giữ nguyên
+- **So sánh trực quan ảnh render Word A4 / GUI tương tác (`scripts/compare-word-windows.ps1`, click toolbar trực tiếp trên Windows 11):** `NOT VERIFIED`.
+- **Conditional formatting / Data validation / Print setup native XML patching:** `NOT VERIFIED` (chưa mở rộng vào patcher streaming; các phần gốc có sẵn trong file vẫn được bảo toàn).
 
 ---
 
@@ -82,9 +105,9 @@
 
 ## 6. Trạng thái xác minh
 
-- **Đã xác minh (VERIFIED):** Release build `GearOffice.exe`, **258/258 automated tests PASS** (bao gồm 5/5 synthetic test GearAI PDF Intelligence, 41/41 `ibis-office-pdf`, 183/183 `ibis-office-shell`), Windows CI workflow.
+- **Đã xác minh (VERIFIED):** Release build `GearOffice.exe` (kèm icon Gear-G xanh mới nhúng vào EXE), **271/271 automated tests PASS**, và **Microsoft Excel COM real-open verification** (zero repair alerts, giữ đúng font/màu/viền/wrap/ô trống có nền/numFmt/độ rộng cột/ẩn cột/merge/sheet chưa mở).
 - **Thất bại (FAILED):** `0`.
-- **Chưa xác minh (NOT VERIFIED):** Kiểm thử tương tác trực tiếp trên GUI Windows 11 (bấm chip `[Trang N]` nhảy & tô sáng trên canvas thật, hộp thoại Lưu xuất Word/Excel, so sánh trực quan Microsoft Word/Excel, đo benchmark `scripts/bench-performance.ps1`).
+- **Chưa xác minh (NOT VERIFIED):** Thao tác click toolbar Excel trực tiếp trên GUI Windows 11, so sánh ảnh render A4 trực tiếp giữa GearOffice và Microsoft Word trên Windows 11, đo benchmark `scripts/bench-performance.ps1`.
 
 ---
 
@@ -101,6 +124,7 @@
 ## 8. Bản Build Release `GearOffice.exe` mới nhất
 
 - **Đường dẫn:** [target/release/GearOffice.exe](file:///c:/Users/Admin/Desktop/office/target/release/GearOffice.exe)
-- **Kích thước:** `117.73 MB` (`123,453,952` bytes)
-- **Thời gian build:** `540.6s` (`BUILD_EXIT=0`)
-- **SHA-256:** `149E0383A5B08F5AF5EE3685EEBB93B9639C7A9D65DB03F2CC3B5BD2B846FED6`
+- **Kích thước:** `118.01 MB` (`123,737,600` bytes)
+- **Thời gian build:** `453.63s` (`BUILD_EXIT=0`)
+- **SHA-256:** `D0AADCA983AECD30C5FC241A6EAB4A7920C223C451F94CEF21FD7DC5CF2A0035`
+- **Icon nhúng (`RT_GROUP_ICON #1`):** [GearOffice.ico](file:///c:/Users/Admin/Desktop/office/crates/ibis-office-app/windows/GearOffice.ico) (Gear-G xanh chống răng cưa 7 lớp 16–256px)

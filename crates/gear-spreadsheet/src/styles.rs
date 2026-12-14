@@ -61,6 +61,7 @@ pub struct AlignmentSpec {
     pub wrap_text: bool,
     pub indent: u32,
     pub text_rotation: i32,
+    pub shrink_to_fit: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -87,6 +88,10 @@ pub struct CellXf {
 }
 
 /// Append-only Workbook Style Registry (stable IDs, zero per-cell style cloning).
+///
+/// Tracks original baseline counts (`orig_*`) so [`patch_styles_xml_streaming`] appends ONLY
+/// newly created entries to `xl/styles.xml`, preserving 100% of original OOXML attributes,
+/// theme/tint definitions, `cellStyleXfs`, `cellStyles`, `dxfs`, `tableStyles`, and `extLst`.
 #[derive(Clone, Debug, Default)]
 pub struct StyleRegistry {
     pub custom_num_fmts: HashMap<u32, String>,
@@ -95,6 +100,15 @@ pub struct StyleRegistry {
     pub borders: Vec<BorderSpec>,
     pub cell_xfs: Vec<CellXf>,
     pub dxf_count: usize,
+    /// Original custom numFmt IDs present in the source `styles.xml` before edits.
+    pub orig_num_fmt_ids: std::collections::HashSet<u32>,
+    /// Original counts present in the source `styles.xml` before edits.
+    pub orig_fonts_len: usize,
+    pub orig_fills_len: usize,
+    pub orig_borders_len: usize,
+    pub orig_cell_xfs_len: usize,
+    /// Whether any new style definition has been appended since the last committed save.
+    pub dirty: bool,
 }
 
 impl StyleRegistry {
@@ -371,6 +385,7 @@ impl StyleRegistry {
                                     "wrapText" => al.wrap_text = v == "1" || v == "true",
                                     "indent" => al.indent = v.parse().unwrap_or(0),
                                     "textRotation" => al.text_rotation = v.parse().unwrap_or(0),
+                                    "shrinkToFit" => al.shrink_to_fit = v == "1" || v == "true",
                                     _ => {}
                                 }
                             }
@@ -425,7 +440,144 @@ impl StyleRegistry {
             }
         }
 
+        reg.orig_num_fmt_ids = reg.custom_num_fmts.keys().copied().collect();
+        reg.orig_fonts_len = reg.fonts.len();
+        reg.orig_fills_len = reg.fills.len();
+        reg.orig_borders_len = reg.borders.len();
+        reg.orig_cell_xfs_len = reg.cell_xfs.len();
+        reg.dirty = false;
         Ok(reg)
+    }
+
+    pub fn is_dirty(&self) -> bool {
+        self.dirty
+    }
+
+    /// Called after a committed save (`InPlace` / `SaveAsRebind`) so newly written entries become baseline.
+    pub fn mark_saved(&mut self) {
+        self.orig_num_fmt_ids = self.custom_num_fmts.keys().copied().collect();
+        self.orig_fonts_len = self.fonts.len();
+        self.orig_fills_len = self.fills.len();
+        self.orig_borders_len = self.borders.len();
+        self.orig_cell_xfs_len = self.cell_xfs.len();
+        self.dirty = false;
+    }
+
+    /// Interns a number format code (built-in ECMA-376 IDs 0..49 or append-only custom ID >= 164).
+    pub fn intern_num_fmt(&mut self, format_code: &str) -> u32 {
+        let trimmed = format_code.trim();
+        if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("general") {
+            return 0;
+        }
+        // Standard ECMA-376 built-in numFmtId mapping
+        let builtin = match trimmed {
+            "0" => Some(1),
+            "0.00" => Some(2),
+            "#,##0" => Some(3),
+            "#,##0.00" => Some(4),
+            "0%" => Some(9),
+            "0.00%" => Some(10),
+            "0.00E+00" => Some(11),
+            "# ?/?" => Some(12),
+            "# ??/??" => Some(13),
+            "mm-dd-yy" => Some(14),
+            "d-mmm-yy" => Some(15),
+            "d-mmm" => Some(16),
+            "mmm-yy" => Some(17),
+            "h:mm AM/PM" => Some(18),
+            "h:mm:ss AM/PM" => Some(19),
+            "h:mm" => Some(20),
+            "h:mm:ss" => Some(21),
+            "m/d/yy h:mm" => Some(22),
+            "@" => Some(49),
+            _ => None,
+        };
+        if let Some(id) = builtin {
+            return id;
+        }
+        // Reuse existing custom numFmt if semantically identical
+        if let Some((&id, _)) = self.custom_num_fmts.iter().find(|(_, v)| v.as_str() == trimmed) {
+            return id;
+        }
+        let next_id = self
+            .custom_num_fmts
+            .keys()
+            .copied()
+            .max()
+            .unwrap_or(163)
+            .max(163)
+            + 1;
+        self.custom_num_fmts.insert(next_id, trimmed.to_string());
+        self.dirty = true;
+        next_id
+    }
+
+    /// Append-only font interning (never modifies existing indices `0..orig_fonts_len`).
+    pub fn intern_font(&mut self, spec: FontSpec) -> u32 {
+        if let Some(idx) = self.fonts.iter().position(|f| f == &spec) {
+            return idx as u32;
+        }
+        let id = self.fonts.len() as u32;
+        self.fonts.push(spec);
+        self.dirty = true;
+        id
+    }
+
+    /// Append-only fill interning (preserves Excel's mandatory reserved fills 0=none, 1=gray125).
+    pub fn intern_fill(&mut self, spec: FillSpec) -> u32 {
+        if self.fills.is_empty() {
+            self.fills.push(FillSpec {
+                pattern_type: Some("none".to_string()),
+                fg_color: None,
+                bg_color: None,
+            });
+            self.dirty = true;
+        }
+        if self.fills.len() == 1 {
+            self.fills.push(FillSpec {
+                pattern_type: Some("gray125".to_string()),
+                fg_color: None,
+                bg_color: None,
+            });
+            self.dirty = true;
+        }
+        if let Some(idx) = self.fills.iter().position(|f| f == &spec) {
+            return idx as u32;
+        }
+        let id = self.fills.len() as u32;
+        self.fills.push(spec);
+        self.dirty = true;
+        id
+    }
+
+    /// Append-only border interning (never modifies existing indices `0..orig_borders_len`).
+    pub fn intern_border(&mut self, spec: BorderSpec) -> u32 {
+        if self.borders.is_empty() {
+            self.borders.push(BorderSpec::default());
+            self.dirty = true;
+        }
+        if let Some(idx) = self.borders.iter().position(|b| b == &spec) {
+            return idx as u32;
+        }
+        let id = self.borders.len() as u32;
+        self.borders.push(spec);
+        self.dirty = true;
+        id
+    }
+
+    /// Append-only `CellXf` interning with semantic deduplication (never renumbers old indices).
+    pub fn intern_cell_xf(&mut self, xf: CellXf) -> u32 {
+        if self.cell_xfs.is_empty() {
+            self.cell_xfs.push(CellXf::default());
+            self.dirty = true;
+        }
+        if let Some(idx) = self.cell_xfs.iter().position(|x| x == &xf) {
+            return idx as u32;
+        }
+        let id = self.cell_xfs.len() as u32;
+        self.cell_xfs.push(xf);
+        self.dirty = true;
+        id
     }
 
     pub fn get_xf(&self, style_idx: u32) -> Option<&CellXf> {
@@ -454,8 +606,365 @@ impl StyleRegistry {
 
     /// Appends a new `CellXf` without renumbering any existing style index!
     pub fn append_xf(&mut self, xf: CellXf) -> u32 {
-        let id = self.cell_xfs.len() as u32;
-        self.cell_xfs.push(xf);
-        id
+        self.intern_cell_xf(xf)
     }
+}
+
+fn serialize_color_xml(tag: &str, c: &ColorRef) -> String {
+    match c {
+        ColorRef::Auto => format!("<{tag} auto=\"1\"/>"),
+        ColorRef::Rgb(argb) => format!("<{tag} rgb=\"{:08X}\"/>", argb),
+        ColorRef::Theme { theme, tint } => {
+            if tint.abs() > 1e-6 {
+                format!("<{tag} theme=\"{theme}\" tint=\"{tint:.6}\"/>")
+            } else {
+                format!("<{tag} theme=\"{theme}\"/>")
+            }
+        }
+        ColorRef::Indexed(idx) => format!("<{tag} indexed=\"{idx}\"/>"),
+    }
+}
+
+fn serialize_font_xml(f: &FontSpec) -> String {
+    let mut s = String::from("<font>");
+    if f.bold {
+        s.push_str("<b/>");
+    }
+    if f.italic {
+        s.push_str("<i/>");
+    }
+    if f.strike {
+        s.push_str("<strike/>");
+    }
+    if f.underline {
+        s.push_str("<u/>");
+    }
+    if let Some(sz) = f.size_pt {
+        s.push_str(&format!("<sz val=\"{sz}\"/>"));
+    }
+    if let Some(ref c) = f.color {
+        s.push_str(&serialize_color_xml("color", c));
+    }
+    if let Some(ref name) = f.name {
+        s.push_str(&format!("<name val=\"{}\"/>", gear_ooxml::escape_xml_attr(name)));
+    }
+    s.push_str("</font>");
+    s
+}
+
+fn serialize_fill_xml(f: &FillSpec) -> String {
+    let pat = f.pattern_type.as_deref().unwrap_or("none");
+    if f.fg_color.is_none() && f.bg_color.is_none() {
+        return format!("<fill><patternFill patternType=\"{}\"/></fill>", gear_ooxml::escape_xml_attr(pat));
+    }
+    let mut s = format!("<fill><patternFill patternType=\"{}\">", gear_ooxml::escape_xml_attr(pat));
+    if let Some(ref fg) = f.fg_color {
+        s.push_str(&serialize_color_xml("fgColor", fg));
+    }
+    if let Some(ref bg) = f.bg_color {
+        s.push_str(&serialize_color_xml("bgColor", bg));
+    }
+    s.push_str("</patternFill></fill>");
+    s
+}
+
+fn serialize_border_side_xml(side: &str, spec: Option<&BorderSideSpec>) -> String {
+    match spec {
+        None => format!("<{side}/>"),
+        Some(b) if b.style.is_empty() || b.style == "none" => format!("<{side}/>"),
+        Some(b) => {
+            if let Some(ref c) = b.color {
+                format!(
+                    "<{side} style=\"{}\">{}</{side}>",
+                    gear_ooxml::escape_xml_attr(&b.style),
+                    serialize_color_xml("color", c)
+                )
+            } else {
+                format!("<{side} style=\"{}\"/>", gear_ooxml::escape_xml_attr(&b.style))
+            }
+        }
+    }
+}
+
+fn serialize_border_xml(b: &BorderSpec) -> String {
+    format!(
+        "<border>{}{}{}{}<diagonal/></border>",
+        serialize_border_side_xml("left", b.left.as_ref()),
+        serialize_border_side_xml("right", b.right.as_ref()),
+        serialize_border_side_xml("top", b.top.as_ref()),
+        serialize_border_side_xml("bottom", b.bottom.as_ref()),
+    )
+}
+
+fn serialize_xf_xml(xf: &CellXf) -> String {
+    let mut s = format!(
+        "<xf numFmtId=\"{}\" fontId=\"{}\" fillId=\"{}\" borderId=\"{}\" xfId=\"{}\"",
+        xf.num_fmt_id, xf.font_id, xf.fill_id, xf.border_id, xf.xf_id
+    );
+    if xf.apply_number_format || xf.num_fmt_id != 0 {
+        s.push_str(" applyNumberFormat=\"1\"");
+    }
+    if xf.apply_font || xf.font_id != 0 {
+        s.push_str(" applyFont=\"1\"");
+    }
+    if xf.apply_fill || xf.fill_id != 0 {
+        s.push_str(" applyFill=\"1\"");
+    }
+    if xf.apply_border || xf.border_id != 0 {
+        s.push_str(" applyBorder=\"1\"");
+    }
+    if xf.apply_alignment || xf.alignment.is_some() {
+        s.push_str(" applyAlignment=\"1\"");
+    }
+    if xf.alignment.is_none() && xf.protection.is_none() {
+        s.push_str("/>");
+        return s;
+    }
+    s.push('>');
+    if let Some(ref al) = xf.alignment {
+        s.push_str("<alignment");
+        if let Some(ref h) = al.horizontal {
+            s.push_str(&format!(" horizontal=\"{}\"", gear_ooxml::escape_xml_attr(h)));
+        }
+        if let Some(ref v) = al.vertical {
+            s.push_str(&format!(" vertical=\"{}\"", gear_ooxml::escape_xml_attr(v)));
+        }
+        if al.wrap_text {
+            s.push_str(" wrapText=\"1\"");
+        }
+        if al.indent > 0 {
+            s.push_str(&format!(" indent=\"{}\"", al.indent));
+        }
+        if al.text_rotation != 0 {
+            s.push_str(&format!(" textRotation=\"{}\"", al.text_rotation));
+        }
+        if al.shrink_to_fit {
+            s.push_str(" shrinkToFit=\"1\"");
+        }
+        s.push_str("/>");
+    }
+    if let Some(ref pr) = xf.protection {
+        s.push_str("<protection");
+        if let Some(l) = pr.locked {
+            s.push_str(&format!(" locked=\"{}\"", if l { 1 } else { 0 }));
+        }
+        if let Some(h) = pr.hidden {
+            s.push_str(&format!(" hidden=\"{}\"", if h { 1 } else { 0 }));
+        }
+        s.push_str("/>");
+    }
+    s.push_str("</xf>");
+    s
+}
+
+/// Replaces `count="N"` on the opening tag `<tag ...>` (or inserts it if absent) and appends
+/// `appended_xml` right before `</tag>`. Preserves 100% of original child elements untouched!
+fn patch_style_section(xml: &mut String, tag: &str, new_count: usize, appended_xml: &str) -> bool {
+    if appended_xml.is_empty() {
+        return true;
+    }
+    let open_pat = format!("<{tag}");
+    let close_pat = format!("</{tag}>");
+    let Some(open_start) = xml.find(&open_pat) else {
+        return false;
+    };
+    let Some(open_end_rel) = xml[open_start..].find('>') else {
+        return false;
+    };
+    let open_end = open_start + open_end_rel;
+    let is_self_closing = xml.as_bytes().get(open_end.saturating_sub(1)) == Some(&b'/');
+
+    // Update or add `count="..."` attribute on `<tag ...>`
+    let open_tag_orig = xml[open_start..=open_end].to_string();
+    let updated_open = if let Some(c_pos) = open_tag_orig.find("count=\"") {
+        let val_start = c_pos + 7;
+        if let Some(val_end_rel) = open_tag_orig[val_start..].find('"') {
+            format!(
+                "{}count=\"{new_count}\"{}",
+                &open_tag_orig[..c_pos],
+                &open_tag_orig[val_start + val_end_rel + 1..]
+            )
+        } else {
+            open_tag_orig.clone()
+        }
+    } else if is_self_closing {
+        format!(
+            "{} count=\"{new_count}\">",
+            open_tag_orig.trim_end_matches("/>")
+        )
+    } else {
+        format!(
+            "{} count=\"{new_count}\">",
+            open_tag_orig.trim_end_matches('>')
+        )
+    };
+
+    if is_self_closing {
+        let replacement = format!("{updated_open}{appended_xml}{close_pat}");
+        xml.replace_range(open_start..=open_end, &replacement);
+        return true;
+    }
+
+    let delta = updated_open.len() as isize - (open_end - open_start + 1) as isize;
+    xml.replace_range(open_start..=open_end, &updated_open);
+    let search_from = (open_end as isize + 1 + delta).max(0) as usize;
+    if let Some(close_rel) = xml[search_from..].find(&close_pat) {
+        let close_pos = search_from + close_rel;
+        xml.insert_str(close_pos, appended_xml);
+        true
+    } else {
+        false
+    }
+}
+
+/// **Lossless Append-Only `xl/styles.xml` Patcher**:
+/// Reads original `styles.xml`, preserves 100% of original entries, theme/tint attributes,
+/// `cellStyleXfs`, `cellStyles`, `dxfs`, `tableStyles`, `colors`, and `extLst`, and appends
+/// ONLY newly interned `numFmts`, `fonts`, `fills`, `borders`, and `cellXfs`!
+pub fn patch_styles_xml_streaming<R: BufRead, W: std::io::Write + ?Sized>(
+    mut input: R,
+    out: &mut W,
+    reg: &StyleRegistry,
+) -> Result<(), GearSpreadsheetError> {
+    let mut xml = String::new();
+    input.read_to_string(&mut xml)?;
+
+    // 1. Append new custom numFmts
+    let mut new_num_fmts: Vec<(u32, &String)> = reg
+        .custom_num_fmts
+        .iter()
+        .filter(|(id, _)| !reg.orig_num_fmt_ids.contains(id))
+        .map(|(&id, code)| (id, code))
+        .collect();
+    new_num_fmts.sort_by_key(|(id, _)| *id);
+    if !new_num_fmts.is_empty() {
+        let mut nf_xml = String::new();
+        for (id, code) in &new_num_fmts {
+            nf_xml.push_str(&format!(
+                "<numFmt numFmtId=\"{id}\" formatCode=\"{}\"/>",
+                gear_ooxml::escape_xml_attr(code)
+            ));
+        }
+        if !patch_style_section(&mut xml, "numFmts", reg.custom_num_fmts.len(), &nf_xml) {
+            // Original styles.xml had no <numFmts> element: insert right before <fonts!
+            let block = format!(
+                "<numFmts count=\"{}\">{nf_xml}</numFmts>",
+                reg.custom_num_fmts.len()
+            );
+            if let Some(fonts_pos) = xml.find("<fonts") {
+                xml.insert_str(fonts_pos, &block);
+            }
+        }
+    }
+
+    // 2. Append new fonts
+    if reg.fonts.len() > reg.orig_fonts_len {
+        let mut fonts_xml = String::new();
+        for f in &reg.fonts[reg.orig_fonts_len..] {
+            fonts_xml.push_str(&serialize_font_xml(f));
+        }
+        patch_style_section(&mut xml, "fonts", reg.fonts.len(), &fonts_xml);
+    }
+
+    // 3. Append new fills
+    if reg.fills.len() > reg.orig_fills_len {
+        let mut fills_xml = String::new();
+        for f in &reg.fills[reg.orig_fills_len..] {
+            fills_xml.push_str(&serialize_fill_xml(f));
+        }
+        patch_style_section(&mut xml, "fills", reg.fills.len(), &fills_xml);
+    }
+
+    // 4. Append new borders
+    if reg.borders.len() > reg.orig_borders_len {
+        let mut borders_xml = String::new();
+        for b in &reg.borders[reg.orig_borders_len..] {
+            borders_xml.push_str(&serialize_border_xml(b));
+        }
+        patch_style_section(&mut xml, "borders", reg.borders.len(), &borders_xml);
+    }
+
+    // 5. Append new cellXfs
+    if reg.cell_xfs.len() > reg.orig_cell_xfs_len {
+        let mut xfs_xml = String::new();
+        for xf in &reg.cell_xfs[reg.orig_cell_xfs_len..] {
+            xfs_xml.push_str(&serialize_xf_xml(xf));
+        }
+        patch_style_section(&mut xml, "cellXfs", reg.cell_xfs.len(), &xfs_xml);
+    }
+
+    out.write_all(xml.as_bytes())?;
+    Ok(())
+}
+
+/// Writes a valid minimal OOXML `xl/styles.xml` when a source workbook had no styles part.
+pub fn write_minimal_styles_xml<W: std::io::Write + ?Sized>(
+    out: &mut W,
+    reg: &StyleRegistry,
+) -> Result<(), GearSpreadsheetError> {
+    out.write_all(
+        b"<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+          <styleSheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">",
+    )?;
+    if !reg.custom_num_fmts.is_empty() {
+        let mut sorted: Vec<(u32, &String)> = reg.custom_num_fmts.iter().map(|(&k, v)| (k, v)).collect();
+        sorted.sort_by_key(|(k, _)| *k);
+        write!(out, "<numFmts count=\"{}\">", sorted.len())?;
+        for (id, code) in sorted {
+            write!(
+                out,
+                "<numFmt numFmtId=\"{id}\" formatCode=\"{}\"/>",
+                gear_ooxml::escape_xml_attr(code)
+            )?;
+        }
+        out.write_all(b"</numFmts>")?;
+    }
+    let fonts = if reg.fonts.is_empty() {
+        vec![FontSpec::default()]
+    } else {
+        reg.fonts.clone()
+    };
+    write!(out, "<fonts count=\"{}\">", fonts.len())?;
+    for f in &fonts {
+        out.write_all(serialize_font_xml(f).as_bytes())?;
+    }
+    out.write_all(b"</fonts>")?;
+
+    let fills = if reg.fills.len() < 2 {
+        vec![
+            FillSpec { pattern_type: Some("none".into()), fg_color: None, bg_color: None },
+            FillSpec { pattern_type: Some("gray125".into()), fg_color: None, bg_color: None },
+        ]
+    } else {
+        reg.fills.clone()
+    };
+    write!(out, "<fills count=\"{}\">", fills.len())?;
+    for f in &fills {
+        out.write_all(serialize_fill_xml(f).as_bytes())?;
+    }
+    out.write_all(b"</fills>")?;
+
+    let borders = if reg.borders.is_empty() {
+        vec![BorderSpec::default()]
+    } else {
+        reg.borders.clone()
+    };
+    write!(out, "<borders count=\"{}\">", borders.len())?;
+    for b in &borders {
+        out.write_all(serialize_border_xml(b).as_bytes())?;
+    }
+    out.write_all(b"</borders>")?;
+
+    out.write_all(b"<cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs>")?;
+    let xfs = if reg.cell_xfs.is_empty() {
+        vec![CellXf::default()]
+    } else {
+        reg.cell_xfs.clone()
+    };
+    write!(out, "<cellXfs count=\"{}\">", xfs.len())?;
+    for xf in &xfs {
+        out.write_all(serialize_xf_xml(xf).as_bytes())?;
+    }
+    out.write_all(b"</cellXfs><cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles></styleSheet>")?;
+    Ok(())
 }
