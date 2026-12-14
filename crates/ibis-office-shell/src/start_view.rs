@@ -193,27 +193,69 @@ impl SlideEditor {
                         ),
                 )
                 .child(
-                    div()
-                        .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(tokens.text.primary)
-                        .child("PDF Editor"),
+                    v_flex()
+                        .gap(px(2.))
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(tokens.text.primary)
+                                .child("PDF Studio"),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(tokens.text.secondary)
+                                .child("Xem & chỉnh sửa PDF"),
+                        ),
                 )
                 .into_any_element()
         };
+
+        let settings_button = h_flex()
+            .id("start-settings")
+            .px_3()
+            .py(px(7.))
+            .gap_1p5()
+            .items_center()
+            .rounded(px(tokens.radii.pill))
+            .bg(GearTheme::liquid_glass_pill_gradient(tokens.scheme))
+            .border_1()
+            .border_color(glass.pill_border)
+            .shadow(GearTheme::liquid_glass_pill_shadow(tokens.scheme))
+            .text_xs()
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(tokens.text.primary)
+            .cursor_pointer()
+            .hover(move |s| s.bg(tokens.surfaces.pill_hover))
+            .child(Icon::new(Material("settings")).size(px(15.)).text_color(tokens.text.secondary))
+            .child(crate::i18n::text("tools.settings"))
+            .on_click(|_, _, cx| crate::settings_dialog::open(cx));
 
         let mut tiles: Vec<AnyElement> = crate::format::creatable_infos()
             .into_iter()
             .map(|(kind, info)| self.new_file_tile(kind, info.extension, &tokens, cx))
             .collect();
         tiles.push(pdf_tile);
-        let row2 = if tiles.len() > 2 { tiles.split_off(2) } else { Vec::new() };
-        let new_files_grid = v_flex()
-            .w_full()
-            .gap_3()
-            .child(h_flex().w_full().gap_3().children(tiles))
-            .when(!row2.is_empty(), |d| d.child(h_flex().w_full().gap_3().children(row2)));
+        let launcher_strip = if narrow {
+            let row2 = if tiles.len() > 2 { tiles.split_off(2) } else { Vec::new() };
+            v_flex()
+                .w_full()
+                .gap_3()
+                .child(h_flex().w_full().gap_3().children(tiles))
+                .when(!row2.is_empty(), |d| d.child(h_flex().w_full().gap_3().children(row2)))
+                .into_any_element()
+        } else {
+            h_flex().w_full().gap_3().children(tiles).into_any_element()
+        };
 
+        let hero_mat = GearTheme::material(crate::design_system::MaterialRole::ElevatedGlass, tokens.scheme, None);
+        let hero_border_style = GearTheme::glass_border_style();
+
+        // Liquid Glass 2.0 Studio Composition:
+        // 1. Floating Glass Brand & Command Header
+        // 2. Horizontal 4-App Premium Module Launcher Strip
+        // 3. Full-Width Elevated Glass Recent Documents Panel
         div()
             .id("start-view")
             .key_context(crate::editor::WORKSPACE_CONTEXT)
@@ -221,50 +263,84 @@ impl SlideEditor {
             .flex_1()
             .min_h_0()
             .w_full()
-            .bg(tokens.surfaces.window_bg)
+            .bg(GearTheme::workspace_gradient(tokens.scheme))
             .text_color(tokens.text.primary)
             .flex()
-            .when(narrow, |d| d.flex_col().overflow_y_scroll().items_stretch())
-            .when(!narrow, |d| d.overflow_hidden().items_stretch())
+            .flex_col()
+            .when(narrow, |d| d.overflow_y_scroll())
+            .when(!narrow, |d| d.overflow_hidden())
+            .px(px(28.))
+            .pt(px(14.))
+            .pb(px(18.))
+            .gap(px(18.))
             .child(
-                v_flex()
-                    .when(!narrow, |d| d.w(px(460.)).min_w(px(360.)).flex_none().h_full().overflow_hidden())
-                    .when(narrow, |d| d.w_full().flex_none())
-                    .px_8()
-                    .py(px(BOTTOM_MARGIN))
+                // 1. Top Floating Glass Command Header
+                h_flex()
+                    .w_full()
+                    .flex_none()
+                    .px(px(20.))
+                    .py(px(14.))
                     .gap_4()
-                    .child(
-                        v_flex()
-                            .gap_2()
-                            .child(crate::chrome::brand_logo("start-app-logo", 168.0 / crate::chrome::LOGO_ASPECT, true))
-                            .child(Self::version_line(&tokens))
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .text_color(tokens.text.secondary)
-                                    .child(crate::i18n::text("gear.workspace.body")),
-                            )
-                            .children(Self::update_button(&tokens)),
-                    )
-                    .child(section_title("start.new", &tokens, 4.0, 2.0))
-                    .child(new_files_grid)
+                    .items_center()
+                    .justify_between()
+                    .rounded(px(18.))
+                    .bg(hero_mat.bg)
+                    .border_style(hero_border_style)
+                    .border_1()
+                    .border_color(hero_mat.border)
+                    .shadow(hero_mat.shadows)
                     .child(
                         h_flex()
-                            .mt(px(4.))
+                            .flex_1()
+                            .min_w_0()
                             .items_center()
-                            .justify_between()
-                            .gap_3()
-                            .child(open_button)
-                            .child(theme_toggle),
+                            .gap_4()
+                            .child(div().flex_none().child(crate::chrome::brand_logo("start-app-logo", 148.0 / crate::chrome::LOGO_ASPECT, true)))
+                            .child(
+                                v_flex()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .gap(px(3.))
+                                    .child(Self::version_line(&tokens))
+                                    .child(
+                                        div()
+                                            .w_full()
+                                            .text_xs()
+                                            .text_color(tokens.text.secondary)
+                                            .truncate()
+                                            .child(crate::i18n::text("gear.workspace.body")),
+                                    ),
+                            ),
                     )
+                    .child(
+                        h_flex()
+                            .flex_none()
+                            .items_center()
+                            .gap_2()
+                            .children(Self::update_button(&tokens))
+                            .child(open_button)
+                            .child(settings_button)
+                            .child(theme_toggle),
+                    ),
+            )
+            .child(
+                // 2. Four-App Premium Module Launcher Strip
+                v_flex()
+                    .w_full()
+                    .flex_none()
+                    .gap(px(8.))
+                    .child(section_title("start.new", &tokens, 0.0, 0.0))
+                    .child(launcher_strip)
                     .when_some(self.status.clone(), |d, status| {
-                        d.child(div().mt_2().text_sm().text_color(tokens.text.secondary).child(status))
+                        d.child(div().mt_1().text_sm().text_color(tokens.text.secondary).child(status))
                     }),
             )
             .child(
+                // 3. Elevated Glass Recent Documents Workspace
                 v_flex()
-                    .when(!narrow, |d| d.flex_1().min_w(px(280.)).h_full().pr(px(COLUMN_PADDING)).pb(px(BOTTOM_MARGIN)))
-                    .when(narrow, |d| d.w_full().flex_none().min_h(px(260.)).px(px(COLUMN_PADDING)).pb(px(BOTTOM_MARGIN)))
+                    .w_full()
+                    .when(!narrow, |d| d.flex_1().min_h_0())
+                    .when(narrow, |d| d.flex_none().min_h(px(260.)))
                     .map(|d| self.recent_files_list(d, &tokens, cx)),
             )
     }
@@ -347,6 +423,12 @@ impl SlideEditor {
         let card_mat = GearTheme::material(crate::design_system::MaterialRole::ElevatedGlass, tokens.scheme, Some(kind));
         let card_border_style = GearTheme::glass_border_style();
 
+        let subtitle = match kind {
+            ibis_formats::Kind::Document => "Soạn thảo văn bản",
+            ibis_formats::Kind::Workbook => "Bảng tính & phân tích",
+            ibis_formats::Kind::Presentation => "Thiết kế trình chiếu",
+            ibis_formats::Kind::Pdf => "Xem & chỉnh sửa PDF",
+        };
         v_flex()
             .id(SharedString::from(format!("start-new-{label}")))
             .flex_1()
@@ -363,11 +445,21 @@ impl SlideEditor {
             .hover(move |s| s.bg(hover_bg).border_color(accent))
             .child(h_flex().items_center().justify_between().child(icon_badge).child(ext_pill))
             .child(
-                div()
-                    .text_sm()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(tokens.text.primary)
-                    .child(crate::i18n::text(title)),
+                v_flex()
+                    .gap(px(2.))
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(tokens.text.primary)
+                            .child(crate::i18n::text(title)),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(tokens.text.secondary)
+                            .child(subtitle),
+                    ),
             )
             .on_click(cx.listener(move |this, _, window, cx| this.new_file(kind, window, cx)))
             .into_any_element()
@@ -498,21 +590,43 @@ impl SlideEditor {
             })
             .collect();
         let empty = rows.is_empty();
-        let glass = GearTheme::liquid_glass(tokens.scheme);
+        let count = rows.len();
+        let panel_mat = GearTheme::material(crate::design_system::MaterialRole::ElevatedGlass, tokens.scheme, None);
+        let panel_border_style = GearTheme::glass_border_style();
         let _ = background;
         column
-            .child(section_title("start.recent", tokens, BOTTOM_MARGIN, TITLE_GAP))
+            .gap(px(8.))
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap_2()
+                    .child(section_title("start.recent", tokens, 0.0, 0.0))
+                    .when(count > 0, |d| {
+                        d.child(
+                            div()
+                                .px(px(7.))
+                                .py(px(1.))
+                                .rounded_full()
+                                .bg(tokens.surfaces.pill_bg)
+                                .text_xs()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(tokens.text.secondary)
+                                .child(format!("{count}")),
+                        )
+                    }),
+            )
             .child(
                 div()
                     .relative()
                     .w_full()
                     .flex_1()
                     .min_h_0()
+                    .border_style(panel_border_style)
                     .border_1()
-                    .border_color(glass.rim_soft)
-                    .rounded(px(16.))
-                    .bg(GearTheme::liquid_glass_gradient(tokens.scheme))
-                    .shadow(GearTheme::liquid_glass_shadow(tokens.scheme))
+                    .border_color(panel_mat.border)
+                    .rounded(px(18.))
+                    .bg(panel_mat.bg)
+                    .shadow(panel_mat.shadows)
                     .overflow_hidden()
                     .child(
                         div()

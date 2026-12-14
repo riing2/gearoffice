@@ -841,67 +841,69 @@ impl SlideEditor {
             let selected = open_ix == Some(ix);
             let id_key = menu.key();
             let tone = matches!(menu, BarMenu::Context(_)).then(|| context_tone(kind, dark));
-            let button = menu_bar_button(SharedString::from(format!("menu-button-{id_key}")));
             let display = menu.display();
             let focused = self.bar_keys.focus == Some(ix);
             let shown_keys = display.key.is_some() && (self.bar_keys.alt_held || self.bar_keys.focus.is_some());
-            let is_ultra = crate::design_system::GearTheme::is_ultra_glass();
-            let is_accent_pill = tone.is_none() && is_ultra && (selected || id_key == "file");
-            let button = match tone {
-                None if display.key.is_some() => {
-                    // The key's letter is underlined only while Alt is held or the bar has the focus (F10).
-                    let resolved = if shown_keys { display.clone() } else { crate::access_key::Resolved { underline: None, ..display.clone() } };
-                    button.child(div().text_size(px(13.5)).when(is_accent_pill, |d| d.text_color(gpui::white()).font_weight(FontWeight::SEMIBOLD)).child(crate::access_key::label_element(&resolved)))
+            let is_accent_pill = tone.is_none() && (selected || id_key == "file");
+            let on_press = cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                // Stop propagation to avoid dragging the window.
+                window.prevent_default();
+                cx.stop_propagation();
+                // The press that closed the menu (a press outside it
+                // closes it before this runs) does not open it again.
+                let pressed_to_close = this.menu_dismissed_at.take().is_some_and(|p| p == event.position);
+                if selected || pressed_to_close {
+                    this.close_menu(cx);
+                } else {
+                    this.open_menu_at(ix, window, cx);
                 }
-                None => {
-                    if is_accent_pill {
-                        button.child(div().text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).text_color(gpui::white()).child(menu.label()))
-                    } else {
-                        button.label(menu.label()).text_size(px(13.5))
-                    }
-                }
-                Some(tone) => button.child(div().text_size(px(13.5)).font_weight(FontWeight::BOLD).text_color(crate::palette::doc(tone.fg)).child(menu.label())),
-            };
-            let button = button
-                .selected(selected || focused)
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                        // Stop propagation to avoid dragging the window.
-                        window.prevent_default();
-                        cx.stop_propagation();
-                        // The press that closed the menu (a press outside it
-                        // closes it before this runs) does not open it again.
-                        let pressed_to_close = this.menu_dismissed_at.take().is_some_and(|p| p == event.position);
-                        if selected || pressed_to_close {
-                            this.close_menu(cx);
-                        } else {
-                            this.open_menu_at(ix, window, cx);
-                        }
-                    }),
-                );
+            });
             let name = div()
                 .id(SharedString::from(format!("menu-{id_key}")))
                 .relative()
-                .child(match tone {
-                    Some(tone) => {
-                        let mut bg: Hsla = crate::palette::doc(tone.bg).into();
-                        bg.a = tone.bg_alpha;
-                        div().rounded(px(MENU_BAR_BUTTON_RADIUS)).bg(bg).child(button).into_any_element()
-                    }
-                    None => {
-                        if is_accent_pill {
-                            let scheme = if dark { crate::design_system::ColorScheme::Dark } else { crate::design_system::ColorScheme::Light };
-                            div()
-                                .rounded_full()
-                                .px(px(2.))
-                                .bg(crate::design_system::GearTheme::format_accent_gradient(scheme, kind))
-                                .text_color(gpui::white())
-                                .child(button.rounded_full())
-                                .into_any_element()
-                        } else {
-                            button.into_any_element()
+                .child(if is_accent_pill {
+                    let scheme = if dark { crate::design_system::ColorScheme::Dark } else { crate::design_system::ColorScheme::Light };
+                    let label_el: AnyElement = if display.key.is_some() {
+                        let resolved = if shown_keys { display.clone() } else { crate::access_key::Resolved { underline: None, ..display.clone() } };
+                        crate::access_key::label_element(&resolved).into_any_element()
+                    } else {
+                        menu.label().into_any_element()
+                    };
+                    div()
+                        .id(SharedString::from(format!("menu-button-{id_key}")))
+                        .h(px(MENU_BAR_BUTTON_HEIGHT))
+                        .px(px(12.))
+                        .rounded_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .bg(crate::design_system::GearTheme::format_accent_gradient(scheme, kind))
+                        .text_size(px(13.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(gpui::white())
+                        .hover(|s| s.opacity(0.92))
+                        .on_mouse_down(MouseButton::Left, on_press)
+                        .child(label_el)
+                        .into_any_element()
+                } else {
+                    let button = menu_bar_button(SharedString::from(format!("menu-button-{id_key}")));
+                    let button = match tone {
+                        None if display.key.is_some() => {
+                            let resolved = if shown_keys { display.clone() } else { crate::access_key::Resolved { underline: None, ..display.clone() } };
+                            button.child(div().text_size(px(13.5)).child(crate::access_key::label_element(&resolved)))
                         }
+                        None => button.label(menu.label()).text_size(px(13.5)),
+                        Some(tone) => button.child(div().text_size(px(13.5)).font_weight(FontWeight::BOLD).text_color(crate::palette::doc(tone.fg)).child(menu.label())),
+                    };
+                    let button = button.selected(selected || focused).on_mouse_down(MouseButton::Left, on_press);
+                    match tone {
+                        Some(tone) => {
+                            let mut bg: Hsla = crate::palette::doc(tone.bg).into();
+                            bg.a = tone.bg_alpha;
+                            div().rounded(px(MENU_BAR_BUTTON_RADIUS)).bg(bg).child(button).into_any_element()
+                        }
+                        None => button.into_any_element(),
                     }
                 })
                 // While a menu is open, the pointer on another menu's name opens that one.
@@ -926,12 +928,13 @@ impl SlideEditor {
         let header_bg = if self.has_document {
             crate::design_system::GearTheme::menubar_surface(tokens.scheme, self.kind())
         } else {
-            tokens.surfaces.titlebar
+            gpui::transparent_black()
         };
         let bar = h_flex()
-            .h(px(28.))
+            .h(px(32.))
             .flex_shrink_0()
-            .pl(px(layout.leading))
+            .pl(px(layout.leading.max(10.0)))
+            .gap(px(3.))
             .items_center()
             .bg(header_bg)
             .when(layout.show_logo, |bar| {

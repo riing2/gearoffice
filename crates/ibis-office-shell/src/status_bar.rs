@@ -20,20 +20,9 @@ impl SlideEditor {
     /// Product attribution belongs to the application footer, outside the document and its saved content.
     pub(crate) fn render_brand_footer(&self, cx: &Context<Self>) -> Div {
         let _ = cx;
-        let tokens = crate::design_system::GearTheme::current();
-        let is_ultra = crate::design_system::GearTheme::is_ultra_glass();
-        let glass_style = crate::design_system::GearTheme::glass_border_style();
-        let is_dark = matches!(tokens.scheme, crate::design_system::ColorScheme::Dark);
-        let footer_bg: Hsla = if is_ultra {
-            gpui::rgba(if is_dark { 0x141E30_7D } else { 0xF5FAFF_70 }).into()
-        } else {
-            tokens.surfaces.titlebar
-        };
-        h_flex().relative().h(px(22.)).flex_none().w_full().px_3().justify_end().items_center()
-            .bg(footer_bg)
-            .border_style(glass_style)
-            .border_t_1().border_color(if is_ultra { gpui::rgba(if is_dark { 0xFFFFFF_1F } else { 0xFFFFFF_85 }).into() } else { tokens.borders.hairline })
-            .child(Button::new("gearoffice-developer-credit").link().xsmall().h(px(18.)).px_1().text_size(px(11.))
+        h_flex().relative().h(px(20.)).flex_none().w_full().px_4().justify_end().items_center()
+            .bg(gpui::transparent_black())
+            .child(Button::new("gearoffice-developer-credit").link().xsmall().h(px(16.)).px_1().text_size(px(10.5))
                 .label(SharedString::from(format!("Phát triển bởi {}", crate::product::DEVELOPER)))
                 .tooltip(crate::product::DEVELOPER_URL)
                 .on_click(|_, _, cx| crate::external::open_url(crate::product::DEVELOPER_URL, cx)))
@@ -120,7 +109,6 @@ impl SlideEditor {
         };
         let right_layout = self.status_layout.clone();
         let tokens = crate::design_system::GearTheme::current();
-        let is_ultra = crate::design_system::GearTheme::is_ultra_glass();
         let glass_style = crate::design_system::GearTheme::glass_border_style();
         let glass_bar = crate::design_system::GearTheme::material(
             crate::design_system::MaterialRole::RegularGlass,
@@ -128,20 +116,20 @@ impl SlideEditor {
             Some(self.kind()),
         );
         let status_accent = crate::design_system::GearTheme::format_accent(&tokens, self.kind());
+        let has_hint = !hint.is_empty();
+        // True Optical Liquid Glass: distinct floating status capsules (Left: Doc Info, Center: Hint, Right: View & Zoom)
         h_flex()
             .relative()
-            .h(px(28.))
+            .w_full()
+            .h(px(34.))
             .flex_shrink_0()
-            .px_3()
-            .gap_4()
+            .px(px(10.))
+            .py(px(2.))
+            .gap(px(8.))
             .items_center()
             .text_xs()
             .text_color(tokens.text.secondary)
-            .bg(glass_bar.bg)
-            .border_style(glass_style)
-            .border_t_1()
-            .border_color(if is_ultra { glass_bar.border } else { tokens.borders.hairline })
-            .child(div().size(px(6.)).rounded_full().bg(status_accent).flex_none())
+            .bg(gpui::transparent_black())
             .child(crate::editor::bounds_observer({
                 let layout = layout.clone();
                 move |bounds, window, _| {
@@ -149,22 +137,62 @@ impl SlideEditor {
                     let was = now;
                     (now[0], now[1]) = (f32::from(bounds.left()), f32::from(bounds.right()));
                     layout.set(now);
-                    // Drawn again once with a measure that changed (a window
-                    // resized), so the scrollbar is not a frame behind.
                     if (was[0] - now[0]).abs() > 0.5 || (was[1] - now[1]).abs() > 0.5 {
                         window.refresh();
                     }
                 }
             }))
-            .children(left_texts)
-            .child(div().flex_1().child(hint))
+            .child(
+                // Left floating glass capsule: module accent dot + document/page/sheet metrics
+                h_flex()
+                    .h(px(28.))
+                    .px(px(12.))
+                    .gap(px(10.))
+                    .items_center()
+                    .rounded_full()
+                    .bg(glass_bar.bg)
+                    .border_style(glass_style)
+                    .border_1()
+                    .border_color(glass_bar.border)
+                    .shadow(glass_bar.shadows.clone())
+                    .child(div().size(px(7.)).rounded_full().bg(status_accent).flex_none())
+                    .children(left_texts),
+            )
             .child(
                 h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .justify_center()
+                    .when(has_hint, |d| {
+                        d.child(
+                            h_flex()
+                                .h(px(26.))
+                                .px(px(12.))
+                                .items_center()
+                                .rounded_full()
+                                .bg(glass_bar.bg)
+                                .border_style(glass_style)
+                                .border_1()
+                                .border_color(glass_bar.border)
+                                .shadow(glass_bar.shadows.clone())
+                                .child(hint),
+                        )
+                    }),
+            )
+            .child(
+                // Right floating glass capsule: summary items + zoom controls
+                h_flex()
                     .relative()
-                    .gap_4()
+                    .h(px(28.))
+                    .px(px(10.))
+                    .gap(px(10.))
                     .items_center()
-                    // Where the right-aligned summary + zoom controls begin:
-                    // the sheet tabs' scrollbar ends before it.
+                    .rounded_full()
+                    .bg(glass_bar.bg)
+                    .border_style(glass_style)
+                    .border_1()
+                    .border_color(glass_bar.border)
+                    .shadow(glass_bar.shadows)
                     .child(crate::editor::bounds_observer(move |bounds, window, _| {
                         let mut now = right_layout.get();
                         let was = now[2];

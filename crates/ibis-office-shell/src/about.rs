@@ -90,12 +90,11 @@ fn about_body(cx: &App) -> Div {
         .when(update_available(), |d| {
             d.child(div().id("about-update").text_color(gpui_kit::rgb(UPDATE_LINK_COLOR)).cursor_pointer().child(i18n::text("about.update-available")).on_click(|_, _, cx| offer_update_again(cx)))
         })
-        .child(probed_link(div().id("about-powered").mt_3().text_color(theme.link).underline().cursor_pointer().child(POWERED_BY).on_click(|_, _, cx| crate::external::open_url(PROJECT_URL, cx)), "about-powered"))
-        .child(probed_link(div().id("about-url").text_size(px(12.)).text_color(theme.link).cursor_pointer().child(PROJECT_URL).on_click(|_, _, cx| crate::external::open_url(PROJECT_URL, cx)), "about-url"))
         .child(div().mt_3().text_size(px(12.)).text_color(theme.muted_foreground).child("Copyright (c) ibis inc."))
         .child(div().text_size(px(12.)).text_color(theme.muted_foreground).child(i18n::text("about.license")))
 }
-
+//        .child(probed_link(div().id("about-powered").mt_3().text_color(theme.link).underline().cursor_pointer().child(POWERED_BY).on_click(|_, _, cx| crate::external::open_url(PROJECT_URL, cx)), "about-powered"))
+//        .child(probed_link(div().id("about-url").text_size(px(12.)).text_color(theme.link).cursor_pointer().child(PROJECT_URL).on_click(|_, _, cx| crate::external::open_url(PROJECT_URL, cx)), "about-url"))
 /// The About screen: a modal dialog inside the window (shell/dialog.rs `InteractionLayer::About`), over the window's
 /// confirmation surface, the same on every platform; 閉じる, Esc and Enter close it.
 pub(crate) fn render_modal(on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static, cx: &App) -> Stateful<Div> {

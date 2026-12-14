@@ -515,42 +515,60 @@ impl SlideEditor {
             self.render_thumbnail_items(cx)
         };
 
-        let theme = cx.theme();
+        let gear_tokens = crate::shell::design_system::GearTheme::current();
+        let nav_mat = crate::shell::design_system::GearTheme::material(
+            crate::shell::design_system::MaterialRole::RegularGlass,
+            gear_tokens.scheme,
+            Some(ibis_formats::Kind::Presentation),
+        );
+        let coral_grad = crate::shell::design_system::GearTheme::format_accent_gradient(
+            gear_tokens.scheme,
+            ibis_formats::Kind::Presentation,
+        );
 
         let tab_bar = h_flex()
             .w_full()
             .px_2()
-            .py_1()
-            .gap_1()
+            .py(px(6.))
             .border_b_1()
-            .border_color(theme.sidebar_border)
+            .border_color(gear_tokens.borders.hairline)
             .child(
-                div()
-                    .id("tab-thumbnails")
-                    .px_2()
-                    .py_0p5()
-                    .rounded_sm()
-                    .text_xs()
-                    .cursor_pointer()
-                    .bg(if !is_outline { theme.accent } else { gpui_kit::transparent_black() })
-                    .text_color(if !is_outline { theme.primary } else { theme.muted_foreground })
-                    .font_weight(FontWeight::BOLD)
-                    .on_click(cx.listener(|this, _, window, cx| this.switch_to_normal_view(window, cx)))
-                    .child(crate::shell::i18n::text("pptx.thumbnails-view")),
-            )
-            .child(
-                div()
-                    .id("tab-outline")
-                    .px_2()
-                    .py_0p5()
-                    .rounded_sm()
-                    .text_xs()
-                    .cursor_pointer()
-                    .bg(if is_outline { theme.accent } else { gpui_kit::transparent_black() })
-                    .text_color(if is_outline { theme.primary } else { theme.muted_foreground })
-                    .font_weight(FontWeight::BOLD)
-                    .on_click(cx.listener(|this, _, window, cx| this.switch_to_outline_view(window, cx)))
-                    .child(crate::shell::i18n::text("pptx.outline-view")),
+                h_flex()
+                    .w_full()
+                    .p(px(2.))
+                    .gap(px(2.))
+                    .rounded_full()
+                    .bg(gear_tokens.surfaces.pill_bg)
+                    .child(
+                        div()
+                            .id("tab-thumbnails")
+                            .flex_1()
+                            .py(px(3.))
+                            .px_2()
+                            .rounded_full()
+                            .text_center()
+                            .text_xs()
+                            .cursor_pointer()
+                            .when(!is_outline, |d| d.bg(coral_grad.clone()).text_color(gpui_kit::white()).font_weight(FontWeight::SEMIBOLD))
+                            .when(is_outline, |d| d.text_color(gear_tokens.text.secondary))
+                            .on_click(cx.listener(|this, _, window, cx| this.switch_to_normal_view(window, cx)))
+                            .child(crate::shell::i18n::text("pptx.thumbnails-view")),
+                    )
+                    .child(
+                        div()
+                            .id("tab-outline")
+                            .flex_1()
+                            .py(px(3.))
+                            .px_2()
+                            .rounded_full()
+                            .text_center()
+                            .text_xs()
+                            .cursor_pointer()
+                            .when(is_outline, |d| d.bg(coral_grad).text_color(gpui_kit::white()).font_weight(FontWeight::SEMIBOLD))
+                            .when(!is_outline, |d| d.text_color(gear_tokens.text.secondary))
+                            .on_click(cx.listener(|this, _, window, cx| this.switch_to_outline_view(window, cx)))
+                            .child(crate::shell::i18n::text("pptx.outline-view")),
+                    ),
             );
 
         v_flex()
@@ -558,9 +576,9 @@ impl SlideEditor {
             .w(px(pane_w))
             .flex_shrink_0()
             .h_full()
-            .bg(theme.sidebar)
+            .bg(nav_mat.bg)
             .border_r_1()
-            .border_color(theme.sidebar_border)
+            .border_color(gear_tokens.borders.hairline)
             .children((!master_view).then_some(tab_bar))
             .child(
                 div()

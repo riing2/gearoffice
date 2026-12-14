@@ -1539,36 +1539,61 @@ pub(crate) fn hover_row_actions(index: usize, entries: Vec<MenuEntry>, editor: &
         .child(Dropdown::with_button("row-actions",button,entries,false,index,editor).reveal_on_hover("row-actions")).into_any_element()
 }
 
-/// One logo renderer for the start panel and all editing menu bars.
-pub(crate) fn brand_logo(id:&'static str,height:f32,full_width:bool)->Stateful<Div>{
-    let root=div().id(id).relative().flex_none();
-    let root=if full_width{root.w_full().aspect_ratio(LOGO_ASPECT)}else{root.w(px(height*LOGO_ASPECT)).h(px(height))};
-    let root=root.child(img(app_logo_for_height(height)).absolute().inset_0().size_full().object_fit(ObjectFit::Contain));
-    #[cfg(all(feature="scenarios",any(target_os="macos",target_os="linux",windows)))]
-    let root=super::scenario::button_probe::observe_control(root,id.into());
+/// One logo renderer for the start panel, About dialog, and all editing menu bars:
+/// renders the metallic-blue `G` mark seamlessly followed by `ear` + accented `Office` (`[G]earOffice`).
+pub(crate) fn brand_logo(id: &'static str, height: f32, full_width: bool) -> Stateful<Div> {
+    let dark = crate::palette::is_dark();
+    let ear_fg: Hsla = if dark { gpui::rgb(0xf3f4f6).into() } else { gpui::rgb(0x182130).into() };
+    let office_fg: Hsla = if dark { gpui::rgb(0x38bdf8).into() } else { gpui::rgb(0x2563eb).into() };
+    let icon_size = (height * 1.02).max(16.0);
+    let text_size = (height * 0.72).max(12.0);
+    let root = div()
+        .id(id)
+        .relative()
+        .flex()
+        .flex_none()
+        .items_center()
+        .h(px(height))
+        .when(full_width, |d| d.w_auto())
+        .child(
+            img(app_logo_mark())
+                .w(px(icon_size))
+                .h(px(icon_size))
+                .flex_none()
+                .object_fit(ObjectFit::Contain),
+        )
+        .child(
+            h_flex()
+                .items_baseline()
+                .ml(px(-(height * 0.04)))
+                .text_size(px(text_size))
+                .line_height(px(height))
+                .font_weight(FontWeight::EXTRA_BOLD)
+                .child(div().text_color(ear_fg).child("ear"))
+                .child(div().text_color(office_fg).child("Office")),
+        );
+    #[cfg(all(feature = "scenarios", any(target_os = "macos", target_os = "linux", windows)))]
+    let root = super::scenario::button_probe::observe_control(root, id.into());
     root
 }
 
-/// The ibisOffice logo (the mark and the name, logo/ibisOffice_logo.svg) as
-/// the start view's title row shows it: its height in pixels, and its width
-/// over its height. The SVG's own size is this size (99.25×22): GPUI draws
-/// an SVG picture at twice its own size and scales that to the element, and
-/// scaled down from its 600×133 it came out jagged.
-pub(crate) const LOGO_HEIGHT: f32 = 22.0;
+/// High-resolution transparent metallic-blue `G` mark used across Title Bar, Home, Menu Bar, and About.
+pub(crate) fn app_logo_mark() -> std::sync::Arc<Image> {
+    static MARK: std::sync::OnceLock<std::sync::Arc<Image>> = std::sync::OnceLock::new();
+    MARK.get_or_init(|| {
+        std::sync::Arc::new(Image::from_bytes(
+            ImageFormat::Png,
+            include_bytes!("../logo/GearOffice_G.png").to_vec(),
+        ))
+    })
+    .clone()
+}
+
+pub(crate) const LOGO_HEIGHT: f32 = 24.0;
 pub const LOGO_ASPECT: f32 = 600.0 / 133.0;
 
-pub(crate) fn app_logo() -> std::sync::Arc<Image> { app_logo_for_height(LOGO_HEIGHT) }
-/// Size the SVG raster source to its use, so a large start logo stays sharp.
-pub(crate) fn app_logo_for_height(height:f32)->std::sync::Arc<Image>{
-    static CACHE:std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<(u32,bool),std::sync::Arc<Image>>>>=std::sync::OnceLock::new();
-    let height=height.ceil().max(1.)as u32;let dark=crate::palette::is_dark();
-    let mut cache=CACHE.get_or_init(Default::default).lock().unwrap();
-    cache.entry((height,dark)).or_insert_with(||{
-        let mut svg=include_str!("../logo/GearOffice.svg").replacen("width=\"99.25\" height=\"22\"",&format!("width=\"{}\" height=\"{height}\"",height as f32*LOGO_ASPECT),1);
-        if dark {svg=svg.replace("#1e293b","#e8eef6");}
-        std::sync::Arc::new(Image::from_bytes(ImageFormat::Svg,svg.into_bytes()))
-    }).clone()
-}
+pub(crate) fn app_logo() -> std::sync::Arc<Image> { app_logo_mark() }
+pub(crate) fn app_logo_for_height(_height: f32) -> std::sync::Arc<Image> { app_logo_mark() }
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 pub(crate) fn office_app_logo(kind: ibis_formats::Kind) -> std::sync::Arc<Image> {
@@ -1689,7 +1714,7 @@ pub(crate) fn apply_title_drag(div: Div, window: &Window) -> Div {
 /// the window's system menu below it, as the icon of a native title bar does.
 #[cfg(target_os = "windows")]
 fn system_menu_icon(_colored_header: bool) -> AnyElement {
-    let icon_color: Hsla = gpui::rgb(0x1f2937).into();
+    let tokens = crate::design_system::GearTheme::current();
     div()
         .id("system-menu")
         .w(px(26.))
@@ -1698,13 +1723,10 @@ fn system_menu_icon(_colored_header: bool) -> AnyElement {
         .flex_none()
         .items_center()
         .justify_center()
-        .rounded(px(6.))
-        .bg(gpui::rgb(0xfbbf24))
-        .border_1()
-        .border_color(gpui::rgb(0xf59e0b))
+        .rounded(px(7.))
         .cursor_pointer()
-        .hover(|s| s.bg(gpui::rgb(0xf59e0b)))
-        .child(Icon::new(Material("settings")).size(px(17.)).text_color(icon_color))
+        .hover(move |s| s.bg(tokens.surfaces.pill_hover))
+        .child(img(app_logo_mark()).w(px(21.)).h(px(21.)).object_fit(ObjectFit::Contain))
         .tooltip(|window, cx| gpui_kit::component::tooltip::Tooltip::new("GearOffice Window Menu").build(window, cx))
         .on_mouse_down(MouseButton::Left, |_, window, cx| {
             // Below the icon, in the window's client pixels.
@@ -1976,19 +1998,20 @@ impl SlideEditor {
         let (header_bg, header_border) = if self.has_document {
             crate::design_system::GearTheme::header_surface(tokens.scheme, self.kind())
         } else {
-            (tokens.surfaces.titlebar, tokens.borders.hairline)
+            (gpui::transparent_black(), tokens.borders.hairline)
         };
-        // Format-tinted Office header surface flowing smoothly into the lighter Menu Bar below (no harsh divider line).
+        // Signature module-tinted Liquid Glass header row flowing seamlessly into the Menu Bar below.
         let row = h_flex()
-            .h(px(tokens.spacing.titlebar_height))
+            .h(px(42.))
             .flex_shrink_0()
             .pl(px(TITLE_ROW_PADDING_LEFT))
             .pr(pr)
+            .pt(px(2.))
             .gap(px(8.))
             .items_center()
             .bg(header_bg)
-            .when(!self.has_document, |d| d.border_b_1().border_color(header_border))
             .text_color(tokens.text.primary);
+        let _ = header_border;
         if !self.has_document {
             return row
                 .child(apply_title_drag(div().flex_1().h_full(), window))
@@ -2009,7 +2032,7 @@ impl SlideEditor {
         } else {
             glass.pill_border
         };
-        let pill_radius = if is_ultra_title { 14.0 } else { 8.0 };
+        let pill_radius = 999.0;
         let pill_divider = move || div().w(px(1.)).h(px(14.)).bg(tokens.borders.hairline).flex_none();
         let fill_icon = |name: &'static str, size: f32, color: Hsla| Icon::new(Material::fill(name)).size(px(size)).text_color(color);
         let can_undo = self.document.can_undo() && !self.loading;
@@ -2060,14 +2083,28 @@ impl SlideEditor {
             }))
             .child({
                 let on = self.ai.as_ref().is_some_and(|ai| ai.visible) && self.right_pane.shown;
-                let color: Hsla = if on { tokens.accents.primary } else { icon_fg };
-                title_button_icon(
-                    "ai-promax",
-                    icon("auto_awesome", 18.0, color),
-                    "shell.ai.tooltip",
-                    Some(Rc::new(|this: &mut SlideEditor, window, cx| this.toggle_ai_panel(window, cx))),
-                    &editor,
-                )
+                let ai_accent = crate::design_system::GearTheme::format_accent_gradient(tokens.scheme, self.kind());
+                let ai_ed = editor.clone();
+                h_flex()
+                    .id("ai-promax")
+                    .h(px(24.))
+                    .px(px(9.))
+                    .gap(px(5.))
+                    .items_center()
+                    .rounded_full()
+                    .cursor_pointer()
+                    .when(on, |d| d.bg(ai_accent).text_color(gpui::white()))
+                    .when(!on, |d| {
+                        d.bg(badge_bg)
+                            .text_color(badge_accent)
+                            .hover(move |s| s.bg(tokens.surfaces.pill_hover))
+                    })
+                    .child(icon("auto_awesome", 14.0, if on { gpui::white().into() } else { badge_accent }))
+                    .child(div().text_size(px(11.5)).font_weight(FontWeight::SEMIBOLD).child("GearAI"))
+                    .tooltip(|window, cx| gpui_kit::component::tooltip::Tooltip::new(crate::i18n::text("shell.ai.tooltip")).build(window, cx))
+                    .on_click(move |_, window, cx| {
+                        let _ = ai_ed.update(cx, |this, cx| this.toggle_ai_panel(window, cx));
+                    })
             })
             .child({
                 let pane = self.right_pane;
@@ -2127,25 +2164,26 @@ impl SlideEditor {
         let row = row.child(system_menu_icon(false));
         #[cfg(not(target_arch = "wasm32"))]
         let row = if !crate::host::is_connected() && !self.shows_back_to_start() {
-            let brand_fg: Hsla = if is_dark { gpui::rgb(0xF3F4F6).into() } else { gpui::rgb(0x142138).into() };
+            let brand_fg: Hsla = if is_dark { gpui::rgb(0xF3F4F6).into() } else { gpui::rgb(0x182130).into() };
+            let office_fg: Hsla = if is_dark { gpui::rgb(0x38BDF8).into() } else { gpui::rgb(0x2563EB).into() };
             let hover_bg: Hsla = gpui::rgba(if is_dark { 0xFFFFFF_18 } else { 0xFFFFFF_73 }).into();
             row.child(
-                div()
+                h_flex()
                     .id("title-brand-name")
                     .h(px(26.))
-                    .px(px(6.))
+                    .ml(px(-8.))
+                    .pr(px(6.))
                     .rounded(px(7.))
-                    .flex()
                     .flex_none()
                     .items_center()
                     .cursor_pointer()
                     .hover(move |s| s.bg(hover_bg))
-                    .text_size(px(13.5))
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(brand_fg)
+                    .text_size(px(14.))
+                    .font_weight(FontWeight::EXTRA_BOLD)
                     .tooltip(|window, cx| gpui_kit::component::tooltip::Tooltip::new(crate::i18n::text("shell.start-window")).build(window, cx))
                     .on_click(cx.listener(|_, _, _, cx| crate::app::open_editor(None, None, cx)))
-                    .child(crate::product::NAME),
+                    .child(div().text_color(brand_fg).child("ear"))
+                    .child(div().text_color(office_fg).child("Office")),
             )
         } else {
             row
@@ -2199,13 +2237,15 @@ impl SlideEditor {
             .children(self.quick_access_buttons(&editor));
 
         let mobile_name = if crate::mobile_os::is_mobile_os() { self.file_name_menu_button(&editor, Some(name.clone())) } else { None };
+        let search_ed = editor.clone();
         let center_doc_pill = h_flex()
             .min_w_0()
-            .h(px(28.))
-            .px(px(14.))
+            .h(px(30.))
+            .pl(px(10.))
+            .pr(px(6.))
             .gap(px(8.))
             .items_center()
-            .rounded(px(pill_radius))
+            .rounded_full()
             .bg(pill_bg)
             .border_style(glass_style)
             .border_1()
@@ -2214,13 +2254,13 @@ impl SlideEditor {
             .child(
                 div()
                     .flex_none()
-                    .px(px(6.))
-                    .py(px(1.))
-                    .rounded(px(4.))
-                    .bg(badge_bg)
-                    .text_size(px(10.))
+                    .px(px(7.))
+                    .py(px(2.))
+                    .rounded_full()
+                    .bg(crate::design_system::GearTheme::format_accent_gradient(tokens.scheme, self.kind()))
+                    .text_size(px(9.5))
                     .font_weight(FontWeight::BOLD)
-                    .text_color(badge_accent)
+                    .text_color(gpui::white())
                     .child(ext_upper),
             )
             .child(match mobile_name {
@@ -2229,7 +2269,7 @@ impl SlideEditor {
                     .items_center()
                     .gap(px(4.))
                     .child(button)
-                    .when(self.is_dirty(), |d| d.child(div().id("title-dirty-mark").text_size(px(10.)).text_color(tokens.accents.primary).child("●")))
+                    .when(self.is_dirty(), |d| d.child(div().id("title-dirty-mark").text_size(px(10.)).text_color(badge_accent).child("●")))
                     .into_any_element(),
                 None => apply_title_drag(h_flex().min_w_0().h_full().items_center().gap(px(6.)), window)
                     .child({
@@ -2244,10 +2284,29 @@ impl SlideEditor {
                         let title_el = crate::scenario::button_probe::observe_control(title_el, "title-file-name".into());
                         title_el
                     })
-                    .when(self.is_dirty(), |d| d.child(div().id("title-dirty-mark").text_size(px(10.)).text_color(tokens.accents.primary).child("●")))
+                    .when(self.is_dirty(), |d| d.child(div().id("title-dirty-mark").text_size(px(10.)).text_color(badge_accent).child("●")))
                     .into_any_element(),
             })
-            .children(self.file_name_menu(&editor));
+            .children(self.file_name_menu(&editor))
+            .child(div().w(px(1.)).h(px(14.)).bg(tokens.borders.hairline).flex_none())
+            .child(
+                h_flex()
+                    .id("title-command-search")
+                    .flex_none()
+                    .h(px(22.))
+                    .px(px(8.))
+                    .gap(px(4.))
+                    .items_center()
+                    .rounded_full()
+                    .bg(gpui::rgba(if is_dark { 0xFFFFFF_12 } else { 0x0F172A_08 }))
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(tokens.surfaces.pill_hover))
+                    .child(icon("search", 13.0, tokens.text.secondary))
+                    .child(div().text_size(px(11.)).text_color(tokens.text.secondary).child("Tìm lệnh…"))
+                    .on_click(move |_, window, cx| {
+                        let _ = search_ed.update(cx, |this, cx| this.open_toolbar_menu_search(window, cx));
+                    }),
+            );
 
         row.child(left_pill)
             .children(slideshow)
@@ -2535,28 +2594,23 @@ impl SlideEditor {
         let toolbar_bounds = self.toolbar_bounds.clone();
         let tokens = crate::design_system::GearTheme::current();
         let is_dark = matches!(tokens.scheme, crate::design_system::ColorScheme::Dark);
-        let is_ultra = crate::design_system::GearTheme::is_ultra_glass();
-        let is_perf = !crate::design_system::GearTheme::visual_effects_enabled();
         let glass_style = crate::design_system::GearTheme::glass_border_style();
-        let glass_bar = crate::design_system::GearTheme::glass_material(crate::design_system::GlassLevel::Regular, tokens.scheme);
-        let tray_bg: Hsla = if is_perf {
-            if is_dark { gpui::rgb(0x1e222b).into() } else { gpui::rgb(0xf1f5f9).into() }
-        } else if is_ultra {
-            if is_dark { gpui::rgba(0x152236_A6).into() } else { gpui::rgba(0xD8EEFF_8C).into() }
-        } else {
-            if is_dark { gpui::rgba(0x1B212E_73).into() } else { gpui::rgba(0xEAF1FB_66).into() }
-        };
-        let island_bg: Hsla = glass_bar.bg;
-        let island_rim: Hsla = glass_bar.border;
-        let island_shadow = glass_bar.shadows.clone();
+        let dock_mat = crate::design_system::GearTheme::material(
+            crate::design_system::MaterialRole::ElevatedGlass,
+            tokens.scheme,
+            Some(self.kind()),
+        );
+        let island_bg: Hsla = dock_mat.bg;
+        let island_rim: Hsla = dock_mat.border;
+        let island_shadow = dock_mat.shadows;
 
         // If the active format provides 2-row Classic Ribbon Glass Islands (Writer/DOCX) and we're in full desktop bar mode,
-        // render the 2-row Liquid Glass Ribbon instead of the 1-row toolbar.
+        // render the 2-row Floating Liquid Glass Ribbon Dock instead of the 1-row toolbar.
         if !in_title_row && !at_bottom && let Some(islands) = crate::format::with_format!(self, ribbon_islands(self)) {
             return render_ribbon_toolbar(islands, compact, &editor, self.toolbar_bounds.clone(), self.kind());
         }
 
-        // Split toolbar items by Separator into floating Toolbar Islands.
+        // Split toolbar items by Separator into unified command groups inside ONE Floating Glass Dock.
         let mut groups: Vec<Vec<(usize, &ToolItem)>> = Vec::new();
         let mut current: Vec<(usize, &ToolItem)> = Vec::new();
         for (i, item) in shown.iter().enumerate() {
@@ -2572,7 +2626,7 @@ impl SlideEditor {
             groups.push(current);
         }
 
-        // Push the right-hand Quick Insert & Search island (contains "link" or "quick-table") to the right edge for balance.
+        // Push the right-hand Quick Insert & Search group to the right edge for visual balance.
         let split_right_idx = groups.iter().rposition(|g| {
             g.iter().any(|(_, item)| matches!(item, ToolItem::Button(b) if matches!(b.id, "link" | "quick-table" | "find-search")))
         });
@@ -2584,20 +2638,15 @@ impl SlideEditor {
             let island_el: AnyElement = if is_ai_only {
                 let (i, item) = group[0];
                 tool_item(item, i, &editor)
-            } else if is_ultra {
-                // In Ultra mode, all tools live inside ONE unified continuous Liquid Glass capsule with subtle hairlines.
-                h_flex()
-                    .items_center()
-                    .gap(px(2.))
-                    .children(group.into_iter().map(|(i, item)| tool_item(item, i, &editor)))
-                    .into_any_element()
             } else {
+                // True Optical Liquid Glass: each logical command group is a sculpted floating glass capsule
+                // with real SDF curved refraction, Fresnel specular rim, and natural depth shadow (zero per-icon blur).
                 h_flex()
-                    .items_center()
+                    .h(px(38.))
+                    .px(px(8.))
                     .gap(px(2.))
-                    .px(px(4.))
-                    .py(px(3.))
-                    .rounded(px(8.))
+                    .items_center()
+                    .rounded_full()
                     .bg(island_bg)
                     .border_style(glass_style)
                     .border_1()
@@ -2607,48 +2656,53 @@ impl SlideEditor {
                     .into_any_element()
             };
             if split_right_idx.is_some_and(|s| g_idx >= s) {
-                if is_ultra && !right_islands.is_empty() {
-                    right_islands.push(div().w(px(1.)).h(px(18.)).mx(px(4.)).bg(gpui::rgba(if is_dark { 0xFFFFFF_1F } else { 0x152238_18 })).flex_none().into_any_element());
-                }
                 right_islands.push(island_el);
             } else {
-                if is_ultra && !left_islands.is_empty() {
-                    left_islands.push(div().w(px(1.)).h(px(18.)).mx(px(4.)).bg(gpui::rgba(if is_dark { 0xFFFFFF_1F } else { 0x152238_18 })).flex_none().into_any_element());
-                }
                 left_islands.push(island_el);
             }
         }
+        let _ = is_dark;
+
+        let collapse_pill = (!at_bottom).then(|| {
+            h_flex()
+                .h(px(38.))
+                .px(px(5.))
+                .items_center()
+                .rounded_full()
+                .bg(island_bg)
+                .border_style(glass_style)
+                .border_1()
+                .border_color(island_rim)
+                .shadow(island_shadow.clone())
+                .child(tool_item(
+                    &ToolButton::new("toggle-menus", if compact { "keyboard_arrow_down" } else { "keyboard_arrow_up" }, if compact { "_shell.show-menus-f" } else { "_shell.hide-menus-f" })
+                        .click(|this, _, cx| {
+                            if !this.show_menu_bar {
+                                this.show_menu_bar = true;
+                                this.chrome_compact = false;
+                            } else {
+                                this.chrome_compact = !this.chrome_compact;
+                            }
+                            cx.notify();
+                        })
+                        .into(),
+                    9999,
+                    &editor,
+                ))
+        });
 
         let bar = h_flex()
             .relative()
-            .h(px(if is_ultra { 44. } else { 42. }))
-            .px(px(if is_ultra { 10. } else { 8. }))
-            .gap(px(if is_ultra { 4. } else { 8. }))
+            .h(px(44.))
+            .gap(px(8.))
             .items_center()
-            .rounded(px(if is_ultra { 18. } else { 10. }))
-            .bg(if is_ultra { island_bg } else { tray_bg })
-            .when(is_ultra, |d| d.border_style(glass_style).border_1().border_color(island_rim).shadow(island_shadow.clone()))
+            .bg(gpui::transparent_black())
             .child(canvas(|_, _, _| {}, move |bounds, _, _, _| toolbar_bounds.set(bounds)).absolute().top_0().left_0().size_full())
             .children(left_islands)
             .child(gap)
             .children(right_islands)
             .children(more)
-            // (Not under 720 px: the bars are at the bottom and stay.)
-            .when(!at_bottom, |bar| bar.child(tool_item(
-                &ToolButton::new("toggle-menus", if compact { "keyboard_arrow_down" } else { "keyboard_arrow_up" }, if compact { "_shell.show-menus-f" } else { "_shell.hide-menus-f" })
-                    .click(|this, _, cx| {
-                        if !this.show_menu_bar {
-                            this.show_menu_bar = true;
-                            this.chrome_compact = false;
-                        } else {
-                            this.chrome_compact = !this.chrome_compact;
-                        }
-                        cx.notify();
-                    })
-                    .into(),
-                9999,
-                &editor,
-            )));
+            .children(collapse_pill);
         if scrolls {
             let scroll = self.toolbar_scroll.clone();
             let shadows = div().absolute().top(px(2.)).bottom(px(6.)).left_0().right_0().child(crate::narrow_layout::edge_shadows(&scroll));
@@ -2659,9 +2713,9 @@ impl SlideEditor {
                 .overflow_hidden()
                 .pt(px(2.))
                 .pb(px(6.))
-                .bg(rgb(header.strip))
+                .bg(gpui::transparent_black())
                 // The swipe stretches past an end and springs back, as `UIScrollView` does (K0065, `gpui-base`'s `ScrollBounce`).
-                .child(gpui_kit::base::ScrollBounce::new("toolbar-bounce", &scroll, div().id("toolbar-scroll").flex().w_full().overflow_x_scroll().no_bounce().track_scroll(&scroll).child(div().flex().flex_none().min_w_full().px(px(8.)).child(bar.flex_none()))).axis(Axis::Horizontal).enabled(true).touch_only())
+                .child(gpui_kit::base::ScrollBounce::new("toolbar-bounce", &scroll, div().id("toolbar-scroll").flex().w_full().overflow_x_scroll().no_bounce().track_scroll(&scroll).child(div().flex().flex_none().min_w_full().px(px(10.)).child(bar.flex_none()))).axis(Axis::Horizontal).enabled(true).touch_only())
                 .child(shadows)
                 .into_any_element();
         }
@@ -2674,22 +2728,20 @@ impl SlideEditor {
             return h_flex()
                 .flex_shrink_0()
                 .items_start()
-                .bg(rgb(header.strip))
+                .bg(gpui::transparent_black())
                 .child(icons.child(self.start_window_button(&editor)).children(with_format!(self, title_mode_button(self, &editor, self.slideshow_round(window)))))
-                .child(div().flex_1().min_w_0().px(px(8.)).py(px(4.)).child(bar))
+                .child(div().flex_1().min_w_0().px(px(10.)).py(px(4.)).child(bar))
                 .children(render_window_controls(window, &editor, false))
                 .into_any_element();
         }
-        let (_, strip_border) = crate::design_system::GearTheme::header_surface(tokens.scheme, self.kind());
-        let strip_bg = crate::design_system::GearTheme::menubar_surface(tokens.scheme, self.kind());
+        let _ = header;
         div()
-            .pl(px(mac_inset))
-            .pr(px(8.))
-            .pt(px(3.))
+            .pl(px(mac_inset.max(10.0)))
+            .pr(px(10.))
+            .pt(px(2.))
             .pb(px(6.))
             .flex_shrink_0()
-            .bg(strip_bg)
-            .when(!is_ultra, |d| d.border_b_1().border_color(strip_border))
+            .bg(gpui::transparent_black())
             .child(bar)
             .into_any_element()
     }
@@ -3375,7 +3427,9 @@ pub(crate) fn horizontal_scrollbar_overlay(id: impl Into<ElementId>, handle: Scr
     scrollbar::ScrollbarOverlay { id:id.into(), handle, known_heights:None, horizontal:true }
 }
 
-/// Renders the 2-row Classic Ribbon Liquid Glass Islands toolbar for Writer (DOCX).
+/// Renders the 2-row True Optical Liquid Glass Floating Command Groups for Writer (DOCX):
+/// Each functional group (Clipboard, Font, Paragraph, Insert, View) is a sculpted optical glass island
+/// separated by crisp spacing over the neutral pearl/graphite backdrop.
 fn render_ribbon_toolbar(
     islands: Vec<RibbonIsland>,
     compact: bool,
@@ -3391,27 +3445,14 @@ fn render_ribbon_toolbar(
         tokens.scheme,
         Some(kind),
     );
-    let tray_bg: Hsla = if crate::design_system::GearTheme::is_ultra_glass() {
-        gpui::transparent_black()
-    } else {
-        tokens.surfaces.toolbar
-    };
-    let island_bg: Hsla = island_mat.bg;
-    let island_rim: Hsla = island_mat.border;
-    let island_shadow = island_mat.shadows;
     let label_color: Hsla = tokens.text.tertiary;
-    let (_, strip_border) = crate::design_system::GearTheme::header_surface(tokens.scheme, kind);
 
     let mut row = h_flex()
         .relative()
         .w_full()
-        .px(px(8.))
-        .py(px(6.))
         .gap(px(8.))
         .items_center()
-        .bg(tray_bg)
-        .border_b_1()
-        .border_color(strip_border)
+        .bg(gpui::transparent_black())
         .child(
             canvas(|_, _, _| {}, move |bounds, _, _, _| toolbar_bounds.set(bounds))
                 .absolute()
@@ -3426,41 +3467,80 @@ fn render_ribbon_toolbar(
             RibbonBody::HeroAi(btn) => render_ribbon_hero_ai(&btn, idx, editor),
             RibbonBody::Clipboard { paste, stack } => {
                 let inner = render_ribbon_clipboard(&paste, &stack, idx, editor, is_dark);
-                wrap_ribbon_island(island.id, &island.label, island.push_right, inner, island_bg, island_rim, glass_style, &island_shadow, label_color)
+                wrap_ribbon_island(
+                    island.id,
+                    &island.label,
+                    island.push_right,
+                    inner,
+                    island_mat.bg,
+                    island_mat.border,
+                    glass_style,
+                    &island_mat.shadows,
+                    label_color,
+                )
             }
             RibbonBody::TwoRows { top, bottom } => {
                 let inner = render_ribbon_two_rows(&top, &bottom, &mut idx, editor);
-                wrap_ribbon_island(island.id, &island.label, island.push_right, inner, island_bg, island_rim, glass_style, &island_shadow, label_color)
+                wrap_ribbon_island(
+                    island.id,
+                    &island.label,
+                    island.push_right,
+                    inner,
+                    island_mat.bg,
+                    island_mat.border,
+                    glass_style,
+                    &island_mat.shadows,
+                    label_color,
+                )
             }
         };
         idx += 50;
         row = row.child(el);
     }
 
-    // Subtle collapse/expand chevron at the far right.
+    // Floating collapse/expand glass pill at the far right.
     row = row.child(
-        div().flex_none().child(tool_item(
-            &ToolButton::new(
-                "toggle-menus",
-                if compact { "keyboard_arrow_down" } else { "keyboard_arrow_up" },
-                if compact { "_shell.show-menus-f" } else { "_shell.hide-menus-f" },
-            )
-            .click(|this, _, cx| {
-                if !this.show_menu_bar {
-                    this.show_menu_bar = true;
-                    this.chrome_compact = false;
-                } else {
-                    this.chrome_compact = !this.chrome_compact;
-                }
-                cx.notify();
-            })
-            .into(),
-            9999,
-            editor,
-        )),
+        h_flex()
+            .flex_none()
+            .h(px(34.))
+            .px(px(4.))
+            .items_center()
+            .rounded_full()
+            .bg(island_mat.bg)
+            .border_style(glass_style)
+            .border_1()
+            .border_color(island_mat.border)
+            .shadow(island_mat.shadows.clone())
+            .child(tool_item(
+                &ToolButton::new(
+                    "toggle-menus",
+                    if compact { "keyboard_arrow_down" } else { "keyboard_arrow_up" },
+                    if compact { "_shell.show-menus-f" } else { "_shell.hide-menus-f" },
+                )
+                .click(|this, _, cx| {
+                    if !this.show_menu_bar {
+                        this.show_menu_bar = true;
+                        this.chrome_compact = false;
+                    } else {
+                        this.chrome_compact = !this.chrome_compact;
+                    }
+                    cx.notify();
+                })
+                .into(),
+                9999,
+                editor,
+            )),
     );
 
-    div().w_full().flex_shrink_0().overflow_hidden().child(row).into_any_element()
+    div()
+        .w_full()
+        .px(px(10.))
+        .pt(px(2.))
+        .pb(px(8.))
+        .flex_shrink_0()
+        .bg(gpui::transparent_black())
+        .child(row)
+        .into_any_element()
 }
 
 fn wrap_ribbon_island(
@@ -3471,23 +3551,23 @@ fn wrap_ribbon_island(
     bg: Hsla,
     rim: Hsla,
     border_style: gpui::BorderStyle,
-    shadow: &[gpui::BoxShadow],
+    shadows: &[gpui::BoxShadow],
     label_color: Hsla,
 ) -> AnyElement {
     v_flex()
         .id(SharedString::from(format!("ribbon-island-{id}")))
         .flex_none()
         .h(px(76.))
-        .px(px(8.))
-        .pt(px(4.))
+        .px(px(10.))
+        .pt(px(5.))
         .pb(px(3.))
         .justify_between()
-        .rounded(px(12.))
+        .rounded(px(16.))
         .bg(bg)
         .border_style(border_style)
         .border_1()
         .border_color(rim)
-        .shadow(shadow.to_vec())
+        .shadow(shadows.to_vec())
         .when(push_right, |d| d.ml_auto())
         .child(body)
         .child(
@@ -3495,6 +3575,7 @@ fn wrap_ribbon_island(
                 .w_full()
                 .text_center()
                 .text_size(px(10.))
+                .font_weight(FontWeight::MEDIUM)
                 .line_height(px(11.))
                 .text_color(label_color)
                 .whitespace_nowrap()

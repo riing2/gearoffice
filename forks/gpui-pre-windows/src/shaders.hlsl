@@ -1506,43 +1506,46 @@ LiquidGlassFragmentOutput liquid_glass_fragment(QuadFragmentInput input) {
     float grad_len = length(grad);
     float2 edge_normal = grad_len > 1e-4 ? (grad / grad_len) : float2(0.0, -1.0);
 
-    // Curved glass bevel band: bends light near the rounded rim while keeping the interior clear & readable.
+    // Curved optical glass lens bevel: refracts backdrop cleanly along the rounded SDF normal
+    // in BOTH Auto (LiquidGlass) and HighQuality (LiquidGlassUltra) while keeping interior text crisp.
     float min_dim = max(min(quad.bounds.size.x, quad.bounds.size.y), 1.0);
-    float bevel_w = clamp(min_dim * (is_ultra ? 0.24 : 0.14), 7.0, is_ultra ? 26.0 : 14.0);
+    float bevel_w = clamp(min_dim * (is_ultra ? 0.28 : 0.20), 9.0, is_ultra ? 28.0 : 18.0);
     float t_bevel = saturate(1.0 - d_in / bevel_w);
-    float refract_curve = pow(t_bevel, is_ultra ? 2.1 : 2.5);
+    // Smooth spherical-lens profile (zero harsh kink where bevel meets flat interior).
+    float refract_curve = pow(t_bevel, is_ultra ? 1.85 : 2.15);
 
     float2 inv_vp = 1.0 / max(global_viewport_size, float2(1.0, 1.0));
     float2 base_uv = pt * inv_vp;
-    float refract_px = (is_ultra ? 15.0 : 5.5) * refract_curve;
+    float refract_px = (is_ultra ? 18.0 : 10.5) * refract_curve;
     float2 refract_uv = clamp(base_uv - edge_normal * refract_px * inv_vp, float2(0.001, 0.001), float2(0.999, 0.999));
 
-    // Sample the silky Dual-Kawase blurred backdrop.
+    // Sample the Dual-Kawase blurred backdrop through the refracted lens UV.
     float4 back_sample = t_sprite.SampleLevel(s_sprite, refract_uv, 0.0);
 
-    // In Ultra mode, blend a subtle optically-refracted caustic + micro chromatic dispersion right on the curved rim.
-    if (is_ultra && t_bevel > 0.08) {
-        float rim_caustic = pow(t_bevel, 2.7);
-        float2 disp_uv = edge_normal * (1.5 * rim_caustic) * inv_vp;
+    // Optical rim caustic + micro chromatic dispersion on the curved glass bevel (both Auto & Ultra).
+    if (t_bevel > 0.06) {
+        float rim_caustic = pow(t_bevel, is_ultra ? 2.2 : 2.6);
+        float disp_px = (is_ultra ? 2.1 : 1.0) * rim_caustic;
+        float2 disp_uv = edge_normal * disp_px * inv_vp;
         float2 uv_r = clamp(refract_uv + disp_uv, float2(0.001, 0.001), float2(0.999, 0.999));
         float2 uv_b = clamp(refract_uv - disp_uv, float2(0.001, 0.001), float2(0.999, 0.999));
         float4 sharp_g = t_glass_sharp.SampleLevel(s_sprite, refract_uv, 0.0);
         float sharp_r = t_glass_sharp.SampleLevel(s_sprite, uv_r, 0.0).r;
         float sharp_b = t_glass_sharp.SampleLevel(s_sprite, uv_b, 0.0).b;
         float4 sharp_dispersed = float4(sharp_r, sharp_g.g, sharp_b, sharp_g.a);
-        back_sample = lerp(back_sample, sharp_dispersed, 0.24 * rim_caustic);
+        back_sample = lerp(back_sample, sharp_dispersed, (is_ultra ? 0.38 : 0.24) * rim_caustic);
     }
 
     // Safely unpremultiply backdrop so translucent Windows 11 DWM Acrylic regions never darken.
     float back_a = saturate(back_sample.a);
-    float3 back_rgb = back_a > 0.004 ? saturate(back_sample.rgb / back_a) : float3(0.95, 0.97, 1.0);
+    float3 back_rgb = back_a > 0.004 ? saturate(back_sample.rgb / back_a) : float3(0.95, 0.95, 0.96);
 
-    // Apple vibrancy saturation lift so underlying tones stay luminous and alive through the frost.
+    // Subtle natural vibrancy lift (preserves neutral pearl/graphite without artificial color cast).
     float back_luma = dot(back_rgb, GRAYSCALE_FACTORS);
-    float sat_boost = is_ultra ? 1.30 : 1.16;
+    float sat_boost = is_ultra ? 1.18 : 1.10;
     back_rgb = saturate(lerp(float3(back_luma, back_luma, back_luma), back_rgb, sat_boost));
 
-    // Composite the configured quad tint (solid or gradient) over the frosted backdrop (premultiplied).
+    // Composite the configured quad tint (solid or gradient) over the optically refracted backdrop.
     float4 tint = gradient_color(
         quad.background,
         pt,
@@ -1555,36 +1558,44 @@ LiquidGlassFragmentOutput liquid_glass_fragment(QuadFragmentInput input) {
     float3 glass_pre = tint.rgb * tint_a + back_rgb * back_a * (1.0 - tint_a);
     float glass_a = saturate(tint_a + back_a * (1.0 - tint_a));
 
-    // Adapt specular intensity smoothly between Light glass and Dark obsidian glass.
+    // Adapt specular intensity smoothly between Light pearl glass and Dark obsidian glass.
     float tint_luma = dot(tint.rgb, GRAYSCALE_FACTORS);
     float is_light = smoothstep(0.32, 0.62, tint_luma);
 
-    // Soft rounded top-down glass dome glaze (follows SDF cleanly with zero flat box edges).
+    // Curved glass dome specular reflection + subtle optical thickness depth band.
     float rel_y = saturate((pt.y - quad.bounds.origin.y) / max(quad.bounds.size.y, 1.0));
-    float top_glaze = pow(saturate(1.0 - rel_y * 2.1), 2.2) * lerp(0.05, is_ultra ? 0.15 : 0.08, is_light);
+    float top_glaze = pow(saturate(1.0 - rel_y * 2.3), 2.0) * lerp(0.06, is_ultra ? 0.18 : 0.12, is_light);
 
-    // Directional Fresnel specular rim lighting (top-left bright catchlight + bottom-right soft glass bounce).
-    float2 light_dir = normalize(float2(-0.58, -0.81));
+    // Directional Fresnel specular rim lighting (crisp top-left catchlight + bottom-right internal bounce).
+    float2 light_dir = normalize(float2(-0.55, -0.84));
     float ndotl = dot(edge_normal, light_dir);
-    float rim_sharp = exp(-d_in * (is_ultra ? 0.78 : 1.08));
-    float rim_soft = is_ultra ? exp(-d_in * 0.24) * 0.22 : 0.0;
-    float spec_primary = smoothstep(-0.22, 0.85, ndotl);
-    float spec_bounce = smoothstep(-0.22, 0.85, -ndotl) * 0.45;
-    float rim_strength = rim_sharp * (0.28 + 0.72 * max(spec_primary, spec_bounce)) + rim_soft * spec_primary;
-    float rim_alpha = saturate(rim_strength * lerp(is_ultra ? 0.40 : 0.22, is_ultra ? 0.88 : 0.52, is_light));
-    float3 rim_color = lerp(float3(0.84, 0.93, 1.0), float3(1.0, 1.0, 1.0), spec_primary);
+    float rim_sharp = exp(-d_in * (is_ultra ? 0.82 : 1.02));
+    float rim_soft = exp(-d_in * (is_ultra ? 0.22 : 0.30)) * (is_ultra ? 0.24 : 0.14);
+    float spec_primary = smoothstep(-0.20, 0.82, ndotl);
+    float spec_bounce = smoothstep(-0.20, 0.82, -ndotl) * 0.52;
+    float rim_strength = rim_sharp * (0.34 + 0.66 * max(spec_primary, spec_bounce)) + rim_soft * max(spec_primary, spec_bounce * 0.65);
+    float rim_alpha = saturate(rim_strength * lerp(is_ultra ? 0.44 : 0.30, is_ultra ? 0.94 : 0.72, is_light));
+    // Pure neutral optical white rim (no blue/pastel tint).
+    float3 rim_color = float3(1.0, 1.0, 1.0);
 
     float sheen_a = saturate(top_glaze + rim_alpha * (1.0 - top_glaze));
     if (sheen_a > 0.001) {
-        float3 sheen_rgb = lerp(float3(1.0, 1.0, 1.0), rim_color, saturate(rim_alpha / sheen_a));
-        glass_pre = sheen_rgb * sheen_a + glass_pre * (1.0 - sheen_a);
+        glass_pre = rim_color * sheen_a + glass_pre * (1.0 - sheen_a);
         glass_a = saturate(sheen_a + glass_a * (1.0 - sheen_a));
     }
 
-    // Subtle crisp bottom-right outer edge definition in Light mode so glass stays legible even over white paper.
-    float outer_def = smoothstep(1.35, 0.0, d_in) * is_light * (is_ultra ? 0.13 : 0.10) * (0.35 + 0.65 * (1.0 - spec_primary));
+    // Subtle inner optical thickness shadow band right inside the bottom-right rim for tangible glass depth.
+    float inner_depth = smoothstep(3.8, 1.0, d_in) * smoothstep(0.0, 1.2, d_in) * (1.0 - spec_primary) * lerp(0.18, is_ultra ? 0.11 : 0.08, is_light);
+    if (inner_depth > 0.001) {
+        float3 depth_rgb = lerp(float3(0.0, 0.0, 0.0), float3(0.32, 0.34, 0.38), is_light);
+        glass_pre = depth_rgb * inner_depth + glass_pre * (1.0 - inner_depth);
+        glass_a = saturate(inner_depth + glass_a * (1.0 - inner_depth));
+    }
+
+    // Crisp neutral outer edge definition in Light mode so optical glass stays sculptural over pearl/white surfaces.
+    float outer_def = smoothstep(1.35, 0.0, d_in) * is_light * (is_ultra ? 0.16 : 0.13) * (0.38 + 0.62 * (1.0 - spec_primary));
     if (outer_def > 0.001) {
-        float3 def_rgb = float3(0.42, 0.54, 0.70);
+        float3 def_rgb = float3(0.45, 0.47, 0.51);
         glass_pre = def_rgb * outer_def + glass_pre * (1.0 - outer_def);
         glass_a = saturate(outer_def + glass_a * (1.0 - outer_def));
     }

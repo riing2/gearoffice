@@ -310,8 +310,8 @@ impl FormatEditor for PdfDocument {
             logo_svg: b"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'/>",
         },
         new_command: "file.new.document",
-        // The screen of a document (Word's), whole: what a PDF cannot do is grey (`menu_items` and the buttons below), not left out.
-        command_menus: &[MenuId::File, MenuId::Edit, MenuId::View, MenuId::Insert, MenuId::Format, MenuId::Tools, MenuId::Window, MenuId::Help],
+        // Dedicated PDF Studio menu bar (zero Word-only placeholders).
+        command_menus: &[MenuId::File, MenuId::Edit, MenuId::View, MenuId::Tools, MenuId::Window, MenuId::Help],
         icon: "picture_as_pdf",
         color: 0xd83650,
         context_tones: [
@@ -326,7 +326,7 @@ impl FormatEditor for PdfDocument {
                 bg_alpha: 0.18,
             },
         ],
-        menus: &ibis_office_shell::menu_layout::DOCUMENT_MENUS,
+        menus: &ibis_office_shell::menu_layout::PDF_MENUS,
         fold_order: &[],
         sidebars: empty_menus(),
         mask: KindMask::PDF,
@@ -642,14 +642,42 @@ impl FormatEditor for PdfDocument {
                 entries.insert(at, MenuItem::tr("edit.go-to").icon("arrow_forward").on(|this, window, cx| open_go_to(this, window, cx)).into());
             }
         }
-        // Explicit PDF object deletion menu actions (§7): distinguish stamps, images, and both.
-        let (sel_stamps, sel_images, _sel_sigs) = _editor
+        // Explicit PDF edit tool & object deletion menu actions synced to the single authoritative PdfEditSession.
+        let (active_tool, sel_stamps, sel_images, _sel_sigs) = _editor
             .format_state::<State>()
-            .map(|s| s.session.lock().expect("pdf session lock").selected_object_counts())
-            .unwrap_or((0, 0, 0));
+            .map(|s| {
+                let sess = s.session.lock().expect("pdf session lock");
+                let (st, im, sg) = sess.selected_object_counts();
+                (sess.active_tool, st, im, sg)
+            })
+            .unwrap_or((crate::engine::PdfEditTool::Select, 0, 0, 0));
         {
+            use crate::engine::PdfEditTool;
             use ibis_office_shell::chrome::{MenuEntry, MenuId, MenuItem};
             let entries = menus.items_mut(MenuId::Edit);
+            if !entries.iter().any(|e| matches!(e, MenuEntry::Item(i) if i.id == "pdf.tool.select")) {
+                entries.push(MenuEntry::Separator);
+                for (id, label, icon_name, tool) in [
+                    ("pdf.tool.select", "Công cụ Chọn", "near_me", PdfEditTool::Select),
+                    ("pdf.tool.edit-text", "Sửa chữ PDF", "edit_note", PdfEditTool::EditText),
+                    ("pdf.tool.add-text", "Thêm chữ mới", "text_fields", PdfEditTool::AddText),
+                    ("pdf.tool.erase-text", "Xóa chữ PDF", "ink_eraser", PdfEditTool::EraseText),
+                    ("pdf.tool.move-obj", "Chọn & di chuyển đối tượng", "open_with", PdfEditTool::MoveImage),
+                ] {
+                    entries.push(
+                        MenuItem::new(id, label)
+                            .icon(icon_name)
+                            .checked(active_tool == tool)
+                            .on(move |this, _, cx| {
+                                if let Some(state) = this.format_state::<State>() {
+                                    state.session.lock().expect("pdf session lock").active_tool = tool;
+                                }
+                                cx.notify();
+                            })
+                            .into(),
+                    );
+                }
+            }
             if !entries.iter().any(|e| matches!(e, MenuEntry::Item(i) if i.id == "pdf.delete-selected-stamps")) {
                 entries.push(MenuEntry::Separator);
                 entries.push(
@@ -743,7 +771,7 @@ impl FormatEditor for PdfDocument {
         }
     }
 
-    fn menu_items(editor: &SlideEditor, part: ibis_office_shell::chrome::MenuPart) -> Vec<ibis_office_shell::chrome::MenuEntry> {
+    fn menu_items(_editor: &SlideEditor, part: ibis_office_shell::chrome::MenuPart) -> Vec<ibis_office_shell::chrome::MenuEntry> {
         use ibis_office_shell::chrome::{MenuItem, MenuPart};
         if part == MenuPart::FileExport {
             return vec![
@@ -757,15 +785,154 @@ impl FormatEditor for PdfDocument {
                     .into(),
             ];
         }
-        ibis_office_docx::viewer_menu_items(editor, part)
+        Vec::new()
     }
 
-    fn toolbar_left(_: &SlideEditor) -> Vec<ibis_office_shell::chrome::ToolItem> {
-        grey_buttons(ibis_office_docx::viewer_toolbar_left())
+    /// Dedicated PDF Studio floating toolbar (left groups):
+    /// FILE (Open, Save, Save As, Print, Export) | EDIT TOOLS (Select, Edit Text, Add Text, Erase Text, Object) | HISTORY (Undo, Redo).
+    /// Zero disabled Word placeholders — every button invokes an actual native PDF handler.
+    fn toolbar_left(editor: &SlideEditor) -> Vec<ibis_office_shell::chrome::ToolItem> {
+        use crate::engine::PdfEditTool;
+        use ibis_office_shell::chrome::{MenuItem, ToolButton, ToolItem};
+
+        let (active_tool, can_undo, can_redo) = editor
+            .format_state::<State>()
+            .map(|s| {
+                let sess = s.session.lock().expect("pdf session lock");
+                (sess.active_tool, sess.can_undo(), sess.can_redo())
+            })
+            .unwrap_or((PdfEditTool::Select, false, false));
+
+        let set_tool = |tool: PdfEditTool| {
+            move |this: &mut SlideEditor, _window: &mut Window, cx: &mut Context<SlideEditor>| {
+                if let Some(state) = this.format_state::<State>() {
+                    state.session.lock().expect("pdf session lock").active_tool = tool;
+                }
+                cx.notify();
+            }
+        };
+
+        let export_menu = vec![
+            MenuItem::new("file.export.docx", "Xuất sang Word (.docx)")
+                .icon("description")
+                .on(|this, _, cx| convert_open_docx(this, cx))
+                .into(),
+            MenuItem::new("file.export.xlsx", "Xuất sang Excel (.xlsx)")
+                .icon("table_chart")
+                .on(|this, _, cx| convert_open_xlsx(this, cx))
+                .into(),
+        ];
+
+        vec![
+            // FILE group
+            ToolButton::new("pdf.open", "folder_open", "Mở tệp PDF (Ctrl+O)")
+                .click(|this, window, cx| this.open_file(&ibis_office_shell::actions::Open, window, cx))
+                .into(),
+            ToolButton::new("pdf.save", "save", "Lưu PDF (Ctrl+S)")
+                .disabled(editor.loading || editor.is_read_only())
+                .click(|this, window, cx| this.save(&ibis_office_shell::actions::Save, window, cx))
+                .into(),
+            ToolButton::new("pdf.save-as", "save_as", "Lưu bản sao (Ctrl+Shift+S)")
+                .disabled(editor.loading)
+                .click(|this, window, cx| this.save_as(&ibis_office_shell::actions::SaveAs, window, cx))
+                .into(),
+            ToolButton::new("pdf.print", "print", "In tài liệu (Ctrl+P)")
+                .click(|this, window, cx| this.print(window, cx))
+                .into(),
+            ToolButton::new("pdf.export", "ios_share", "Chuyển đổi & xuất PDF")
+                .menu(export_menu)
+                .into(),
+            ToolItem::Separator,
+            // EDIT TOOLS group (single authoritative PdfEditTool state)
+            ToolButton::new("pdf.tool.select", "near_me", "Chọn văn bản & đối tượng")
+                .on(active_tool == PdfEditTool::Select)
+                .click(set_tool(PdfEditTool::Select))
+                .into(),
+            ToolButton::new("pdf.tool.edit-text", "edit_note", "Sửa chữ trực tiếp trên PDF")
+                .on(active_tool == PdfEditTool::EditText)
+                .click(set_tool(PdfEditTool::EditText))
+                .into(),
+            ToolButton::new("pdf.tool.add-text", "text_fields", "Thêm đoạn chữ mới")
+                .on(active_tool == PdfEditTool::AddText)
+                .click(set_tool(PdfEditTool::AddText))
+                .into(),
+            ToolButton::new("pdf.tool.erase-text", "ink_eraser", "Xóa đoạn chữ")
+                .on(active_tool == PdfEditTool::EraseText)
+                .click(set_tool(PdfEditTool::EraseText))
+                .into(),
+            ToolButton::new("pdf.tool.move-obj", "open_with", "Chọn / di chuyển / xóa dấu & ảnh")
+                .on(active_tool == PdfEditTool::MoveImage)
+                .click(set_tool(PdfEditTool::MoveImage))
+                .into(),
+            ToolItem::Separator,
+            // HISTORY group
+            ToolButton::new("pdf.undo", "undo", "Hoàn tác (Ctrl+Z)")
+                .disabled(!can_undo)
+                .click(|this, _, cx| perform_pdf_undo(this, cx))
+                .into(),
+            ToolButton::new("pdf.redo", "redo", "Làm lại (Ctrl+Y)")
+                .disabled(!can_redo)
+                .click(|this, _, cx| perform_pdf_redo(this, cx))
+                .into(),
+        ]
     }
 
+    /// Dedicated PDF Studio floating toolbar (right groups):
+    /// SEARCH & NAVIGATE (Find, Go to Page) | VIEW & ZOOM (Zoom Out, Zoom In, Fit Page) | SIGN (VGCA / VNPT-CA).
     fn toolbar_right(editor: &SlideEditor) -> Vec<ibis_office_shell::chrome::ToolItem> {
-        grey_buttons(ibis_office_docx::viewer_toolbar_right(editor))
+        use ibis_office_shell::chrome::{MenuItem, ToolButton, ToolItem};
+
+        let (has_text, has_pages) = editor
+            .format_state::<State>()
+            .map(|s| {
+                let mut v = s.viewer.lock().expect("pdf viewer lock");
+                (v.has_text(), !v.pages.is_empty())
+            })
+            .unwrap_or((false, false));
+
+        let sign_menu = vec![
+            MenuItem::new("pdf.sign.vgca-approved", "Ký số VGCA (Ký phê duyệt)…")
+                .icon("verified_user")
+                .on(|this, _, cx| start_pdf_sign(this, crate::sign::SignProvider::VgcaApproved, cx))
+                .into(),
+            MenuItem::new("pdf.sign.vgca-issued", "Ký số VGCA (Ký ban hành)…")
+                .icon("workspace_premium")
+                .on(|this, _, cx| start_pdf_sign(this, crate::sign::SignProvider::VgcaIssued, cx))
+                .into(),
+            MenuItem::new("pdf.sign.vnpt-ca", "Ký số VNPT-CA…")
+                .icon("draw")
+                .on(|this, _, cx| start_pdf_sign(this, crate::sign::SignProvider::VnptCa, cx))
+                .into(),
+        ];
+
+        vec![
+            // SEARCH & PAGE NAVIGATION
+            ToolButton::new("find-search", "search", "Tìm kiếm trong PDF (Ctrl+F)")
+                .disabled(!has_text)
+                .click(|this, window, cx| open_find(this, window, cx))
+                .into(),
+            ToolButton::new("pdf.go-to", "find_in_page", "Đi tới trang…")
+                .disabled(!has_pages)
+                .click(|this, window, cx| open_go_to(this, window, cx))
+                .into(),
+            ToolItem::Separator,
+            // ZOOM & FIT CONTROLS
+            ToolButton::new("pdf.zoom-out", "zoom_out", "Thu nhỏ")
+                .click(|this, window, cx| this.step_zoom(false, window, cx))
+                .into(),
+            ToolButton::new("pdf.zoom-in", "zoom_in", "Phóng to")
+                .click(|this, window, cx| this.step_zoom(true, window, cx))
+                .into(),
+            ToolButton::new("pdf.zoom-fit", "fit_screen", "Vừa khung trang")
+                .on(editor.zoom.is_none())
+                .click(|this, window, cx| this.set_zoom(None, window, cx))
+                .into(),
+            ToolItem::Separator,
+            // DIGITAL SIGNATURE
+            ToolButton::new("pdf.sign", "verified_user", "Ký số PDF (VGCA / VNPT-CA)")
+                .menu(sign_menu)
+                .into(),
+        ]
     }
 
     /// The keys the menus name as their shortcuts do what the menu item does (⌘C, ⌘A, ⌘F, ⌘Z...);
@@ -1004,15 +1171,11 @@ impl FormatEditor for PdfDocument {
                     false,
                 ))
         };
-        let (active_tool, can_undo, can_redo, protection_warning) = {
-            let sess = session.lock().expect("pdf session lock");
-            (
-                sess.active_tool,
-                sess.can_undo(),
-                sess.can_redo(),
-                sess.protection.warning_banner_vi(),
-            )
-        };
+        let protection_warning = session
+            .lock()
+            .expect("pdf session lock")
+            .protection
+            .warning_banner_vi();
         let text_edit_bar = text_edit_open.then(|| {
             pdf_text_edit_bar(
                 &text_edit_input,
@@ -1036,8 +1199,8 @@ impl FormatEditor for PdfDocument {
         let has_obj_sel = sel_stamps > 0 || sel_images > 0 || sel_sigs > 0;
         let selection_bar = (has_text_sel || has_obj_sel)
             .then(|| pdf_selection_bar(has_text_sel, sel_stamps, sel_images, sel_sigs, cx));
-        let tool_bar = (!text_edit_open && !has_text_sel && !has_obj_sel)
-            .then(|| pdf_edit_tool_bar(active_tool, can_undo, can_redo, cx));
+        // PDF edit tools now live directly in the main Floating Liquid Glass Toolbar (`toolbar_left`/`toolbar_right`);
+        // no duplicate floating tool pill over the canvas.
         let signed_banner = protection_warning.map(|msg| pdf_protection_banner(msg, true, cx));
         let open_error_banner = state.open_error.clone().map(|err| {
             pdf_protection_banner(format!("Không thể mở tài liệu PDF: {err}"), false, cx)
@@ -1259,7 +1422,6 @@ impl FormatEditor for PdfDocument {
             })
             .children(signed_banner)
             .children(open_error_banner)
-            .children(tool_bar)
             .children(selection_bar)
             .children(text_edit_bar)
             .children(find_bar)
@@ -1367,6 +1529,7 @@ fn paint_selection_and_handles(
 }
 
 /// Compact Liquid Glass PDF tool selector pill (Select / Edit Text / Add Text / Erase / Object / Undo / Redo).
+#[allow(dead_code)]
 fn pdf_edit_tool_bar(
     active_tool: crate::engine::PdfEditTool,
     can_undo: bool,
@@ -1377,8 +1540,13 @@ fn pdf_edit_tool_bar(
     use ibis_office_shell::design_system::GearTheme;
 
     let tokens = GearTheme::current();
-    let glass = GearTheme::liquid_glass(tokens.scheme);
-    let pdf_accent = rgb(0xdc2626);
+    let float_mat = GearTheme::material(
+        ibis_office_shell::design_system::MaterialRole::FloatingGlass,
+        tokens.scheme,
+        Some(ibis_formats::Kind::Pdf),
+    );
+    let border_style = GearTheme::glass_border_style();
+    let pdf_accent_grad = GearTheme::format_accent_gradient(tokens.scheme, ibis_formats::Kind::Pdf);
 
     let tools: &[(PdfEditTool, &str, &str)] = &[
         (PdfEditTool::Select, "pdf-tool-select", "Chọn"),
@@ -1394,12 +1562,13 @@ fn pdf_edit_tool_bar(
         .top(px(14.))
         .left(px(16.))
         .occlude()
-        .bg(GearTheme::liquid_glass_gradient(tokens.scheme))
-        .border_color(glass.rim_soft)
+        .bg(float_mat.bg)
+        .border_style(border_style)
+        .border_color(float_mat.border)
         .rounded_full()
         .px(px(8.))
         .py(px(5.))
-        .shadow(GearTheme::liquid_glass_shadow(tokens.scheme))
+        .shadow(float_mat.shadows)
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .children(tools.iter().map(|&(tool, id, label)| {
             let active = active_tool == tool;
@@ -1410,7 +1579,7 @@ fn pdf_edit_tool_bar(
                 .rounded_full()
                 .text_xs()
                 .cursor_pointer()
-                .when(active, |d| d.bg(pdf_accent).text_color(gpui_kit::white()))
+                .when(active, |d| d.bg(pdf_accent_grad.clone()).text_color(gpui_kit::white()).font_weight(gpui_kit::FontWeight::SEMIBOLD))
                 .when(!active, |d| {
                     d.text_color(tokens.text.primary)
                         .hover(move |s| s.bg(tokens.surfaces.pill_hover))
@@ -2818,31 +2987,4 @@ fn page_bar(editor: &SlideEditor, input: &Entity<InputState>, cx: &mut Context<S
             cx.notify();
         })))
         .into_any_element()
-}
-
-/// The document's buttons of the toolbar, grey (and what is in their menus): none of them does anything to a PDF.
-fn grey_buttons(items: Vec<ibis_office_shell::chrome::ToolItem>) -> Vec<ibis_office_shell::chrome::ToolItem> {
-    use ibis_office_shell::chrome::{MenuEntry, ToolItem};
-    fn grey(entries: &mut [MenuEntry]) {
-        for entry in entries {
-            match entry {
-                MenuEntry::Item(item) => item.disabled = true,
-                MenuEntry::Submenu(sub) => grey(&mut sub.items),
-                _ => {}
-            }
-        }
-    }
-    items
-        .into_iter()
-        .map(|item| match item {
-            ToolItem::Button(mut b) => {
-                b.disabled = true;
-                if let Some(menu) = b.menu.as_mut() {
-                    grey(menu);
-                }
-                ToolItem::Button(b)
-            }
-            other => other,
-        })
-        .collect()
 }

@@ -485,30 +485,36 @@ impl SlideEditor {
             _ => String::new(),
         };
         if editing_text.is_none(){let lines=super::formula_layout::visual_lines(&content,width,window);self.wb_mut().bar_shapes=lines.iter().map(|(_,l)|std::rc::Rc::new(super::formula_layout::shape_bar_line(l,window))).collect();self.wb_mut().bar_visual_lines=lines;}
+        let gear_tokens = crate::shell::design_system::GearTheme::current();
+        let formula_mat = crate::shell::design_system::GearTheme::material(
+            crate::shell::design_system::MaterialRole::RegularGlass,
+            gear_tokens.scheme,
+            Some(ibis_formats::Kind::Workbook),
+        );
         let field = || {
             div().cursor_text()
-                .h(px(if expanded { bar_height } else { 22. }))
-                .px_2()
+                .h(px(if expanded { bar_height } else { 26. }))
+                .px(px(10.))
                 .flex()
                 .when(!expanded, |d| d.items_center())
                 .border_1()
-                .border_color(theme.border)
-                .rounded_sm()
-                .bg(theme.background)
+                .border_color(gear_tokens.borders.hairline)
+                .rounded(px(8.))
+                .bg(gear_tokens.surfaces.elevated)
         };
         let bar=h_flex()
-            .h(px(if expanded { bar_height + 8. } else { 30. }))
+            .h(px(if expanded { bar_height + 10. } else { 36. }))
             .flex_shrink_0()
-            .px_2()
+            .px(px(10.))
             .gap_2()
             .when(!expanded, |d| d.items_center())
-            .when(expanded, |d| d.items_start().py(px(4.)))
+            .when(expanded, |d| d.items_start().py(px(5.)))
             .text_sm()
             // 設定 > スプレッドシート > 数式バーの英数フォント (#149).
             .when_some(crate::shell::settings_dialog::formula_bar_font(), |d, family| d.font_family(family))
-            .bg(theme.title_bar)
+            .bg(formula_mat.bg)
             .border_b_1()
-            .border_color(theme.border)
+            .border_color(gear_tokens.borders.hairline)
             .child({
                 let arrow_color = theme.muted_foreground;
                 div()
@@ -965,8 +971,10 @@ impl SlideEditor {
     /// The tabs of the worksheets along the bottom, as in Excel.
     pub(crate) fn render_sheet_tabs(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        let green = rgb(SELECTION_COLOR);
-        let (background, border, muted, hover) = (theme.background, theme.border, theme.muted_foreground, theme.muted);
+        let gear_tokens = crate::shell::design_system::GearTheme::current();
+        let green = crate::shell::design_system::GearTheme::format_accent(&gear_tokens, ibis_formats::Kind::Workbook);
+        let active_capsule_bg = crate::shell::design_system::GearTheme::format_accent_soft(gear_tokens.scheme, ibis_formats::Kind::Workbook);
+        let (background, border, muted, hover) = (gear_tokens.surfaces.elevated, gear_tokens.borders.hairline, gear_tokens.text.secondary, gear_tokens.surfaces.pill_hover);
         let drag = self.wb().tab_drag.as_ref().filter(|d| d.active);
         let positions = drag.map(|d| d.positions()).unwrap_or_default();
         let make_tab = |index: usize, slide: &ibis_doc_model::Slide, overlay: bool| {
@@ -978,32 +986,37 @@ impl SlideEditor {
             // The sheet's tab colour: a bar of it under the sheet name both
             // when active and when inactive.
             let tab_color = sheet_of(slide).and_then(|(_, sheet)| sheet.tab_color);
-            let tab_fill = tab_color.map(|c| rgb(c.0));
+            let tab_fill: Option<Hsla> = tab_color.map(|c| rgb(c.0).into());
             let tab = div()
                 .id(if overlay { ("sheet-tab-drag", id.0) } else { ("sheet-tab", id.0) })
                 .relative()
                 .flex()
                 .flex_shrink_0()
                 .items_center()
-                .h_full()
-                .px_4()
-                .border_r_1()
-                .border_color(border)
+                .h(px(26.))
+                .my(px(2.))
+                .mx(px(2.))
+                .px(px(12.))
+                .rounded(px(8.))
                 .map(|d| {
                     if grouped && !overlay {
-                        let d = d.bg(background).text_color(theme.foreground);
+                        let d = d.bg(background).text_color(gear_tokens.text.primary);
                         match tab_fill {
-                            Some(fill) => d.child(div().absolute().left_0().right_0().bottom_0().h(px(4.)).bg(fill)),
+                            Some(fill) => d.child(div().absolute().left(px(8.)).right(px(8.)).bottom(px(1.)).h(px(3.)).rounded_full().bg(fill)),
                             None => d,
                         }
                     } else if current || overlay {
                         let bar = tab_fill.unwrap_or(green);
-                        let d = d.bg(background).text_color(if current { green.into() } else { muted });
+                        let d = d
+                            .bg(active_capsule_bg)
+                            .border_1()
+                            .border_color(if current { green } else { gear_tokens.borders.hairline })
+                            .text_color(if current { green } else { muted });
                         let d = if current { d.font_weight(FontWeight::SEMIBOLD) } else { d };
-                        d.child(div().absolute().left_0().right_0().bottom_0().h(px(if tab_fill.is_some() { 4. } else if current { 2. } else { 0. })).bg(bar))
+                        d.child(div().absolute().left(px(10.)).right(px(10.)).bottom(px(1.)).h(px(if tab_fill.is_some() { 3. } else if current { 2. } else { 0. })).rounded_full().bg(bar))
                     } else if let Some(fill) = tab_fill {
                         d.text_color(muted).hover(move |s| s.bg(hover)).child(
-                            div().absolute().left_0().right_0().bottom_0().h(px(4.)).bg(fill),
+                            div().absolute().left(px(10.)).right(px(10.)).bottom(px(1.)).h(px(3.)).rounded_full().bg(fill),
                         )
                     } else {
                         d.text_color(muted).hover(move |s| s.bg(hover))

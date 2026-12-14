@@ -106,10 +106,75 @@ pub struct ScreenMenus {
     pub contexts: &'static [ContextSpec],
 }
 
-/// The menus of the document screen, the spreadsheet screen and the presentation screen.
+/// The menus of the document screen, the spreadsheet screen, the presentation screen, and the dedicated PDF Studio screen.
 pub const DOCUMENT_MENUS: ScreenMenus = ScreenMenus { menus: super::menu_layout_data::DOC, contexts: super::menu_layout_data::DOC_CONTEXT };
 pub const SHEET_MENUS: ScreenMenus = ScreenMenus { menus: super::menu_layout_data::SHEET, contexts: super::menu_layout_data::SHEET_CONTEXT };
 pub const SLIDE_MENUS: ScreenMenus = ScreenMenus { menus: super::menu_layout_data::SLIDE, contexts: super::menu_layout_data::SLIDE_CONTEXT };
+
+const PDF_MENU_SPECS: &[MenuSpec] = &[
+    MenuSpec { id: MenuId::File, items: &[
+        LayoutItem::Cmd("file.start-window"),
+        LayoutItem::Sep,
+        LayoutItem::Cmd("file.open"),
+        LayoutItem::Sub { id: Some("file.recent"), label_key: "file.recent", items: &[] },
+        LayoutItem::Sep,
+        LayoutItem::Cmd("file.save"),
+        LayoutItem::Cmd("file.save-as"),
+        LayoutItem::Sep,
+        LayoutItem::Sub { id: Some("file.export"), label_key: "file.export", items: &[
+            LayoutItem::Cmd("file.export.docx"),
+            LayoutItem::Cmd("file.export.xlsx"),
+        ] },
+        LayoutItem::Cmd("file.print"),
+        LayoutItem::Cmd("window.open-in-office"),
+        LayoutItem::Sep,
+        LayoutItem::Cmd("tools.settings"),
+        LayoutItem::Cmd("file.close"),
+        LayoutItem::Cmd("file.quit"),
+    ] },
+    MenuSpec { id: MenuId::Edit, items: &[
+        LayoutItem::Cmd("edit.undo"),
+        LayoutItem::Cmd("edit.redo"),
+        LayoutItem::Sep,
+        LayoutItem::Cmd("edit.copy"),
+        LayoutItem::Cmd("edit.select-all"),
+        LayoutItem::Sep,
+        LayoutItem::Cmd("edit.find-replace"),
+        LayoutItem::Cmd("edit.go-to"),
+        LayoutItem::Sep,
+        LayoutItem::Cmd("pdf.tool.select"),
+        LayoutItem::Cmd("pdf.tool.edit-text"),
+        LayoutItem::Cmd("pdf.tool.add-text"),
+        LayoutItem::Cmd("pdf.tool.erase-text"),
+        LayoutItem::Cmd("pdf.tool.move-obj"),
+        LayoutItem::Sep,
+        LayoutItem::Cmd("pdf.delete-selected-stamps"),
+        LayoutItem::Cmd("pdf.delete-selected-images"),
+        LayoutItem::Cmd("pdf.delete-selected-both"),
+    ] },
+    MenuSpec { id: MenuId::View, items: &[
+        LayoutItem::Cmd("view.zoom-in"),
+        LayoutItem::Cmd("view.zoom-out"),
+        LayoutItem::Cmd("view.zoom-100"),
+        LayoutItem::Cmd("view.zoom-fit"),
+    ] },
+    MenuSpec { id: MenuId::Tools, items: &[
+        LayoutItem::Cmd("pdf.sign.vgca-approved"),
+        LayoutItem::Cmd("pdf.sign.vgca-issued"),
+        LayoutItem::Cmd("pdf.sign.vnpt-ca"),
+        LayoutItem::Sep,
+        LayoutItem::Cmd("tools.settings"),
+    ] },
+    MenuSpec { id: MenuId::Window, items: &[
+        LayoutItem::Dynamic(DynamicKind::OpenWindows),
+    ] },
+    MenuSpec { id: MenuId::Help, items: &[
+        LayoutItem::Cmd("help.shortcuts"),
+        LayoutItem::Cmd("help.about"),
+    ] },
+];
+
+pub const PDF_MENUS: ScreenMenus = ScreenMenus { menus: PDF_MENU_SPECS, contexts: &[] };
 
 /// A menu that a button of the title row opens (not a menu of the bar): the same definition on the three screens.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

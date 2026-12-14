@@ -395,43 +395,47 @@ impl GearTheme {
             },
             GlassLevel::Regular => GlassMaterial {
                 bg: hex_hsla(
-                    if is_dark { 0x191d26 } else { 0xf8fafd },
-                    if perf { 0.99 } else if is_dark { if ultra { 0.62 } else { 0.78 } } else if ultra { 0.62 } else { 0.80 },
+                    if is_dark { 0x1c1e22 } else { 0xffffff },
+                    if perf { 0.99 } else if is_dark { if ultra { 0.42 } else { 0.54 } } else if ultra { 0.36 } else { 0.48 },
                 ),
                 border: hex_hsla(
-                    if is_dark { 0xffffff } else if ultra { 0xffffff } else { 0xd6dfec },
-                    if perf { 1.0 } else if is_dark { if ultra { 0.14 } else { 0.11 } } else if ultra { 0.65 } else { 0.80 },
+                    if is_dark { 0xffffff } else { 0xffffff },
+                    if perf { 1.0 } else if is_dark { if ultra { 0.20 } else { 0.14 } } else if ultra { 0.82 } else { 0.72 },
                 ),
                 shadows: if perf {
                     vec![]
                 } else if ultra {
-                    vec![inset_rim(0.55), drop_shadow(4.0, 14.0, 0.07)]
+                    vec![inset_rim(0.75), drop_shadow(6.0, 18.0, 0.09), drop_shadow(1.0, 3.0, 0.05)]
                 } else {
-                    vec![drop_shadow(2.0, 8.0, 0.05)]
+                    vec![inset_rim(0.55), drop_shadow(4.0, 12.0, 0.07)]
                 },
-                radius: if ultra { 14.0 } else { 10.0 },
+                radius: if ultra { 16.0 } else { 14.0 },
             },
             GlassLevel::Elevated => GlassMaterial {
                 bg: hex_hsla(
-                    if is_dark { 0x1e232e } else { 0xfbfcfe },
-                    if perf { 0.99 } else if is_dark { if ultra { 0.70 } else { 0.84 } } else if ultra { 0.70 } else { 0.86 },
+                    if is_dark { 0x1e2025 } else { 0xffffff },
+                    if perf { 0.99 } else if is_dark { if ultra { 0.46 } else { 0.58 } } else if ultra { 0.40 } else { 0.52 },
                 ),
                 border: hex_hsla(
-                    if is_dark { 0xffffff } else { 0xd8e0ec },
-                    if perf { 1.0 } else if is_dark { if ultra { 0.15 } else { 0.12 } } else if ultra { 0.72 } else { 0.82 },
+                    if is_dark { 0xffffff } else { 0xffffff },
+                    if perf { 1.0 } else if is_dark { if ultra { 0.22 } else { 0.16 } } else if ultra { 0.86 } else { 0.78 },
                 ),
                 shadows: if perf {
                     vec![drop_shadow(2.0, 8.0, 0.10)]
                 } else if ultra {
                     vec![
-                        inset_rim(0.60),
-                        drop_shadow(10.0, 28.0, 0.12),
-                        drop_shadow(2.0, 6.0, 0.05),
+                        inset_rim(0.85),
+                        drop_shadow(10.0, 28.0, 0.13),
+                        drop_shadow(2.0, 6.0, 0.06),
                     ]
                 } else {
-                    vec![drop_shadow(6.0, 18.0, 0.09)]
+                    vec![
+                        inset_rim(0.65),
+                        drop_shadow(6.0, 18.0, 0.10),
+                        drop_shadow(1.5, 4.0, 0.05),
+                    ]
                 },
-                radius: if ultra { 16.0 } else { 14.0 },
+                radius: if ultra { 18.0 } else { 16.0 },
             },
             GlassLevel::Accent => GlassMaterial {
                 bg: hex_hsla(0x2563eb, if is_dark { 0.28 } else if ultra { 0.16 } else { 0.12 }),
@@ -534,54 +538,50 @@ impl GearTheme {
         }
     }
 
-    /// Workspace backdrop gradient adapted to the active quality mode:
-    /// - Performance: crisp flat slate `#EEF2F7`
-    /// - Balanced: soft lavender-blue `#E8EFF9` -> `#EEF0FE`
-    /// - Ultra: luminous sky-cyan Liquid Glass `#D4ECFF` -> `#E6E8FF`
+    /// Neutral Apple Pearl White / Silver Gray (Light) & Graphite / Obsidian (Dark) workspace backdrop.
+    /// Zero pastel blue/purple wash — lets optical glass lenses and document content stand out naturally.
     pub fn workspace_gradient(scheme: ColorScheme) -> Background {
         let mode = Self::performance_mode();
         match (scheme, mode) {
-            (ColorScheme::Light, PerformanceMode::Performance | PerformanceMode::ReducedTransparency) => gpui::rgb(0xeef2f7).into(),
+            (ColorScheme::Light, PerformanceMode::Performance | PerformanceMode::ReducedTransparency) => gpui::rgb(0xf2f3f5).into(),
             (ColorScheme::Light, PerformanceMode::Auto | PerformanceMode::ReducedMotion) => gpui::linear_gradient(
                 145.0,
-                gpui::linear_color_stop(gpui::rgb(0xe8eff9), 0.0),
-                gpui::linear_color_stop(gpui::rgb(0xeef0fe), 1.0),
+                gpui::linear_color_stop(gpui::rgb(0xf5f6f8), 0.0),
+                gpui::linear_color_stop(gpui::rgb(0xe8eaef), 1.0),
             ),
             (ColorScheme::Light, PerformanceMode::HighQuality) => gpui::linear_gradient(
-                135.0,
-                gpui::linear_color_stop(gpui::rgb(0xd4ecff), 0.0),
-                gpui::linear_color_stop(gpui::rgb(0xe8e6ff), 1.0),
+                140.0,
+                gpui::linear_color_stop(gpui::rgb(0xf7f8fa), 0.0),
+                gpui::linear_color_stop(gpui::rgb(0xe5e7ec), 1.0),
             ),
-            (ColorScheme::Dark, PerformanceMode::Performance | PerformanceMode::ReducedTransparency) => gpui::rgb(0x14171f).into(),
+            (ColorScheme::Dark, PerformanceMode::Performance | PerformanceMode::ReducedTransparency) => gpui::rgb(0x161719).into(),
             (ColorScheme::Dark, PerformanceMode::Auto | PerformanceMode::ReducedMotion) => gpui::linear_gradient(
                 145.0,
-                gpui::linear_color_stop(gpui::rgb(0x14171f), 0.0),
-                gpui::linear_color_stop(gpui::rgb(0x191d26), 1.0),
+                gpui::linear_color_stop(gpui::rgb(0x141517), 0.0),
+                gpui::linear_color_stop(gpui::rgb(0x1c1d21), 1.0),
             ),
             (ColorScheme::Dark, PerformanceMode::HighQuality) => gpui::linear_gradient(
-                135.0,
-                gpui::linear_color_stop(gpui::rgb(0x131823), 0.0),
-                gpui::linear_color_stop(gpui::rgb(0x1a1e2b), 1.0),
+                140.0,
+                gpui::linear_color_stop(gpui::rgb(0x121316), 0.0),
+                gpui::linear_color_stop(gpui::rgb(0x1d1f24), 1.0),
             ),
         }
     }
 
-    /// Renders the full-window Apple Liquid Glass translucent tint over native Windows 11 Desktop Acrylic blur.
-    /// No opaque fill and no flat geometric shapes — lets real hardware-accelerated DWM blur shine through
-    /// seamlessly behind TitleBar, MenuBar, Toolbar, Workspace margins, Ruler, StatusBar, and GearAI Sidebar.
+    /// Renders the full-window neutral Apple Liquid Glass translucent veil over native Windows 11 Desktop Acrylic blur.
     pub fn render_ultra_liquid_backdrop(scheme: ColorScheme) -> AnyElement {
         let is_dark = matches!(scheme, ColorScheme::Dark);
         let glass_veil = if is_dark {
             gpui::linear_gradient(
                 145.0,
-                gpui::linear_color_stop(gpui::rgba(0x121826_85), 0.0),
-                gpui::linear_color_stop(gpui::rgba(0x181E2E_7A), 1.0),
+                gpui::linear_color_stop(gpui::rgba(0x131417_7A), 0.0),
+                gpui::linear_color_stop(gpui::rgba(0x1B1C20_6E), 1.0),
             )
         } else {
             gpui::linear_gradient(
                 145.0,
-                gpui::linear_color_stop(gpui::rgba(0xF2F7FF_6B), 0.0),
-                gpui::linear_color_stop(gpui::rgba(0xEAEFFF_5C), 1.0),
+                gpui::linear_color_stop(gpui::rgba(0xF7F8FA_5C), 0.0),
+                gpui::linear_color_stop(gpui::rgba(0xECEDF0_4D), 1.0),
             )
         };
 
@@ -624,28 +624,28 @@ impl GearTheme {
             ColorScheme::Light => DesignTokens {
                 scheme,
                 surfaces: SurfaceTokens {
-                    window_bg: hex_hsla(0xeef2f7, window_alpha),
-                    titlebar: hex_hsla(0xf4f6fa, header_alpha),
-                    toolbar: hex_hsla(0xf8fafd, bar_alpha),
-                    canvas_bg: hex_hsla(0xeef2f7, 1.0),
+                    window_bg: hex_hsla(0xf3f4f6, window_alpha),
+                    titlebar: hex_hsla(0xf6f7f9, header_alpha),
+                    toolbar: hex_hsla(0xffffff, bar_alpha),
+                    canvas_bg: hex_hsla(0xf1f2f5, 1.0),
                     elevated: hex_hsla(0xffffff, 1.0),
-                    elevated_hover: hex_hsla(0xf4f7fc, 1.0),
-                    inspector: hex_hsla(0xf8fafd, glass_alpha),
-                    inspector_header: hex_hsla(0xf4f6fa, header_alpha),
-                    popover: hex_hsla(0xffffff, if effects { 0.94 } else { 1.0 }),
-                    pill_bg: hex_hsla(0xe4eaf3, 0.78),
-                    pill_hover: hex_hsla(0xd6dfec, 0.88),
+                    elevated_hover: hex_hsla(0xf5f6f8, 1.0),
+                    inspector: hex_hsla(0xf9fafb, glass_alpha),
+                    inspector_header: hex_hsla(0xf6f7f9, header_alpha),
+                    popover: hex_hsla(0xffffff, if effects { 0.92 } else { 1.0 }),
+                    pill_bg: hex_hsla(0xe7e9ee, 0.78),
+                    pill_hover: hex_hsla(0xdcdfe6, 0.88),
                 },
                 text: TextTokens {
-                    primary: hex_hsla(0x111827, 1.0),
-                    secondary: hex_hsla(0x4b5563, 1.0),
-                    tertiary: hex_hsla(0x808c9e, 1.0),
+                    primary: hex_hsla(0x111318, 1.0),
+                    secondary: hex_hsla(0x525760, 1.0),
+                    tertiary: hex_hsla(0x828894, 1.0),
                     on_accent: hex_hsla(0xffffff, 1.0),
                 },
                 borders: BorderTokens {
-                    hairline: hex_hsla(0xd6dfec, 0.92),
-                    subtle: hex_hsla(0xe4ebf5, 0.92),
-                    strong: hex_hsla(0xbcc9dc, 1.0),
+                    hairline: hex_hsla(0xd6d9e0, 0.90),
+                    subtle: hex_hsla(0xe5e7ec, 0.90),
+                    strong: hex_hsla(0xc0c5ce, 1.0),
                     focus_ring: hex_hsla(0x2563eb, 0.55),
                 },
                 accents: AccentTokens {
@@ -664,22 +664,22 @@ impl GearTheme {
             ColorScheme::Dark => DesignTokens {
                 scheme,
                 surfaces: SurfaceTokens {
-                    window_bg: hex_hsla(0x14171f, window_alpha),
-                    titlebar: hex_hsla(0x191d26, header_alpha),
-                    toolbar: hex_hsla(0x1e232e, bar_alpha),
-                    canvas_bg: hex_hsla(0x14171f, 1.0),
-                    elevated: hex_hsla(0x242a36, 1.0),
-                    elevated_hover: hex_hsla(0x2c3342, 1.0),
-                    inspector: hex_hsla(0x1e232e, glass_alpha),
-                    inspector_header: hex_hsla(0x191d26, header_alpha),
-                    popover: hex_hsla(0x242a36, if effects { 0.92 } else { 1.0 }),
-                    pill_bg: hex_hsla(0x282f3d, 0.82),
-                    pill_hover: hex_hsla(0x333c4d, 0.90),
+                    window_bg: hex_hsla(0x151618, window_alpha),
+                    titlebar: hex_hsla(0x1a1b1f, header_alpha),
+                    toolbar: hex_hsla(0x1f2126, bar_alpha),
+                    canvas_bg: hex_hsla(0x151618, 1.0),
+                    elevated: hex_hsla(0x24262c, 1.0),
+                    elevated_hover: hex_hsla(0x2d3037, 1.0),
+                    inspector: hex_hsla(0x1e2025, glass_alpha),
+                    inspector_header: hex_hsla(0x1a1b1f, header_alpha),
+                    popover: hex_hsla(0x23252b, if effects { 0.90 } else { 1.0 }),
+                    pill_bg: hex_hsla(0x2a2d34, 0.80),
+                    pill_hover: hex_hsla(0x363a43, 0.90),
                 },
                 text: TextTokens {
-                    primary: hex_hsla(0xf1f5f9, 1.0),
-                    secondary: hex_hsla(0xa3b1c6, 1.0),
-                    tertiary: hex_hsla(0x6e7e94, 1.0),
+                    primary: hex_hsla(0xf3f4f6, 1.0),
+                    secondary: hex_hsla(0xa6abb5, 1.0),
+                    tertiary: hex_hsla(0x737985, 1.0),
                     on_accent: hex_hsla(0xffffff, 1.0),
                 },
                 borders: BorderTokens {
@@ -745,56 +745,61 @@ impl GearTheme {
         )
     }
 
-    /// Refined neutral frosted Top Header / Titlebar surface `(background, bottom_border)` with a
-    /// subtle whisper tint per module (Word Sapphire, Excel Emerald, PowerPoint Coral, PDF Ruby)
-    /// — never an oversaturated full-width bar.
+    /// Signature module-tinted Liquid Glass Top Header / Titlebar surface `(background, bottom_border)`:
+    /// Word (Sapphire Blue), Excel (Emerald Green), PowerPoint (Warm Coral), PDF (Ruby Rose).
+    /// Active in Auto, HighQuality (translucent over DWM Acrylic), and Performance modes so each app
+    /// keeps its unmistakable brand identity instead of turning flat white.
     pub fn header_surface(scheme: ColorScheme, kind: Kind) -> (Hsla, Hsla) {
-        if Self::is_ultra_glass() {
-            return (gpui::transparent_black(), gpui::transparent_black());
-        }
-        let a = if Self::visual_effects_enabled() {
+        let a = if !Self::visual_effects_enabled() {
+            1.0
+        } else if Self::is_ultra_glass() {
             match scheme {
-                ColorScheme::Light => 0.84,
-                ColorScheme::Dark => 0.84,
+                ColorScheme::Light => 0.62,
+                ColorScheme::Dark => 0.66,
             }
         } else {
-            1.0
+            match scheme {
+                ColorScheme::Light => 0.86,
+                ColorScheme::Dark => 0.88,
+            }
         };
         match (scheme, kind) {
-            (ColorScheme::Light, Kind::Document) => (hex_hsla(0xeef3fb, a), hex_hsla(0xd4e0f2, 0.85)),
-            (ColorScheme::Light, Kind::Workbook) => (hex_hsla(0xedf7f1, a), hex_hsla(0xcfe6d9, 0.85)),
-            (ColorScheme::Light, Kind::Presentation) => (hex_hsla(0xfaf2ee, a), hex_hsla(0xebd4ca, 0.85)),
-            (ColorScheme::Light, Kind::Pdf) => (hex_hsla(0xfaf0f2, a), hex_hsla(0xecd0d5, 0.85)),
-            (ColorScheme::Dark, Kind::Document) => (hex_hsla(0x19202d, a), hex_hsla(0x2a364c, 0.85)),
-            (ColorScheme::Dark, Kind::Workbook) => (hex_hsla(0x16241f, a), hex_hsla(0x243f35, 0.85)),
-            (ColorScheme::Dark, Kind::Presentation) => (hex_hsla(0x261d1b, a), hex_hsla(0x42302b, 0.85)),
-            (ColorScheme::Dark, Kind::Pdf) => (hex_hsla(0x261a1e, a), hex_hsla(0x422a32, 0.85)),
+            (ColorScheme::Light, Kind::Document) => (hex_hsla(0xdbeafe, a), hex_hsla(0xbfdbfe, 0.85)),
+            (ColorScheme::Light, Kind::Workbook) => (hex_hsla(0xd1fae5, a), hex_hsla(0xa7f3d0, 0.85)),
+            (ColorScheme::Light, Kind::Presentation) => (hex_hsla(0xffedd5, a), hex_hsla(0xfed7aa, 0.85)),
+            (ColorScheme::Light, Kind::Pdf) => (hex_hsla(0xffe4e6, a), hex_hsla(0xfecdd3, 0.85)),
+            (ColorScheme::Dark, Kind::Document) => (hex_hsla(0x172554, a), hex_hsla(0x1e3a8a, 0.85)),
+            (ColorScheme::Dark, Kind::Workbook) => (hex_hsla(0x064e3b, a), hex_hsla(0x065f46, 0.85)),
+            (ColorScheme::Dark, Kind::Presentation) => (hex_hsla(0x431407, a), hex_hsla(0x7c2d12, 0.85)),
+            (ColorScheme::Dark, Kind::Pdf) => (hex_hsla(0x4c0519, a), hex_hsla(0x881337, 0.85)),
         }
     }
 
-    /// Neutral frosted Menu Bar surface directly below the Titlebar so the 3-row chrome
-    /// transitions seamlessly from Titlebar → Menu Bar → Floating Ribbon/Toolbar.
+    /// Lighter transitional module-tinted Liquid Glass Menu Bar directly below the Titlebar,
+    /// flowing smoothly into the neutral pearl/graphite workspace and floating optical glass toolbar.
     pub fn menubar_surface(scheme: ColorScheme, kind: Kind) -> Hsla {
-        if Self::is_ultra_glass() {
-            return gpui::transparent_black();
-        }
-        let a = if Self::visual_effects_enabled() {
+        let a = if !Self::visual_effects_enabled() {
+            1.0
+        } else if Self::is_ultra_glass() {
             match scheme {
-                ColorScheme::Light => 0.86,
-                ColorScheme::Dark => 0.86,
+                ColorScheme::Light => 0.50,
+                ColorScheme::Dark => 0.56,
             }
         } else {
-            1.0
+            match scheme {
+                ColorScheme::Light => 0.78,
+                ColorScheme::Dark => 0.80,
+            }
         };
         match (scheme, kind) {
-            (ColorScheme::Light, Kind::Document) => hex_hsla(0xf3f7fc, a),
-            (ColorScheme::Light, Kind::Workbook) => hex_hsla(0xf2f9f5, a),
-            (ColorScheme::Light, Kind::Presentation) => hex_hsla(0xfcf6f3, a),
-            (ColorScheme::Light, Kind::Pdf) => hex_hsla(0xfcf4f6, a),
-            (ColorScheme::Dark, Kind::Document) => hex_hsla(0x1b222f, a),
-            (ColorScheme::Dark, Kind::Workbook) => hex_hsla(0x182520, a),
-            (ColorScheme::Dark, Kind::Presentation) => hex_hsla(0x261e1c, a),
-            (ColorScheme::Dark, Kind::Pdf) => hex_hsla(0x261c20, a),
+            (ColorScheme::Light, Kind::Document) => hex_hsla(0xe8f1fe, a),
+            (ColorScheme::Light, Kind::Workbook) => hex_hsla(0xe4f9ee, a),
+            (ColorScheme::Light, Kind::Presentation) => hex_hsla(0xfff3e6, a),
+            (ColorScheme::Light, Kind::Pdf) => hex_hsla(0xfff0f2, a),
+            (ColorScheme::Dark, Kind::Document) => hex_hsla(0x162244, a),
+            (ColorScheme::Dark, Kind::Workbook) => hex_hsla(0x0a382c, a),
+            (ColorScheme::Dark, Kind::Presentation) => hex_hsla(0x36160c, a),
+            (ColorScheme::Dark, Kind::Pdf) => hex_hsla(0x3a0c1a, a),
         }
     }
 

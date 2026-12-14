@@ -2448,7 +2448,7 @@ impl SlideEditor {
 
 
     /// Zoom in (`grow`) or out by one step of the status bar's − / + buttons.
-    pub(crate) fn step_zoom(&mut self, grow: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn step_zoom(&mut self, grow: bool, window: &mut Window, cx: &mut Context<Self>) {
         let zoom = self.current_zoom();
         let zoom = if grow { zoom * ZOOM_STEP } else { zoom / ZOOM_STEP };
         self.set_zoom(Some(zoom), window, cx);
@@ -4913,7 +4913,11 @@ impl SlideEditor {
         }
         let tokens = crate::design_system::GearTheme::current();
         let is_ultra = crate::design_system::GearTheme::is_ultra_glass();
+        let workspace_bg = crate::design_system::GearTheme::workspace_gradient(tokens.scheme);
+        let stage_border = tokens.borders.hairline;
+        let has_sidebar = sidebar.is_some();
         d.relative()
+            .bg(workspace_bg)
             .when(is_ultra, |d| d.child(crate::design_system::GearTheme::render_ultra_liquid_backdrop(tokens.scheme)))
             .when(!compact && !focus && show_title_row, |d| d.child(self.render_title_row(window, cx)))
             .when(!at_bottom && !compact && !focus && show_menu_bar, |d| d.child(self.render_menu_bar(window, cx)))
@@ -4925,9 +4929,29 @@ impl SlideEditor {
                     .flex_row()
                     .flex_1()
                     .min_h_0()
-                    .bg(if is_ultra { gpui::transparent_black() } else { tokens.surfaces.canvas_bg })
-                    // Text input goes to the format (shell/input.rs).
-                    .child(div().relative().flex().flex_col().flex_1().min_w_0().min_h_0().child(body).child(crate::input::input_region(cx)))
+                    .px(px(if focus { 0. } else { 8. }))
+                    .pb(px(if focus { 0. } else { 6. }))
+                    .gap(px(if has_sidebar && !focus { 8. } else { 0. }))
+                    // Framed, spatially separated Document Workspace Stage (preserves exact canvas & input_region)
+                    .child(
+                        div()
+                            .relative()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .min_h_0()
+                            .when(!focus, |stage| {
+                                stage
+                                    .rounded(px(14.))
+                                    .bg(if is_ultra { gpui::transparent_black() } else { tokens.surfaces.canvas_bg })
+                                    .border_1()
+                                    .border_color(stage_border)
+                                    .overflow_hidden()
+                            })
+                            .child(body)
+                            .child(crate::input::input_region(cx)),
+                    )
                     .children(sidebar),
             )
             .when(!focus && (bottom_bars || !at_bottom), |d| d.child(self.render_status_bar(at_bottom, cx)))
