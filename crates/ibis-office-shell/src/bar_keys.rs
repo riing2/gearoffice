@@ -30,8 +30,26 @@ pub struct BarKeys {
 }
 
 impl SlideEditor {
+    /// Returns `true` when focus is inside a text input that should NOT trigger Excel KeyTips
+    /// (GearAI chat box, search/find box, modal dialog, or active cell editor).
+    pub(crate) fn shortcuts_suppressed_by_input(&self, window: &Window, cx: &App) -> bool {
+        if self.dialog_is_modal() || self.editing.is_some() {
+            return true;
+        }
+        if let Some(ai) = self.ai.as_ref()
+            && ai.visible
+            && (ai.input.read(cx).focus_handle(cx).is_focused(window)
+                || ai.access_key_input.read(cx).focus_handle(cx).is_focused(window)
+                || ai.pdf_commune_input.read(cx).focus_handle(cx).is_focused(window)
+                || ai.writer_org_input.read(cx).focus_handle(cx).is_focused(window))
+        {
+            return true;
+        }
+        crate::format::with_format!(self, typing_outside_the_body(self, window, cx))
+    }
+
     /// Alt went down or up (the modifiers changed): the access letters are underlined while it is down; let go with no key pressed in between
-    /// ("Alt alone"), it puts the focus on the bar, or takes it away (Windows: "ALT toggles in and out of menu bar mode").
+    /// ("Alt alone"), it activates Excel KeyTips in Spreadsheet, or puts focus on the menu bar in other modules.
     pub(crate) fn bar_alt_changed(&mut self, alt: bool, window: &mut Window, cx: &mut Context<Self>) {
         if !access_key::supported() || self.bar_keys.alt_held == alt {
             return;
@@ -40,6 +58,21 @@ impl SlideEditor {
         if alt {
             self.bar_keys.alt_combo = false;
         } else if !self.bar_keys.alt_combo && self.bar_keys_active() {
+            // In Spreadsheet (Excel), tapping Alt alone toggles sequential Liquid Glass KeyTips!
+            if self.has_document
+                && self.kind() == ibis_formats::Kind::Workbook
+                && !self.shortcuts_suppressed_by_input(window, cx)
+            {
+                self.close_menu(cx);
+                self.bar_keys.focus = None;
+                if self.keytips.active {
+                    self.keytips.reset();
+                } else {
+                    self.keytips.activate(ibis_formats::Kind::Workbook);
+                }
+                cx.notify();
+                return;
+            }
             if self.bar_keys.focus.is_some() {
                 self.bar_keys.focus = None;
             } else if let Some(first) = self.bar_navigation(window).first().copied() {
@@ -90,6 +123,86 @@ impl SlideEditor {
             return false;
         }
         let plain = !m.alt && !m.control && !m.platform && !m.shift;
+
+        // 0. Active GearShortcuts KeyTips sequence (Spreadsheet sequential Alt -> H -> O -> I ...)
+        if self.keytips.active {
+            if !self.has_document
+                || self.kind() != ibis_formats::Kind::Workbook
+                || self.shortcuts_suppressed_by_input(window, cx)
+            {
+                self.keytips.reset();
+                cx.notify();
+            } else if plain && key.key == "escape" {
+                self.keytips.step_back();
+                cx.notify();
+                return true;
+            } else if plain {
+                let mut chars = key.key.chars();
+                if let (Some(c), None) = (chars.next(), chars.next())
+                    && c.is_ascii_alphanumeric()
+                {
+                    match self.keytips.feed_char(c) {
+                        crate::shortcuts::KeyTipStepResult::Executed { command_id, .. } => {
+                            let _ = crate::format::with_format!(
+                                self,
+                                execute_gear_shortcut(self, command_id, window, cx)
+                            );
+                            cx.notify();
+                            return true;
+                        }
+                        crate::shortcuts::KeyTipStepResult::PrefixMatched => {
+                            cx.notify();
+                            return true;
+                        }
+                        crate::shortcuts::KeyTipStepResult::CancelledInvalid => {
+                            cx.notify();
+                            return true;
+                        }
+                    }
+                }
+                self.keytips.reset();
+                cx.notify();
+            } else {
+                self.keytips.reset();
+                cx.notify();
+            }
+        }
+
+        // Global F12 -> Save As (Microsoft Office Windows standard)
+        if plain && key.key == "f12" && self.has_document && !self.shortcuts_suppressed_by_input(window, cx) {
+            #[cfg(not(target_family = "wasm"))]
+            self.save_as(&crate::actions::SaveAs, window, cx);
+            return true;
+        }
+
+        // In Spreadsheet, Alt+H / Alt+A / Alt+W open Excel KeyTips (NEVER legacy Help menu!)
+        if m.alt
+            && !m.control
+            && !m.platform
+            && !m.shift
+            && self.has_document
+            && self.kind() == ibis_formats::Kind::Workbook
+            && !self.shortcuts_suppressed_by_input(window, cx)
+        {
+            let mut chars = key.key.chars();
+            if let (Some(c), None) = (chars.next(), chars.next()) {
+                let up = c.to_ascii_uppercase();
+                if matches!(up, 'H' | 'A' | 'W') {
+                    self.close_menu(cx);
+                    self.bar_keys.focus = None;
+                    if let Some(res) = self.keytips.activate_with_letter(ibis_formats::Kind::Workbook, up) {
+                        if let crate::shortcuts::KeyTipStepResult::Executed { command_id, .. } = res {
+                            let _ = crate::format::with_format!(
+                                self,
+                                execute_gear_shortcut(self, command_id, window, cx)
+                            );
+                        }
+                        cx.notify();
+                        return true;
+                    }
+                }
+            }
+        }
         // A menu is open (Alt+letter, F10 and ↓, or a press): ← and → go along the bar to the previous and the next menu, unless the menu itself takes the
         // arrow (a submenu is selected).
         if plain && matches!(key.key.as_str(), "left" | "right") && self.bar_keys.focus.is_none() {
@@ -175,5 +288,110 @@ impl SlideEditor {
             }
         }
         false
+    }
+
+    /// Renders the compact Liquid Glass KeyTips badge bar right under the toolbar when `self.keytips.active` is true.
+    pub(crate) fn render_keytips_overlay(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        use gpui_kit::component::h_flex;
+        let tokens = crate::design_system::GearTheme::current();
+        let nc = crate::design_system::GearTheme::nested_capsule(tokens.scheme);
+        let accent = crate::design_system::GearTheme::format_accent(&tokens, self.kind());
+        let is_dark = tokens.scheme == crate::design_system::ColorScheme::Dark;
+        let bar_bg: Hsla = gpui::rgba(if is_dark { 0x161E2E_E0 } else { 0xFFFFFF_E8 }).into();
+        let key_bg: Hsla = gpui::rgba(if is_dark { 0xFFFFFF_1C } else { 0x0F172A_12 }).into();
+
+        let breadcrumb = self.keytips.breadcrumb();
+        let hints = self.keytips.active_hints();
+
+        let mut row = h_flex()
+            .id("gear-keytips-bar")
+            .w_full()
+            .min_h(px(30.))
+            .flex_shrink_0()
+            .px(px(12.))
+            .py(px(4.))
+            .gap(px(6.))
+            .flex_wrap()
+            .items_center()
+            .bg(bar_bg)
+            .border_b_1()
+            .border_color(tokens.borders.hairline)
+            .child(
+                div()
+                    .px(px(7.))
+                    .py(px(2.))
+                    .rounded(px(6.))
+                    .bg(accent)
+                    .text_color(gpui::white())
+                    .text_size(px(10.5))
+                    .font_weight(FontWeight::BOLD)
+                    .child(SharedString::from(breadcrumb)),
+            );
+
+        for hint in hints {
+            let k = hint.key;
+            row = row.child(
+                h_flex()
+                    .id(SharedString::from(format!("keytip-chip-{k}")))
+                    .px(px(6.))
+                    .py(px(2.))
+                    .gap(px(5.))
+                    .items_center()
+                    .rounded(px(7.))
+                    .bg(nc.field_bg)
+                    .border_1()
+                    .border_color(nc.field_border)
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(nc.hover_bg))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        match this.keytips.feed_char(k) {
+                            crate::shortcuts::KeyTipStepResult::Executed { command_id, .. } => {
+                                let _ = crate::format::with_format!(
+                                    this,
+                                    execute_gear_shortcut(this, command_id, window, cx)
+                                );
+                            }
+                            _ => {}
+                        }
+                        cx.notify();
+                    }))
+                    .child(
+                        div()
+                            .min_w(px(16.))
+                            .px(px(4.))
+                            .py(px(1.))
+                            .rounded(px(4.))
+                            .bg(key_bg)
+                            .text_size(px(10.5))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(if hint.is_group { accent } else { nc.fg_primary })
+                            .child(SharedString::from(k.to_string())),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(nc.fg_primary)
+                            .child(SharedString::new_static(hint.label_vi)),
+                    ),
+            );
+        }
+
+        row.child(
+            div()
+                .id("keytip-esc-hint")
+                .ml_auto()
+                .px(px(7.))
+                .py(px(2.))
+                .rounded(px(6.))
+                .cursor_pointer()
+                .text_size(px(10.5))
+                .text_color(tokens.text.tertiary)
+                .hover(move |s| s.bg(nc.hover_bg))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.keytips.step_back();
+                    cx.notify();
+                }))
+                .child("Esc Quay lại"),
+        )
     }
 }

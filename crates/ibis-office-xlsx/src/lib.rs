@@ -111,6 +111,8 @@ pub mod scenarios;
 pub mod export_hooks;
 pub mod sheet_ui;
 mod sheet_tab_scroll;
+pub(crate) mod gear_shortcuts;
+use crate::gear_shortcuts::GearShortcutsXlsxCrate;
 pub(crate) mod sheet_tab_drag;
 mod right_pane;
 pub mod sheet_view;
@@ -394,9 +396,13 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new(&m("k"), InsertLink, c),
         KeyBinding::new(&m("f"), OpenSheetFind, c),
         KeyBinding::new(&m("shift-h"), OpenSheetFind, c),
+        #[cfg(not(target_os = "macos"))]
+        KeyBinding::new("ctrl-h", OpenSheetFind, c),
         // The same keys with the focus in the find panel's fields.
         KeyBinding::new(&m("f"), OpenSheetFind, p),
         KeyBinding::new(&m("shift-h"), OpenSheetFind, p),
+        #[cfg(not(target_os = "macos"))]
+        KeyBinding::new("ctrl-h", OpenSheetFind, p),
         #[cfg(target_os = "macos")]
         KeyBinding::new("cmd-g", SheetFindNext, p),
         #[cfg(target_os = "macos")]
@@ -924,7 +930,18 @@ impl FormatEditor for Workbook {
     }
 
     fn format_key(editor: &mut SlideEditor, keystroke: &Keystroke, window: &mut Window, cx: &mut Context<SlideEditor>) -> bool {
-        editor.validation_list_key(keystroke, cx) || editor.names_list_key(keystroke, window, cx)
+        editor.validation_list_key(keystroke, cx)
+            || editor.names_list_key(keystroke, window, cx)
+            || editor.handle_excel_direct_key(keystroke, window, cx)
+    }
+
+    fn execute_gear_shortcut(
+        editor: &mut SlideEditor,
+        command_id: &str,
+        window: &mut Window,
+        cx: &mut Context<SlideEditor>,
+    ) -> bool {
+        editor.execute_excel_gear_shortcut(command_id, window, cx)
     }
 
     fn zoom_set(editor: &mut SlideEditor, zoom: Option<f32>) {

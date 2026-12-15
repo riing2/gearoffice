@@ -1142,6 +1142,17 @@ impl SlideEditor {
     // ----- Editing ----------------------------------------------------------
 
     pub fn run_flow(&mut self, commands: Vec<FlowCommand>, cx: &mut Context<Self>) -> bool {
+        self.run_flow_impl(commands, false, cx)
+    }
+
+    /// Fast-path `run_flow` for pure character formatting transactions (single-step Undo):
+    /// skips the full-document `marked()` / `remove_orphans()` bookmark/comment scan since
+    /// run formatting cannot create or orphan comments/bookmarks.
+    pub(crate) fn run_flow_format_only(&mut self, commands: Vec<FlowCommand>, cx: &mut Context<Self>) -> bool {
+        self.run_flow_impl(commands, true, cx)
+    }
+
+    fn run_flow_impl(&mut self, commands: Vec<FlowCommand>, skip_orphan_scan: bool, cx: &mut Context<Self>) -> bool {
         if self.is_jtd_read_only() && commands.iter().any(|c| !matches!(c, FlowCommand::SetViewMode(_))) {
             self.set_status(crate::shell::i18n::text("file.jtd-read-only").to_string(), cx);
             return false;
@@ -1239,14 +1250,15 @@ impl SlideEditor {
             }
         }
         let started = crate::debug_timing::start();
-        let before = self.flow().map(|d| marked(d));
+        let before = if skip_orphan_scan { None } else { self.flow().map(|d| marked(d)) };
         let redefine = self.auto_redefine_targets(&commands);
         let result = self.document.execute(commands.into_iter().map(Command::Flow).collect());
         crate::debug_timing::report("edit", started);
         if let Err(err) = &result {
             log::warn!("edit rejected: {err}");
         }
-        if result.is_ok()
+        if !skip_orphan_scan
+            && result.is_ok()
             && let Some(before) = before
         {
             self.remove_orphans(&before);

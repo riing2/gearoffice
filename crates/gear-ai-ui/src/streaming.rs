@@ -100,9 +100,9 @@ impl StreamDeltaFilter {
 
                     if let Some((pos, next_state)) = earliest {
                         if pos > 0 {
-                            self.emit_visible(&self.pending[..pos], &mut out);
+                            let piece: String = self.pending.drain(..pos).collect();
+                            self.emit_visible(&piece, &mut out);
                         }
-                        self.pending.drain(..pos);
                         // Skip the opening fence/tag prefix so we don't immediately match ``` as close
                         let skip = match next_state {
                             FilterState::InFencedProtocol => {

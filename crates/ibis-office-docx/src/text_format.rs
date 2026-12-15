@@ -31,42 +31,125 @@ impl SlideEditor {
         let (Some((container, first)), Some((last_container, last))) = (flow_command::locate(doc, start.para), flow_command::locate(doc, end.para)) else { return false };
         if container != last_container || first > last { return false; }
         let Some(list) = flow_command::blocks(doc, container) else { return false };
-        let mut blocks = list[first..=last].to_vec();
-        let styles = doc.styles.clone();
+
+        let styles = &doc.styles;
         let track = doc.track_changes;
-        let who = super::comments::comment_author();
-        let apply=|p:&mut ibis_doc_model::FlowParagraph,a:usize,b:usize| {
+        let showing_markup = self.resources.markup_view.showing_markup();
+        let who = track.then(super::comments::comment_author);
+        let apply = |p: &mut ibis_doc_model::FlowParagraph, a: usize, b: usize| -> bool {
+            let plen = p.len();
+            let a = a.min(plen);
+            let b = b.min(plen);
+            if a >= b && !(a == 0 && plen == 0) {
+                return false;
+            }
+            let mut changed = false;
             // Paragraph-mark revisions are not represented by the model. Do not
             // leave an untracked mark change behind when run changes are rejected.
-            if !track && a == 0 && b == p.len() { update(&mut p.mark_format); }
-            let after = p.split_off_runs(b);
-            let mut selected = p.split_off_runs(a);
-            for r in &mut selected {
-                if !self.resources.markup_view.showing_markup() && matches!(r.revision.as_ref().map(|v| &v.kind), Some(RevisionKind::Delete)) { continue; }
-                if track && r.revision.is_none() {
-                    r.revision = Some(Revision { kind: RevisionKind::Format(r.format.clone()), author: who.author.clone(), date: who.date.clone() });
+            if !track && a == 0 && b == plen {
+                let prev_mark = p.mark_format.clone();
+                update(&mut p.mark_format);
+                if p.mark_format != prev_mark {
+                    changed = true;
                 }
-                let colour = (r.format.color, r.format.theme_color.clone());
+            }
+            let mut apply_to_run = |r: &mut ibis_doc_model::FlowRun| {
+                if !showing_markup
+                    && matches!(r.revision.as_ref().map(|v| &v.kind), Some(RevisionKind::Delete))
+                {
+                    return;
+                }
+                let prev_fmt = r.format.clone();
+                let prev_color = (r.format.color, r.format.theme_color.clone());
                 update(&mut r.format);
-                // A colour given to a whole formula replaces those of its runs, as Word's does.
-                if let ibis_doc_model::FlowRunKind::Math { math, .. } = &mut r.kind && colour != (r.format.color, r.format.theme_color.clone()) {
-                    *math = math.without_colors();
+                if r.format != prev_fmt {
+                    changed = true;
+                    if track
+                        && r.revision.is_none()
+                        && let Some(ref author_info) = who
+                    {
+                        r.revision = Some(Revision {
+                            kind: RevisionKind::Format(prev_fmt),
+                            author: author_info.author.clone(),
+                            date: author_info.date.clone(),
+                        });
+                    }
+                    // A colour given to a whole formula replaces those of its runs, as Word's does.
+                    if let ibis_doc_model::FlowRunKind::Math { math, .. } = &mut r.kind
+                        && prev_color != (r.format.color, r.format.theme_color.clone())
+                    {
+                        *math = math.without_colors();
+                    }
+                }
+            };
+            // Fast path: full-paragraph selection (99% of paragraphs in 1k-50k char selections)
+            // mutates `p.runs` IN PLACE with ZERO `split_off_runs` allocations!
+            if a == 0 && b == plen {
+                for r in &mut p.runs {
+                    apply_to_run(r);
+                }
+            } else {
+                let after = if b < plen { p.split_off_runs(b) } else { Vec::new() };
+                if a == 0 {
+                    for r in &mut p.runs {
+                        apply_to_run(r);
+                    }
+                } else {
+                    let mut selected = p.split_off_runs(a);
+                    for r in &mut selected {
+                        apply_to_run(r);
+                    }
+                    p.runs.extend(selected);
+                }
+                if !after.is_empty() {
+                    p.runs.extend(after);
                 }
             }
-            p.runs.extend(selected);
-            p.runs.extend(after);
-            p.resolve(&styles);
-            p.normalize();
+            if changed {
+                p.resolve(styles);
+                p.normalize();
+            }
+            changed
         };
-        for (i,block) in blocks.iter_mut().enumerate() {
-            match block {
-                Block::Paragraph(p)=> {
-                    let a=if i==0 {start.offset} else {0};let b=if first+i==last {end.offset} else {p.len()};apply(p,a,b);
+
+        let mut blocks = Vec::with_capacity(last - first + 1);
+        let mut any_changed = false;
+        for (i, orig) in list[first..=last].iter().enumerate() {
+            let mut block = orig.clone();
+            let block_changed = match &mut block {
+                Block::Paragraph(p) => {
+                    let a = if i == 0 { start.offset } else { 0 };
+                    let b = if first + i == last { end.offset } else { p.len() };
+                    apply(p, a, b)
                 }
-                Block::Table(_)=>super::block_tree::each_paragraph(std::slice::from_mut(block),&mut |p| {let end=p.len();apply(p,0,end);}),
+                Block::Table(_) => {
+                    let mut tbl_changed = false;
+                    super::block_tree::each_paragraph(std::slice::from_mut(&mut block), &mut |p| {
+                        let end = p.len();
+                        if apply(p, 0, end) {
+                            tbl_changed = true;
+                        }
+                    });
+                    tbl_changed
+                }
+            };
+            if block_changed {
+                any_changed = true;
             }
+            blocks.push(block);
         }
-        self.run_flow(vec![FlowCommand::ReplaceBlockRange { container, index: first, remove: last - first + 1, blocks }], cx)
+        if !any_changed {
+            return true;
+        }
+        self.run_flow_format_only(
+            vec![FlowCommand::ReplaceBlockRange {
+                container,
+                index: first,
+                remove: last - first + 1,
+                blocks,
+            }],
+            cx,
+        )
     }
 
     pub(crate) fn toggle_doc_format_brush(&mut self, cx: &mut Context<Self>) {

@@ -68,20 +68,62 @@ pub struct FindMatch {
     pub end: usize,
 }
 
-/// Maximum interpreted PDF page scenes kept resident in RAM (prevents unbounded RAM growth on 100–500 page PDFs
-/// while giving 24-page smooth-scroll headroom around the active viewport).
+/// Maximum interpreted PDF page scenes kept resident in RAM (count + byte budget).
 const MAX_CACHED_PDF_SCENES: usize = 24;
 /// Tighter scene budget for scanned DocuWorks (XDW) pages which hold large raster bitmaps.
 const MAX_CACHED_XDW_SCENES: usize = 4;
+/// Byte budget for cached `PageScene` display lists + embedded RGBA buffers (64 MB).
+const MAX_SCENE_CACHE_BYTES: usize = 64 * 1024 * 1024;
+/// Byte budget for rasterized GPU page bitmaps (96 MB RAM/VRAM).
+const MAX_BITMAP_CACHE_BYTES: usize = 96 * 1024 * 1024;
 
-/// Viewer state for an open PDF or OFD document (bounded LRU page scene & GPU image cache).
+/// Outcome of attempting to paint a cached page bitmap on the UI thread.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BitmapPaintResult {
+    /// Painted exact-resolution GPU bitmap for `(page, revision, scale, dpi)`.
+    Exact,
+    /// Painted a previous-resolution bitmap smoothly scaled to avoid white flash;
+    /// caller should schedule an async re-rasterization at the new `(scale, dpi)`.
+    StaleScaleNeedsRender,
+    /// No bitmap cached yet; caller should schedule async decode+rasterization.
+    Miss,
+}
+
+fn estimate_scene_bytes(scene: &PageScene) -> usize {
+    let mut total = std::mem::size_of::<PageScene>()
+        + scene.display_list.len() * std::mem::size_of::<ibis_pdf::DisplayCmd>();
+    for cmd in &scene.display_list {
+        match cmd {
+            ibis_pdf::DisplayCmd::DrawImage { rgba, .. } => total += rgba.len(),
+            ibis_pdf::DisplayCmd::DrawPath { commands, .. } => {
+                total += commands.len() * std::mem::size_of::<ibis_pdf::scene::PathCmd>();
+            }
+            ibis_pdf::DisplayCmd::DrawGlyphRun { text, .. }
+            | ibis_pdf::DisplayCmd::DrawStyledGlyphRun { text, .. } => total += text.len(),
+            _ => {}
+        }
+    }
+    total
+}
+
+/// Viewer state for an open PDF or OFD document (byte-budgeted LRU page scene & GPU bitmap cache).
 pub struct PdfViewerState {
     source: ViewerSource,
     pub pages: Vec<PageInfo>,
     pub signatures: Vec<SignatureRecord>,
     ofd_signature_status: Option<String>,
-    scene_cache: HashMap<usize, Arc<PageScene>>,
+    /// Monotonic document revision bumped on live reload/edit invalidation.
+    pub revision: u64,
+    scene_cache: HashMap<usize, (Arc<PageScene>, usize)>,
     scene_lru: VecDeque<usize>,
+    scene_bytes: usize,
+    bitmap_cache: HashMap<usize, render::RasterizedPageBitmap>,
+    bitmap_lru: VecDeque<usize>,
+    bitmap_bytes: usize,
+    /// Cached cumulative page top offsets (relative to origin `0.0`) for `O(1)` lookup & `O(log N)` culling.
+    cached_page_tops: Vec<f32>,
+    cached_page_tops_scale: f32,
+    cached_page_tops_gap: f32,
     image_cache: HashMap<(usize, usize), Option<Arc<RenderImage>>>,
     last_edited_pages: HashSet<usize>,
     pub zoom: f32,
@@ -105,8 +147,16 @@ impl PdfViewerState {
             pages: Vec::new(),
             signatures: Vec::new(),
             ofd_signature_status: None,
+            revision: 0,
             scene_cache: HashMap::new(),
             scene_lru: VecDeque::new(),
+            scene_bytes: 0,
+            bitmap_cache: HashMap::new(),
+            bitmap_lru: VecDeque::new(),
+            bitmap_bytes: 0,
+            cached_page_tops: Vec::new(),
+            cached_page_tops_scale: -1.0,
+            cached_page_tops_gap: -1.0,
             image_cache: HashMap::new(),
             last_edited_pages: HashSet::new(),
             zoom: 1.0,
@@ -145,19 +195,8 @@ impl PdfViewerState {
             return Ok(Self {
                 source: ViewerSource::Ofd(Arc::new(ofd)),
                 pages,
-                signatures: Vec::new(),
                 ofd_signature_status,
-                scene_cache: HashMap::new(),
-                scene_lru: VecDeque::new(),
-                image_cache: HashMap::new(),
-                last_edited_pages: HashSet::new(),
-                zoom: 1.0,
-                current_page: 0,
-                selection: None,
-                find_matches: Vec::new(),
-                find_current: None,
-            find_query: String::new(),
-            text_found: None,
+                ..Self::empty()
             });
         }
         if ibis_xps::is_xps(&raw) {
@@ -168,19 +207,8 @@ impl PdfViewerState {
             return Ok(Self {
                 source: ViewerSource::Xps(Arc::new(xps)),
                 pages,
-                signatures: Vec::new(),
                 ofd_signature_status,
-                scene_cache: HashMap::new(),
-                scene_lru: VecDeque::new(),
-                image_cache: HashMap::new(),
-                last_edited_pages: HashSet::new(),
-                zoom: 1.0,
-                current_page: 0,
-                selection: None,
-                find_matches: Vec::new(),
-                find_current: None,
-            find_query: String::new(),
-            text_found: None,
+                ..Self::empty()
             });
         }
         let mut container = PdfContainer::from_bytes_with_password(raw, password)?;
@@ -190,18 +218,7 @@ impl PdfViewerState {
             source: ViewerSource::Pdf(Arc::new(Mutex::new(container))),
             pages,
             signatures,
-            ofd_signature_status: None,
-            scene_cache: HashMap::new(),
-            scene_lru: VecDeque::new(),
-            image_cache: HashMap::new(),
-            last_edited_pages: HashSet::new(),
-            zoom: 1.0,
-            current_page: 0,
-            selection: None,
-            find_matches: Vec::new(),
-            find_current: None,
-            find_query: String::new(),
-            text_found: None,
+            ..Self::empty()
         })
     }
 
@@ -243,6 +260,7 @@ impl PdfViewerState {
         self.source = ViewerSource::Pdf(Arc::new(Mutex::new(container)));
         self.pages = pages;
         self.signatures = signatures;
+        self.revision = self.revision.wrapping_add(1);
         if let Some(dirty) = dirty_pages.filter(|_| same_page_count) {
             let next_dirty: HashSet<usize> = dirty.iter().copied().collect();
             let to_invalidate: Vec<usize> = self
@@ -251,13 +269,26 @@ impl PdfViewerState {
                 .copied()
                 .collect();
             for page_idx in to_invalidate {
-                self.scene_cache.remove(&page_idx);
+                if let Some((_, bytes)) = self.scene_cache.remove(&page_idx) {
+                    self.scene_bytes = self.scene_bytes.saturating_sub(bytes);
+                }
                 self.scene_lru.retain(|&p| p != page_idx);
+                if let Some(bm) = self.bitmap_cache.remove(&page_idx) {
+                    self.bitmap_bytes = self.bitmap_bytes.saturating_sub(bm.byte_size);
+                }
+                self.bitmap_lru.retain(|&p| p != page_idx);
                 self.image_cache.retain(|&(p, _), _| p != page_idx);
             }
             self.last_edited_pages = next_dirty;
         } else {
             self.scene_cache.clear();
+            self.scene_lru.clear();
+            self.scene_bytes = 0;
+            self.bitmap_cache.clear();
+            self.bitmap_lru.clear();
+            self.bitmap_bytes = 0;
+            self.cached_page_tops.clear();
+            self.cached_page_tops_scale = -1.0;
             self.scene_lru.clear();
             self.image_cache.clear();
             self.last_edited_pages.clear();
@@ -405,7 +436,7 @@ impl PdfViewerState {
     /// Lazily interpret and cache `page_index` with bounded LRU eviction so large
     /// multi-hundred-page PDFs stay within a predictable RAM/VRAM footprint.
     pub fn page_scene(&mut self, page_index: usize) -> Result<Arc<PageScene>> {
-        if let Some(scene) = self.scene_cache.get(&page_index) {
+        if let Some((scene, _)) = self.scene_cache.get(&page_index) {
             if self.scene_lru.back() != Some(&page_index) {
                 self.scene_lru.retain(|&p| p != page_index);
                 self.scene_lru.push_back(page_index);
@@ -415,7 +446,10 @@ impl PdfViewerState {
         let scene = match &self.source {
             ViewerSource::Empty => return Err(ibis_pdf::Error::new("empty pdf viewer")),
             ViewerSource::Pdf(container) => {
-                let mut guard = container.lock().expect("pdf container lock poisoned");
+                let mut guard = container.lock().unwrap_or_else(|e| {
+                    log::error!("pdf container lock poisoned; recovering");
+                    e.into_inner()
+                });
                 Arc::new(interpret_page_scene(&mut guard, page_index)?)
             }
             #[cfg(feature = "legacy-ofd")]
@@ -442,19 +476,7 @@ impl PdfViewerState {
                     .map_err(|e| ibis_pdf::Error::new(e.to_string()))?,
             ),
         };
-        let max_scenes = if self.is_xdw() { MAX_CACHED_XDW_SCENES } else { MAX_CACHED_PDF_SCENES };
-        while self.scene_cache.len() >= max_scenes {
-            if let Some(evicted) = self.scene_lru.pop_front() {
-                self.scene_cache.remove(&evicted);
-                self.image_cache.retain(|&(p, _), _| p != evicted);
-            } else {
-                self.scene_cache.clear();
-                self.image_cache.clear();
-                break;
-            }
-        }
-        self.scene_lru.push_back(page_index);
-        self.scene_cache.insert(page_index, scene.clone());
+        self.insert_cached_scene(page_index, scene.clone());
         Ok(scene)
     }
 
@@ -585,6 +607,47 @@ impl PdfViewerState {
         self.scene_cache.contains_key(&page_index)
     }
 
+    /// Returns cached prefix-sum page top offsets (relative to `0.0`), recomputing ONLY
+    /// when `scale`, `gap_px`, or `pages.len()` changes (`O(1)` on scroll frames!).
+    pub fn ensure_page_tops(&mut self, scale: f32, gap_px: f32) -> &[f32] {
+        let n = self.pages.len();
+        let needs_rebuild = self.cached_page_tops.len() != n + 1
+            || (self.cached_page_tops_scale - scale).abs() > 1e-4
+            || (self.cached_page_tops_gap - gap_px).abs() > 1e-4;
+        if needs_rebuild {
+            self.cached_page_tops.clear();
+            self.cached_page_tops.reserve(n + 1);
+            let mut acc = 0.0f32;
+            self.cached_page_tops.push(acc);
+            for p in &self.pages {
+                let (_, rh) = p.render_dimensions();
+                acc += rh * scale + gap_px;
+                self.cached_page_tops.push(acc);
+            }
+            self.cached_page_tops_scale = scale;
+            self.cached_page_tops_gap = gap_px;
+        }
+        &self.cached_page_tops
+    }
+
+    /// Reuses the already-open [`PdfContainer`] inside `source` and already-resolved [`PageInfo`]
+    /// to extract content-stream metadata off the UI thread with **zero** PDF byte copying!
+    pub(crate) fn extract_stream_info_from_source(
+        source: &ViewerSource,
+        page_info: &PageInfo,
+    ) -> Result<crate::engine::PageStreamInfo> {
+        match source {
+            ViewerSource::Pdf(container) => {
+                let mut guard = container.lock().unwrap_or_else(|e| {
+                    log::error!("pdf container lock poisoned during stream extraction; recovering");
+                    e.into_inner()
+                });
+                stream_edit::extract_page_stream_info(&mut guard, page_info)
+            }
+            _ => Ok(crate::engine::PageStreamInfo::default()),
+        }
+    }
+
     /// Interprets a page scene purely from a cloned `ViewerSource` (safe to run on a background thread!).
     pub(crate) fn interpret_scene_from_source(
         source: &ViewerSource,
@@ -594,7 +657,10 @@ impl PdfViewerState {
         match source {
             ViewerSource::Empty => Err(ibis_pdf::Error::new("empty pdf viewer")),
             ViewerSource::Pdf(container) => {
-                let mut guard = container.lock().expect("pdf container lock poisoned");
+                let mut guard = container.lock().unwrap_or_else(|e| {
+                    log::error!("pdf container lock poisoned during scene interpret; recovering");
+                    e.into_inner()
+                });
                 Ok(Arc::new(interpret_page_scene(&mut guard, page_index)?))
             }
             #[cfg(feature = "legacy-ofd")]
@@ -623,25 +689,122 @@ impl PdfViewerState {
         }
     }
 
-    /// Inserts a background-decoded `PageScene` into the bounded LRU cache.
+    /// Inserts a background-decoded `PageScene` into the count + byte-budgeted LRU cache.
     pub fn insert_cached_scene(&mut self, page_index: usize, scene: Arc<PageScene>) {
-        if self.scene_cache.contains_key(&page_index) {
+        let entry_bytes = estimate_scene_bytes(&scene);
+        if let Some((_, old_bytes)) = self.scene_cache.remove(&page_index) {
+            self.scene_bytes = self.scene_bytes.saturating_sub(old_bytes);
             self.scene_lru.retain(|&p| p != page_index);
-        } else {
-            let max_scenes = if self.is_xdw() { MAX_CACHED_XDW_SCENES } else { MAX_CACHED_PDF_SCENES };
-            while self.scene_cache.len() >= max_scenes {
-                if let Some(evicted) = self.scene_lru.pop_front() {
-                    self.scene_cache.remove(&evicted);
-                    self.image_cache.retain(|&(p, _), _| p != evicted);
-                } else {
-                    self.scene_cache.clear();
-                    self.image_cache.clear();
-                    break;
+        }
+        let max_scenes = if self.is_xdw() { MAX_CACHED_XDW_SCENES } else { MAX_CACHED_PDF_SCENES };
+        while !self.scene_cache.is_empty()
+            && (self.scene_cache.len() >= max_scenes
+                || self.scene_bytes.saturating_add(entry_bytes) > MAX_SCENE_CACHE_BYTES)
+        {
+            if let Some(evicted) = self.scene_lru.pop_front() {
+                if let Some((_, b)) = self.scene_cache.remove(&evicted) {
+                    self.scene_bytes = self.scene_bytes.saturating_sub(b);
                 }
+                self.image_cache.retain(|&(p, _), _| p != evicted);
+            } else {
+                self.scene_cache.clear();
+                self.scene_bytes = 0;
+                self.image_cache.clear();
+                break;
             }
         }
         self.scene_lru.push_back(page_index);
-        self.scene_cache.insert(page_index, scene);
+        self.scene_bytes = self.scene_bytes.saturating_add(entry_bytes);
+        self.scene_cache.insert(page_index, (scene, entry_bytes));
+    }
+
+    /// Inserts a background-rasterized [`render::RasterizedPageBitmap`] into the byte-budgeted LRU cache.
+    pub fn insert_cached_bitmap(&mut self, page_index: usize, bitmap: render::RasterizedPageBitmap) {
+        if bitmap.revision != self.revision {
+            return; // Discard stale worker result after reload/edit.
+        }
+        let entry_bytes = bitmap.byte_size;
+        if let Some(old) = self.bitmap_cache.remove(&page_index) {
+            self.bitmap_bytes = self.bitmap_bytes.saturating_sub(old.byte_size);
+            self.bitmap_lru.retain(|&p| p != page_index);
+        }
+        while !self.bitmap_cache.is_empty()
+            && self.bitmap_bytes.saturating_add(entry_bytes) > MAX_BITMAP_CACHE_BYTES
+        {
+            if let Some(evicted) = self.bitmap_lru.pop_front() {
+                if let Some(old) = self.bitmap_cache.remove(&evicted) {
+                    self.bitmap_bytes = self.bitmap_bytes.saturating_sub(old.byte_size);
+                }
+            } else {
+                self.bitmap_cache.clear();
+                self.bitmap_bytes = 0;
+                break;
+            }
+        }
+        self.bitmap_lru.push_back(page_index);
+        self.bitmap_bytes = self.bitmap_bytes.saturating_add(entry_bytes);
+        self.bitmap_cache.insert(page_index, bitmap);
+    }
+
+    /// Current resident RAM/VRAM bytes used by `scene_cache` and `bitmap_cache`.
+    pub fn cache_memory_bytes(&self) -> (usize, usize) {
+        (self.scene_bytes, self.bitmap_bytes)
+    }
+
+    /// Returns `true` if `page_index` already has an exact-resolution bitmap for `(revision, scale, dpi)`.
+    pub fn has_exact_bitmap(&self, page_index: usize, scale: f32, dpi_scale: f32) -> bool {
+        let s_pct = (scale * 100.0).round().max(10.0) as u32;
+        let d_pct = (dpi_scale * 100.0).round().max(50.0) as u32;
+        self.bitmap_cache.get(&page_index).is_some_and(|bm| {
+            bm.revision == self.revision && bm.scale_bucket_pct == s_pct && bm.dpi_bucket_pct == d_pct
+        })
+    }
+
+    /// **Viewer Render Layer (Fast Path):** Paints `page_index` as a SINGLE GPU textured quad
+    /// from the off-thread rasterized bitmap cache!
+    ///
+    /// - Zero vector path tessellation or RGBA->BGRA conversion on the UI thread during scrolling!
+    /// - If the user zoomed to a new scale, keeps painting the previous bitmap scaled smoothly
+    ///   (zero white flash!) while returning [`BitmapPaintResult::StaleScaleNeedsRender`].
+    pub fn paint_cached_bitmap_fast(
+        &mut self,
+        page_index: usize,
+        bounds: Bounds<Pixels>,
+        scale: f32,
+        dpi_scale: f32,
+        window: &mut Window,
+        cx: &mut gpui_kit::App,
+    ) -> BitmapPaintResult {
+        let Some(bm) = self.bitmap_cache.get(&page_index).cloned() else {
+            return BitmapPaintResult::Miss;
+        };
+        if bm.revision != self.revision {
+            return BitmapPaintResult::Miss;
+        }
+        if self.bitmap_lru.back() != Some(&page_index) {
+            self.bitmap_lru.retain(|&p| p != page_index);
+            self.bitmap_lru.push_back(page_index);
+        }
+        let _ = window.paint_image(
+            bounds,
+            bounds,
+            gpui_kit::Corners::default(),
+            bm.image.clone(),
+            0,
+            false,
+        );
+        if bm.has_text_runs
+            && let Some((scene, _)) = self.scene_cache.get(&page_index).cloned()
+        {
+            render::paint_fallback_text_runs_only(&scene, bounds, scale, window, cx);
+        }
+        let s_pct = (scale * 100.0).round().max(10.0) as u32;
+        let d_pct = (dpi_scale * 100.0).round().max(50.0) as u32;
+        if bm.scale_bucket_pct == s_pct && bm.dpi_bucket_pct == d_pct {
+            BitmapPaintResult::Exact
+        } else {
+            BitmapPaintResult::StaleScaleNeedsRender
+        }
     }
 
     /// **Non-blocking cache-only paint**: paints `page_index` ONLY if its `PageScene` is
@@ -656,7 +819,7 @@ impl PdfViewerState {
         window: &mut Window,
         cx: &mut gpui_kit::App,
     ) -> bool {
-        let Some(scene) = self.scene_cache.get(&page_index).cloned() else {
+        let Some((scene, _)) = self.scene_cache.get(&page_index).cloned() else {
             return false;
         };
         if self.scene_lru.back() != Some(&page_index) {

@@ -380,6 +380,8 @@ pub struct SlideEditor {
     /// Where the title row's Draw button was drawn (the menu hangs from it: `dropdown_list::below_button`).
     /// The keys of the menu bar (Alt, F10): Windows and Linux.
     pub bar_keys: crate::bar_keys::BarKeys,
+    /// GearShortcuts 1.0 sequential Alt KeyTips state machine (Excel-compatible on Windows).
+    pub keytips: crate::shortcuts::KeyTipState,
     pub(crate) draw_button_bounds: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
     pub zoom_trigger_bounds: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
     _zoom_subscription: Subscription,
@@ -873,6 +875,7 @@ impl SlideEditor {
             logo_bounds: Default::default(),
             draw_button_bounds: Default::default(),
             bar_keys: Default::default(),
+            keytips: crate::shortcuts::KeyTipState::new(),
             _zoom_subscription: zoom_subscription,
             zoom_menu_open: false,
             zoom_input,
@@ -1263,6 +1266,7 @@ impl SlideEditor {
 
     /// Replace the open presentation, dropping undo history and selection.
     pub fn load(&mut self, mut presentation: Presentation, name: SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        self.keytips.reset();
         self.keyboard_closed = false; // the ⌄ of another file is forgotten (K0091)
 
         self.jtd_gallery_generation = self.jtd_gallery_generation.wrapping_add(1);
@@ -3792,6 +3796,7 @@ impl SlideEditor {
     }
 
     pub fn select_slide(&mut self, slide: SlideId, window: &mut Window, cx: &mut Context<Self>) {
+        self.keytips.reset();
         let list_focused = self.list_focus.is_focused(window);
         if let Some(index) = self.presentation().slide_index(slide) {
             // Commit any active cell/shape text edit BEFORE flushing outgoing viewport edits,
@@ -4949,6 +4954,13 @@ impl SlideEditor {
         if self.grid_only {
             return d.child(div().relative().flex().flex_col().flex_1().min_w_0().min_h_0().child(body).child(crate::input::input_region(cx)));
         }
+        if self.keytips.active
+            && (!window.is_window_active()
+                || self.kind() != ibis_formats::Kind::Workbook
+                || self.shortcuts_suppressed_by_input(window, cx))
+        {
+            self.keytips.reset();
+        }
         let tokens = crate::design_system::GearTheme::current();
         let is_ultra = crate::design_system::GearTheme::is_ultra_glass();
         let workspace_bg = crate::design_system::GearTheme::workspace_gradient(tokens.scheme);
@@ -4960,6 +4972,7 @@ impl SlideEditor {
             .when(!compact && !focus && show_title_row, |d| d.child(self.render_title_row(window, cx)))
             .when(!at_bottom && !compact && !focus && show_menu_bar, |d| d.child(self.render_menu_bar(window, cx)))
             .when(!at_bottom && !focus && show_toolbar, |d| d.child(self.render_toolbar(window, cx)))
+            .when(self.keytips.active, |d| d.child(self.render_keytips_overlay(cx)))
             .child(
                 div()
                     .relative()
@@ -5437,6 +5450,7 @@ impl SlideEditor {
                 zoom_controls_bounds: _,
                 logo_bounds: _,
                 bar_keys: _,
+                keytips: _,
                 draw_button_bounds: _,
                 zoom_trigger_bounds: _,
                 _zoom_subscription: _,

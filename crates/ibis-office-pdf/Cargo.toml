@@ -23,6 +23,9 @@ base64 = "0.22"
 miniz_oxide = "0.8"
 ttf-parser = "0.25"
 sha2 = "0.10"
+tiny-skia = { version = "0.11", default-features = false, features = ["std"] }
+futures = { version = "0.3", default-features = false, features = ["std"] }
+log = "0.4"
 ibis-xdw = { workspace = true, optional = true }
 
 [features]

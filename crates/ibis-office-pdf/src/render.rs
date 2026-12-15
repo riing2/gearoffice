@@ -90,6 +90,336 @@ fn rgba_to_render_image(width: u32, height: u32, rgba: &[u8]) -> Option<Arc<Rend
     Some(Arc::new(RenderImage::new([image::Frame::new(buffer)])))
 }
 
+/// Result of off-thread page rasterization ready for single-quad GPU painting in GPUI.
+#[derive(Clone)]
+pub struct RasterizedPageBitmap {
+    pub image: Arc<RenderImage>,
+    pub width_px: u32,
+    pub height_px: u32,
+    pub byte_size: usize,
+    pub scale_bucket_pct: u32,
+    pub dpi_bucket_pct: u32,
+    pub revision: u64,
+    pub has_text_runs: bool,
+}
+
+const MAX_PAGE_BITMAP_DIM: u32 = 2200;
+
+/// Rasterize a [`PageScene`] into a GPU-ready [`RasterizedPageBitmap`] completely OFF the UI thread.
+///
+/// Flattens all `DrawRect`, `DrawPath` (including vector glyph outlines from `hayro-interpret`),
+/// `DrawImage`, and `SetClipRect` commands into a single premultiplied texture so scrolling paints
+/// 1 quad per visible page with zero per-frame path tessellation or RGBA->BGRA conversion.
+pub fn rasterize_page_scene_to_image(
+    scene: &PageScene,
+    scale: f32,
+    dpi_scale: f32,
+    revision: u64,
+) -> Option<RasterizedPageBitmap> {
+    let (rw, rh) = scene.info.render_dimensions();
+    if rw <= 0.0 || rh <= 0.0 {
+        return None;
+    }
+    let eff_scale = (scale * dpi_scale).clamp(0.25, 4.0);
+    let mut px_w = (rw * eff_scale).round().max(1.0) as u32;
+    let mut px_h = (rh * eff_scale).round().max(1.0) as u32;
+    let max_dim = px_w.max(px_h);
+    let final_scale = if max_dim > MAX_PAGE_BITMAP_DIM {
+        let ratio = MAX_PAGE_BITMAP_DIM as f32 / max_dim as f32;
+        px_w = ((px_w as f32 * ratio).round().max(1.0)) as u32;
+        px_h = ((px_h as f32 * ratio).round().max(1.0)) as u32;
+        eff_scale * ratio
+    } else {
+        eff_scale
+    };
+
+    let mut pixmap = tiny_skia::Pixmap::new(px_w, px_h)?;
+    pixmap.fill(tiny_skia::Color::WHITE);
+
+    let transform = tiny_skia::Transform::from_scale(final_scale, final_scale);
+    let mut clip_mask: Option<tiny_skia::Mask> = None;
+    let mut has_text_runs = false;
+
+    for cmd in &scene.display_list {
+        match cmd {
+            DisplayCmd::SetClipRect(rect) => {
+                clip_mask = rect.and_then(|r| {
+                    let x0 = (r.x0.min(r.x1) * final_scale).clamp(0.0, px_w as f32);
+                    let y0 = (r.y0.min(r.y1) * final_scale).clamp(0.0, px_h as f32);
+                    let x1 = (r.x0.max(r.x1) * final_scale).clamp(0.0, px_w as f32);
+                    let y1 = (r.y0.max(r.y1) * final_scale).clamp(0.0, px_h as f32);
+                    let tr = tiny_skia::Rect::from_ltrb(x0, y0, x1, y1)?;
+                    let mut mask = tiny_skia::Mask::new(px_w, px_h)?;
+                    let path = tiny_skia::PathBuilder::from_rect(tr);
+                    mask.fill_path(&path, tiny_skia::FillRule::Winding, false, tiny_skia::Transform::identity());
+                    Some(mask)
+                });
+            }
+            DisplayCmd::DrawRect { rect, fill_rgba } => {
+                if let Some([r, g, b, a]) = fill_rgba
+                    && *a > 0
+                    && let Some(tr) = tiny_skia::Rect::from_ltrb(
+                        rect.x0.min(rect.x1),
+                        rect.y0.min(rect.y1),
+                        rect.x0.max(rect.x1),
+                        rect.y0.max(rect.y1),
+                    )
+                {
+                    let mut paint = tiny_skia::Paint::default();
+                    paint.set_color_rgba8(*r, *g, *b, *a);
+                    paint.anti_alias = true;
+                    pixmap.fill_rect(tr, &paint, transform, clip_mask.as_ref());
+                }
+            }
+            DisplayCmd::DrawPath {
+                commands,
+                fill_rgba,
+                stroke_rgba,
+                stroke_width,
+                fill_rule,
+                ..
+            } => {
+                let mut pb = tiny_skia::PathBuilder::new();
+                for &pc in commands {
+                    match pc {
+                        PathCmd::MoveTo(x, y) => pb.move_to(x, y),
+                        PathCmd::LineTo(x, y) => pb.line_to(x, y),
+                        PathCmd::QuadTo(cx, cy, x, y) => pb.quad_to(cx, cy, x, y),
+                        PathCmd::CubicTo(cx1, cy1, cx2, cy2, x, y) => {
+                            pb.cubic_to(cx1, cy1, cx2, cy2, x, y)
+                        }
+                        PathCmd::Close => pb.close(),
+                    }
+                }
+                if let Some(path) = pb.finish() {
+                    if let Some([r, g, b, a]) = fill_rgba
+                        && *a > 0
+                    {
+                        let mut paint = tiny_skia::Paint::default();
+                        paint.set_color_rgba8(*r, *g, *b, *a);
+                        paint.anti_alias = true;
+                        let rule = match fill_rule {
+                            ibis_pdf::scene::FillRule::EvenOdd => tiny_skia::FillRule::EvenOdd,
+                            ibis_pdf::scene::FillRule::NonZero => tiny_skia::FillRule::Winding,
+                        };
+                        pixmap.fill_path(&path, &paint, rule, transform, clip_mask.as_ref());
+                    }
+                    if let Some([r, g, b, a]) = stroke_rgba
+                        && *a > 0
+                    {
+                        let mut paint = tiny_skia::Paint::default();
+                        paint.set_color_rgba8(*r, *g, *b, *a);
+                        paint.anti_alias = true;
+                        let stroke = tiny_skia::Stroke {
+                            width: (*stroke_width).max(0.35),
+                            ..Default::default()
+                        };
+                        pixmap.stroke_path(&path, &paint, &stroke, transform, clip_mask.as_ref());
+                    }
+                }
+            }
+            DisplayCmd::DrawImage {
+                bounds,
+                width,
+                height,
+                rgba,
+            } => {
+                if *width > 0
+                    && *height > 0
+                    && rgba.len() == (*width as usize) * (*height as usize) * 4
+                    && let Some(mut img_pm) = tiny_skia::Pixmap::new(*width, *height)
+                {
+                    // Premultiply RGBA into tiny-skia pixmap.
+                    let dst = img_pm.data_mut();
+                    for (src_px, dst_px) in rgba.chunks_exact(4).zip(dst.chunks_exact_mut(4)) {
+                        let a = src_px[3] as u16;
+                        if a == 255 {
+                            dst_px.copy_from_slice(src_px);
+                        } else if a == 0 {
+                            dst_px.copy_from_slice(&[0, 0, 0, 0]);
+                        } else {
+                            dst_px[0] = ((src_px[0] as u16 * a + 127) / 255) as u8;
+                            dst_px[1] = ((src_px[1] as u16 * a + 127) / 255) as u8;
+                            dst_px[2] = ((src_px[2] as u16 * a + 127) / 255) as u8;
+                            dst_px[3] = src_px[3];
+                        }
+                    }
+                    let bw = bounds.width();
+                    let bh = bounds.height();
+                    if bw > 0.0 && bh > 0.0 {
+                        let x0 = bounds.x0.min(bounds.x1) * final_scale;
+                        let y0 = bounds.y0.min(bounds.y1) * final_scale;
+                        let sx = (bw * final_scale) / (*width as f32);
+                        let sy = (bh * final_scale) / (*height as f32);
+                        let img_tx = tiny_skia::Transform::from_scale(sx, sy).post_translate(x0, y0);
+                        let paint = tiny_skia::PixmapPaint {
+                            opacity: 1.0,
+                            blend_mode: tiny_skia::BlendMode::SourceOver,
+                            quality: tiny_skia::FilterQuality::Bilinear,
+                        };
+                        pixmap.draw_pixmap(0, 0, img_pm.as_ref(), &paint, img_tx, clip_mask.as_ref());
+                    }
+                }
+            }
+            DisplayCmd::DrawGlyphRun { .. } | DisplayCmd::DrawStyledGlyphRun { .. } => {
+                has_text_runs = true;
+            }
+            DisplayCmd::PushClip(_)
+            | DisplayCmd::PopClip
+            | DisplayCmd::PushTransparencyGroup { .. }
+            | DisplayCmd::PopTransparencyGroup => {}
+        }
+    }
+
+    // Convert premultiplied RGBA -> BGRA for GPUI RenderImage (background is opaque white so a==255).
+    let raw = pixmap.data();
+    let mut bgra = Vec::with_capacity(raw.len());
+    for px_rgba in raw.chunks_exact(4) {
+        bgra.extend_from_slice(&[px_rgba[2], px_rgba[1], px_rgba[0], px_rgba[3]]);
+    }
+    let byte_size = bgra.len();
+    let buffer = image::RgbaImage::from_raw(px_w, px_h, bgra)?;
+    let image = Arc::new(RenderImage::new([image::Frame::new(buffer)]));
+    Some(RasterizedPageBitmap {
+        image,
+        width_px: px_w,
+        height_px: px_h,
+        byte_size,
+        scale_bucket_pct: (scale * 100.0).round().max(10.0) as u32,
+        dpi_bucket_pct: (dpi_scale * 100.0).round().max(50.0) as u32,
+        revision,
+        has_text_runs,
+    })
+}
+
+/// Paint ONLY `DrawGlyphRun` / `DrawStyledGlyphRun` commands from `scene` (used as a lightweight
+/// overlay on top of a cached [`RasterizedPageBitmap`] when fallback/OFD/XPS text runs exist).
+pub fn paint_fallback_text_runs_only(
+    scene: &PageScene,
+    page_bounds: Bounds<Pixels>,
+    scale: f32,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let origin = page_bounds.origin;
+    let mut font_names = None;
+    for cmd in &scene.display_list {
+        match cmd {
+            DisplayCmd::DrawGlyphRun {
+                text,
+                origin: (gx, gy),
+                font_size,
+                rgba,
+            } if !text.is_empty() => {
+                let size_px = (*font_size * scale).max(1.0);
+                let run = TextRun {
+                    len: text.len(),
+                    font: Font {
+                        family: SharedString::from(".SystemUIFont"),
+                        ..Default::default()
+                    },
+                    color: rgba_to_hsla(*rgba),
+                    background_color: None,
+                    underline: None,
+                    strikethrough: None,
+                };
+                let shaped = window.text_system().shape_line(
+                    SharedString::from(text.clone()),
+                    px(size_px),
+                    &[run],
+                    None,
+                );
+                let pos = point(
+                    origin.x + px(*gx * scale),
+                    origin.y + px(*gy * scale) - shaped.ascent,
+                );
+                let _ = shaped.paint(
+                    pos,
+                    shaped.ascent + shaped.descent,
+                    TextAlign::Left,
+                    None,
+                    window,
+                    cx,
+                );
+            }
+            DisplayCmd::DrawStyledGlyphRun {
+                text,
+                origin: (x, y),
+                font_size,
+                family,
+                weight,
+                italic,
+                angle,
+                horizontal_scale,
+                max_width,
+                rgba,
+            } if !text.is_empty() && *font_size > 0.0 => {
+                let names = font_names.get_or_insert_with(|| window.text_system().all_font_names());
+                let family = names
+                    .iter()
+                    .find(|name| name.eq_ignore_ascii_case(family))
+                    .map(String::as_str)
+                    .unwrap_or(".SystemUIFont");
+                let color = rgba_to_hsla(*rgba);
+                let font_size = px(*font_size * scale);
+                let run = TextRun {
+                    len: text.len(),
+                    font: Font {
+                        family: SharedString::from(family.to_owned()),
+                        weight: FontWeight(f32::from(*weight).clamp(100.0, 900.0)),
+                        style: if *italic { FontStyle::Italic } else { FontStyle::Normal },
+                        ..Default::default()
+                    },
+                    color,
+                    background_color: None,
+                    underline: None,
+                    strikethrough: None,
+                };
+                let shaped = window.text_system().shape_line(
+                    SharedString::from(text.clone()),
+                    font_size,
+                    &[run],
+                    None,
+                );
+                let mut sx = *horizontal_scale;
+                if let Some(width) = max_width && shaped.width > px(0.0) {
+                    sx = sx.min(width * scale / f32::from(shaped.width));
+                }
+                let baseline = map_pt(origin, scale, *x, *y);
+                let (sin, cos) = angle.sin_cos();
+                let device_scale = window.scale_factor();
+                for run in &shaped.runs {
+                    for glyph in &run.glyphs {
+                        let dx = f32::from(glyph.position.x) * sx;
+                        let dy = f32::from(glyph.position.y);
+                        let at = point(
+                            baseline.x + px(dx * cos - dy * sin),
+                            baseline.y + px(dx * sin + dy * cos),
+                        );
+                        if glyph.is_emoji {
+                            let _ = window.paint_emoji(at, run.font_id, glyph.id, font_size);
+                        } else if *angle == 0.0 && sx == 1.0 {
+                            let _ = window.paint_glyph(at, run.font_id, glyph.id, font_size, color);
+                        } else {
+                            let pivot = point(
+                                ScaledPixels(f32::from(at.x) * device_scale),
+                                ScaledPixels(f32::from(at.y) * device_scale),
+                            );
+                            let transform = TransformationMatrix::unit()
+                                .translate(pivot)
+                                .rotate(Radians(*angle))
+                                .scale(size(sx, 1.0))
+                                .translate(point(ScaledPixels(-pivot.x.0), ScaledPixels(-pivot.y.0)));
+                            let _ = window.paint_glyph_transformed(at, run.font_id, glyph.id, font_size, color, transform);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 /// Paint a [`PageScene`] onto the GPUI `window` within `page_bounds`.
 pub fn paint_page_scene(
     page_index: usize,

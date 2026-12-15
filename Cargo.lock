@@ -4779,6 +4779,7 @@ name = "ibis-office-pdf"
 version = "0.8.0"
 dependencies = [
  "base64 0.22.1",
+ "futures",
  "gear-core",
  "gear-pdf",
  "gpui-kit",
@@ -4793,8 +4794,10 @@ dependencies = [
  "ibis-xdw",
  "ibis-xps",
  "image",
+ "log",
  "miniz_oxide 0.8.9",
  "sha2 0.10.9",
+ "tiny-skia",
  "ttf-parser",
 ]
 

@@ -848,7 +848,7 @@ impl SlideEditor {
         self.run_sheet(commands, cx);
     }
 
-    fn unmerge_cells(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn unmerge_cells(&mut self, cx: &mut Context<Self>) {
         self.commit_cell_edit(cx);
         let Some(range) = self.selected_range() else { return };
         let slide = self.current_slide;

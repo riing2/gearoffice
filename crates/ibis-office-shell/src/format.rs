@@ -400,6 +400,16 @@ pub trait FormatEditor {
         None
     }
 
+    /// Executes a GearShortcuts 1.0 KeyTip or direct shortcut command ID on the active document engine.
+    fn execute_gear_shortcut(
+        _editor: &mut SlideEditor,
+        _command_id: &str,
+        _window: &mut Window,
+        _cx: &mut Context<SlideEditor>,
+    ) -> bool {
+        false
+    }
+
     // ----- Text input (see `shell/input.rs`) -------------------------------
     // The system's typing and input method, in UTF-16 code units of the
     // text the format shows it (a paragraph, a cell). The meanings are
@@ -1484,6 +1494,7 @@ pub trait FormatDriver: Sync {
     fn status_hint(&self, _editor: &SlideEditor) -> Option<SharedString>;
     fn status_tab_scroll(&self, _editor: &SlideEditor) -> Option<ScrollHandle>;
     fn render_status_bar_tabs(&self, _editor: &SlideEditor, _cx: &mut Context<SlideEditor>) -> Option<AnyElement>;
+    fn execute_gear_shortcut(&self, _editor: &mut SlideEditor, _command_id: &str, _window: &mut Window, _cx: &mut Context<SlideEditor>) -> bool;
     fn wants_text_input(&self, _editor: &mut SlideEditor, _window: &mut Window, _cx: &mut Context<SlideEditor>) -> bool;
     fn tap_on_text_place(&self, _editor: &SlideEditor, _point: Point<Pixels>) -> bool;
     fn ime_thick_clause(&self, _editor: &SlideEditor) -> Option<Range<usize>>;
@@ -1784,6 +1795,9 @@ impl<F: FormatEditor> FormatDriver for Driver<F> {
     }
     fn render_status_bar_tabs(&self, _editor: &SlideEditor, _cx: &mut Context<SlideEditor>) -> Option<AnyElement> {
         F::render_status_bar_tabs(_editor, _cx)
+    }
+    fn execute_gear_shortcut(&self, _editor: &mut SlideEditor, _command_id: &str, _window: &mut Window, _cx: &mut Context<SlideEditor>) -> bool {
+        F::execute_gear_shortcut(_editor, _command_id, _window, _cx)
     }
     fn wants_text_input(&self, _editor: &mut SlideEditor, _window: &mut Window, _cx: &mut Context<SlideEditor>) -> bool {
         F::wants_text_input(_editor, _window, _cx)

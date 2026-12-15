@@ -248,7 +248,27 @@ pub struct AiPanel {
     pub writer_formatting_mode: ibis_doc_service::admin_templates::FormattingMode,
     /// Pending Writer template replacement preview (requires explicit confirmation when doc has content).
     pub writer_pending_replace: Option<PendingWriterTemplate>,
+    /// Authoritative modular `gear-ai-ui` ChatStore (stable TurnId/MessageId/StepId + incremental Markdown).
+    pub chat_store: gear_ai_ui::ChatStore,
+    /// True when the user manually scrolled up to read earlier messages (pauses auto-scroll).
+    pub user_scrolled_up: bool,
+    /// True when new streaming deltas arrived while `user_scrolled_up == true` (shows "Về tin nhắn mới").
+    pub has_unread_below: bool,
     _subscriptions: Vec<Subscription>,
+}
+
+impl AiPanel {
+    /// Resolves a message strictly within `doc_id`'s isolated thread (NEVER mutates another tab's chat
+    /// if the user switched documents mid-stream!).
+    pub fn message_for_doc_mut(&mut self, doc_id: &str, idx: usize) -> Option<&mut AiMessage> {
+        if self.active_document_id == doc_id {
+            self.messages.get_mut(idx)
+        } else {
+            self.document_conversations
+                .get_mut(doc_id)
+                .and_then(|msgs| msgs.get_mut(idx))
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -471,6 +491,9 @@ impl SlideEditor {
             writer_location: saved_writer_loc,
             writer_formatting_mode: saved_writer_mode,
             writer_pending_replace: None,
+            chat_store: gear_ai_ui::ChatStore::new(),
+            user_scrolled_up: false,
+            has_unread_below: false,
             _subscriptions: vec![sub_chat, sub_key, sub_commune, sub_writer_org],
         });
         self.sidebar_open = true;
@@ -1816,6 +1839,27 @@ impl SlideEditor {
             pdf_export_tsv: reply_pdf_tsv,
         });
         let reply_index = ai.messages.len() - 1;
+        let turn_doc_id = ai.active_document_id.clone();
+        let turn_id = gear_ai_ui::TurnId::next();
+        let user_msg_id = gear_ai_ui::MessageId::next();
+        let reply_msg_id = gear_ai_ui::MessageId::next();
+        ai.chat_store
+            .set_active_document(gear_ai_ui::DocumentId::new(turn_doc_id.clone()));
+        ai.chat_store.reduce(gear_ai_ui::ChatEvent::UserMessageSubmitted {
+            doc_id: gear_ai_ui::DocumentId::new(turn_doc_id.clone()),
+            turn_id,
+            message_id: user_msg_id,
+            text: if action == AiAction::Ask { original_user_prompt.clone() } else { action.label().to_string() },
+            note: (!label.is_empty()).then_some(label.clone()),
+        });
+        ai.chat_store.reduce(gear_ai_ui::ChatEvent::AssistantTurnStarted {
+            doc_id: gear_ai_ui::DocumentId::new(turn_doc_id.clone()),
+            turn_id,
+            message_id: reply_msg_id,
+            max_steps: adaptive_max_steps,
+        });
+        ai.user_scrolled_up = false;
+        ai.has_unread_below = false;
         ai.busy = true;
         ai.agent_phase = Some(AgentPhase::AnalyzingRequest);
         ai.live_reasoning_summary = None;
@@ -1826,7 +1870,7 @@ impl SlideEditor {
             ai.input.update(cx, |i, cx| i.set_value("", window, cx));
         }
 
-        // Immediately follow bottom after layout updates max_offset.
+        // Immediately follow bottom after layout updates max_offset (NO 16ms typewriter timer!).
         cx.spawn(async move |this, cx| {
             for delay_ms in [16u64, 48u64] {
                 cx.background_executor().timer(std::time::Duration::from_millis(delay_ms)).await;
@@ -1837,53 +1881,11 @@ impl SlideEditor {
         })
         .detach();
 
-        // Crisp 60fps typewriter reveal ticker + responsive bottom follow.
-        cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(std::time::Duration::from_millis(16)).await;
-                let keep_going = this
-                    .update(cx, |this, cx| {
-                        let Some(ai) = this.ai.as_mut() else { return false };
-                        let Some(msg) = ai.messages.get_mut(reply_index) else { return false };
-                        if msg.error {
-                            msg.revealing = false;
-                            return false;
-                        }
-                        let visible = strip_internal_blocks_for_display(&msg.text);
-                        let target_chars = visible.chars().count();
-                        if msg.revealed_chars < target_chars {
-                            let remaining = target_chars - msg.revealed_chars;
-                            let step = if remaining > 320 {
-                                5
-                            } else if remaining > 120 {
-                                3
-                            } else if remaining > 35 {
-                                2
-                            } else {
-                                1
-                            };
-                            msg.revealed_chars = (msg.revealed_chars + step).min(target_chars);
-                            this.ai_follow_bottom();
-                            cx.notify();
-                            true
-                        } else if msg.streaming {
-                            true
-                        } else {
-                            msg.revealing = false;
-                            this.ai_follow_bottom();
-                            cx.notify();
-                            false
-                        }
-                    })
-                    .unwrap_or(false);
-                if !keep_going {
-                    break;
-                }
-            }
-        })
-        .detach();
-
         // Autonomous Multi-Step Agent Loop running cleanly via GPUI async executor.
+        // Uses 3 independent streams (`StreamDeltaFilter`: visible_answer append-only,
+        // per-step `step_raw_text` for tool parsing, and `AgentTimeline`) — ZERO 16ms timer,
+        // ZERO step-boundary text wipe, ZERO cross-document leakage!
+        let mut stream_filter = gear_ai_ui::StreamDeltaFilter::new();
         cx.spawn_in(window, async move |this, cx| {
             use futures::StreamExt as _;
 
@@ -1907,26 +1909,34 @@ impl SlideEditor {
                     break;
                 }
 
-                // Update real phase banner in UI.
+                // Update real phase banner in UI WITHOUT clearing already-displayed text!
                 let phase = if step_idx == 0 {
                     AgentPhase::AnalyzingRequest
                 } else {
+                    stream_filter.begin_next_step();
                     AgentPhase::PlanningActions {
                         step: step_idx + 1,
-                        max_steps: DEFAULT_MAX_AGENT_STEPS,
+                        max_steps: adaptive_max_steps,
                     }
                 };
+                let step_label = agent_phase_label(&phase);
+                let doc_id_step = turn_doc_id.clone();
                 let _ = this.update_in(cx, |this, _, cx| {
                     if let Some(ai) = this.ai.as_mut() {
-                        ai.agent_phase = Some(phase);
-                        if step_idx > 0
-                            && let Some(msg) = ai.messages.get_mut(reply_index)
-                        {
-                            msg.text.clear();
-                            msg.revealed_chars = 0;
+                        if step_idx > 0 {
+                            ai.chat_store.reduce(gear_ai_ui::ChatEvent::StepStarted {
+                                doc_id: gear_ai_ui::DocumentId::new(doc_id_step.clone()),
+                                turn_id,
+                                step_number: step_idx + 1,
+                                max_steps: adaptive_max_steps,
+                                label: step_label,
+                            });
+                        }
+                        if ai.active_document_id == doc_id_step {
+                            ai.agent_phase = Some(phase);
+                            cx.notify();
                         }
                     }
-                    cx.notify();
                 });
 
                 // Build outbound prompt with capped prior step observations (never exceeding 128 KB).
@@ -1990,13 +2000,33 @@ impl SlideEditor {
                     match item {
                         Ok(StreamEvent::Delta(chunk)) => {
                             step_raw_text.push_str(&chunk);
-                            let _ = this.update_in(cx, |this, _, _| {
-                                if let Some(ai) = this.ai.as_mut()
-                                    && let Some(msg) = ai.messages.get_mut(reply_index)
-                                {
-                                    msg.text.push_str(&chunk);
-                                }
-                            });
+                            let clean_delta = stream_filter.push_raw_delta(&chunk);
+                            if !clean_delta.is_empty() {
+                                let doc_id_d = turn_doc_id.clone();
+                                let raw_for_store = chunk.clone();
+                                let _ = this.update_in(cx, |this, _, cx| {
+                                    let is_active_doc = this
+                                        .ai
+                                        .as_ref()
+                                        .is_some_and(|a| a.active_document_id == doc_id_d);
+                                    if let Some(ai) = this.ai.as_mut() {
+                                        ai.chat_store.reduce(gear_ai_ui::ChatEvent::AnswerDelta {
+                                            doc_id: gear_ai_ui::DocumentId::new(doc_id_d.clone()),
+                                            turn_id,
+                                            raw_chunk: raw_for_store,
+                                        });
+                                        if let Some(msg) = ai.message_for_doc_mut(&doc_id_d, reply_index) {
+                                            msg.text.push_str(&clean_delta);
+                                            msg.revealed_chars = usize::MAX;
+                                            msg.revealing = false;
+                                        }
+                                    }
+                                    if is_active_doc {
+                                        this.ai_follow_bottom();
+                                        cx.notify();
+                                    }
+                                });
+                            }
                         }
                         Ok(StreamEvent::Command(cmd)) => {
                             let _ = this.update_in(cx, |this, _, cx| {
@@ -2119,22 +2149,35 @@ impl SlideEditor {
                     };
                 }
 
-                // 2. Sanitize provider anomalies (`immersive_entry_chip`, grounding redirects, `<think>`, raw DSML) BEFORE display!
+                // 2. Flush any remaining safe visible text from this step + record anomaly warnings
+                //    WITHOUT overwriting or wiping prose received in earlier steps!
+                let step_tail = stream_filter.finish_step();
                 let (sanitized_step_text, anom_warnings) = agent::sanitize_provider_response(&step_raw_text);
-                if !anom_warnings.is_empty() || sanitized_step_text != step_raw_text {
-                    let clean_copy = sanitized_step_text.clone();
+                if !step_tail.is_empty() || !anom_warnings.is_empty() {
+                    let doc_id_w = turn_doc_id.clone();
                     let _ = this.update_in(cx, |this, _, cx| {
+                        let is_active_doc = this
+                            .ai
+                            .as_ref()
+                            .is_some_and(|a| a.active_document_id == doc_id_w);
                         if let Some(ai) = this.ai.as_mut()
-                            && let Some(msg) = ai.messages.get_mut(reply_index)
+                            && let Some(msg) = ai.message_for_doc_mut(&doc_id_w, reply_index)
                         {
-                            msg.text = clean_copy;
+                            if !step_tail.is_empty() {
+                                msg.text.push_str(&step_tail);
+                                msg.revealed_chars = usize::MAX;
+                                msg.revealing = false;
+                            }
                             for w in &anom_warnings {
                                 if !msg.warnings.contains(w) {
                                     msg.warnings.push(w.clone());
                                 }
                             }
                         }
-                        cx.notify();
+                        if is_active_doc {
+                            this.ai_follow_bottom();
+                            cx.notify();
+                        }
                     });
                 }
 
@@ -3177,6 +3220,19 @@ impl SlideEditor {
         let target_y = -f32::from(max_y);
         let cur_y = f32::from(self.sidebar_scroll.offset().y);
         let diff = target_y - cur_y;
+        // Smart auto-scroll: if the user scrolled up (>48px above bottom), preserve their reading
+        // position and show the floating "Về tin nhắn mới" pill instead of yanking them down!
+        if diff < -48.0 {
+            if let Some(ai) = self.ai.as_mut() {
+                ai.user_scrolled_up = true;
+                ai.has_unread_below = true;
+            }
+            return;
+        }
+        if let Some(ai) = self.ai.as_mut() {
+            ai.user_scrolled_up = false;
+            ai.has_unread_below = false;
+        }
         if diff.abs() <= 2.0 {
             let snapped = point(px(0.0), px(target_y));
             self.smooth_sidebar_scroll.cancel(snapped);
@@ -6303,90 +6359,76 @@ fn chat_body(ai: &AiPanel, kind: Kind, tier: &str, _plan: Option<&str>, _server_
     }
 
     for (index, message) in ai.messages.iter().enumerate() {
+        let reduce_motion = GearTheme::effective_reduce_motion(cx.reduce_motion());
+        let anim_key = SharedString::from(format!("ai-msg-enter-{}-{index}", ai.active_document_id));
         if message.from_user {
             let user_grad = GlassTheme::primary_cyan_gradient();
-            body = body.child(
-                v_flex()
-                    .w_full()
-                    .items_end()
-                    .pt(px(2.))
-                    .gap(px(4.))
-                    .child(
+            let user_row = v_flex()
+                .id(SharedString::from(format!("ai-user-msg-{index}")))
+                .w_full()
+                .items_end()
+                .pt(px(2.))
+                .gap(px(4.))
+                .child(
+                    div()
+                        .max_w(relative(0.86))
+                        .px(px(14.))
+                        .py(px(9.))
+                        .rounded_tl(px(18.))
+                        .rounded_tr(px(18.))
+                        .rounded_bl(px(18.))
+                        .rounded_br(px(6.))
+                        .bg(user_grad)
+                        .border_1()
+                        .border_color(gpui::rgba(0xFFFFFF_55))
+                        .text_color(gpui::white())
+                        .text_size(px(13.))
+                        .line_height(px(19.))
+                        .child(SharedString::from(message.text.clone())),
+                )
+                .when_some(message.note.clone().filter(|n| !n.is_empty()), |d, note| {
+                    d.child(
                         div()
-                            .max_w(relative(0.86))
-                            .px(px(14.))
-                            .py(px(9.))
-                            .rounded_tl(px(18.))
-                            .rounded_tr(px(18.))
-                            .rounded_bl(px(18.))
-                            .rounded_br(px(6.))
-                            .bg(user_grad)
-                            .border_1()
-                            .border_color(gpui::rgba(0xFFFFFF_66))
-                            .shadow(vec![
-                                gpui::BoxShadow {
-                                    color: gpui::rgba(0x007AFF_33).into(),
-                                    offset: point(px(0.), px(4.)),
-                                    blur_radius: px(12.),
-                                    spread_radius: px(0.),
-                                    inset: false,
-                                },
-                                gpui::BoxShadow {
-                                    color: gpui::rgba(0xFFFFFF_59).into(),
-                                    offset: point(px(0.), px(1.)),
-                                    blur_radius: px(2.),
-                                    spread_radius: px(0.),
-                                    inset: true,
-                                },
-                            ])
-                            .text_color(gpui::white())
-                            .text_size(px(13.))
-                            .line_height(px(19.))
-                            .child(SharedString::from(message.text.clone())),
+                            .px(px(4.))
+                            .text_size(px(10.))
+                            .text_color(if is_dark { tokens.text.tertiary } else { gpui::rgb(GlassTheme::TEXT_SECONDARY_LIGHT).into() })
+                            .child(SharedString::from(note)),
                     )
-                    .when_some(message.note.clone().filter(|n| !n.is_empty()), |d, note| {
-                        d.child(
-                            div()
-                                .px(px(4.))
-                                .text_size(px(10.))
-                                .text_color(if is_dark { tokens.text.tertiary } else { gpui::rgb(GlassTheme::TEXT_SECONDARY_LIGHT).into() })
-                                .child(SharedString::from(note)),
-                        )
-                    }),
-            );
+                });
+            if reduce_motion {
+                body = body.child(user_row);
+            } else {
+                body = body.child(user_row.with_animation(
+                    anim_key,
+                    Animation::new(std::time::Duration::from_millis(150)).with_easing(|t| 1.0 - (1.0 - t).powi(3)),
+                    |el, t| el.opacity(t).mt(px((1.0 - t) * 10.0)),
+                ));
+            }
             continue;
         }
 
         let clean_visible = strip_internal_blocks_for_display(&message.text);
-        let is_thinking = clean_visible.is_empty() && (message.streaming || message.revealing);
+        let is_thinking = clean_visible.is_empty() && message.streaming;
         let display_text = if is_thinking {
             String::new()
-        } else if message.revealing {
-            let mut slice: String = clean_visible.chars().take(message.revealed_chars).collect();
-            while slice.ends_with('*') || slice.ends_with('`') || slice.ends_with('_') {
-                slice.pop();
-            }
-            if slice.is_empty() {
-                String::new()
-            } else {
-                slice.push('▏');
-                slice
-            }
         } else {
             clean_visible
         };
 
-        // Left-aligned Apple Liquid Glass AI Response Card
-        let ai_bubble_bg: Hsla = gpui::rgba(if is_dark { 0x222B3D_B3 } else { 0xFFFFFF_9E }).into();
-        let ai_bubble_rim: Hsla = gpui::rgba(if is_dark { GlassTheme::CARD_BORDER_DARK } else { 0xFFFFFF_A8 }).into();
-        let nested_glass = GearTheme::nested_glass_border_style();
+        // Single-layer refined ChatGPT-style Liquid Glass AI Response Bubble (zero nested stacked shadows!)
+        let ai_bubble_bg: Hsla = gpui::rgba(if is_dark { 0x1E2636_CC } else { 0xFFFFFF_BD }).into();
+        let ai_bubble_rim: Hsla = gpui::rgba(if is_dark { 0xFFFFFF_1C } else { 0x0F172A_12 }).into();
         let mut reply_card = v_flex()
+            .id(SharedString::from(format!("ai-reply-msg-{index}")))
             .w_full()
             .min_w_0()
             .px(px(14.))
-            .py(px(12.))
+            .py(px(11.))
             .gap(px(8.))
-            .rounded(px(18.))
+            .rounded_tl(px(6.))
+            .rounded_tr(px(18.))
+            .rounded_bl(px(18.))
+            .rounded_br(px(18.))
             .when(message.error, |d| {
                 d.bg(hsla(0.0, 0.85, 0.55, 0.10))
                     .border_1()
@@ -6394,10 +6436,8 @@ fn chat_body(ai: &AiPanel, kind: Kind, tier: &str, _plan: Option<&str>, _server_
             })
             .when(!message.error, |d| {
                 d.bg(ai_bubble_bg)
-                    .border_style(nested_glass)
                     .border_1()
                     .border_color(ai_bubble_rim)
-                    .shadow(GlassTheme::card_shadow(is_dark))
             })
             .when(!message.error, |d| {
                 d.child(
@@ -7002,7 +7042,46 @@ fn chat_body(ai: &AiPanel, kind: Kind, tier: &str, _plan: Option<&str>, _server_
                     .child(div().text_size(px(11.)).font_weight(FontWeight::MEDIUM).text_color(gpui::rgb(0x15803d)).child(SharedString::from(note))),
             );
         }
-        body = body.child(reply_card);
+        if reduce_motion {
+            body = body.child(reply_card);
+        } else {
+            body = body.child(reply_card.with_animation(
+                anim_key,
+                Animation::new(std::time::Duration::from_millis(150)).with_easing(|t| 1.0 - (1.0 - t).powi(3)),
+                |el, t| el.opacity(t).mt(px((1.0 - t) * 10.0)),
+            ));
+        }
+    }
+
+    if ai.has_unread_below {
+        body = body.child(
+            h_flex()
+                .w_full()
+                .justify_center()
+                .pt(px(4.))
+                .child(
+                    div()
+                        .id("ai-jump-to-latest")
+                        .px(px(12.))
+                        .py(px(5.))
+                        .rounded_full()
+                        .cursor_pointer()
+                        .bg(gpui::rgb(GlassTheme::PRIMARY))
+                        .text_color(gpui::white())
+                        .text_size(px(11.5))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .hover(|s| s.opacity(0.9))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if let Some(ai) = this.ai.as_mut() {
+                                ai.user_scrolled_up = false;
+                                ai.has_unread_below = false;
+                            }
+                            this.ai_scroll_to_bottom(cx);
+                            cx.notify();
+                        }))
+                        .child("↓ Về tin nhắn mới"),
+                ),
+        );
     }
 
     body.into_any_element()

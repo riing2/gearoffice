@@ -517,11 +517,27 @@ impl Default for PageContentKind {
     }
 }
 
+/// Asynchronous analysis lifecycle for a single PDF page's edit layer.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum PageAnalysisState {
+    #[default]
+    Idle,
+    Loading,
+    Ready,
+    Error(String),
+}
+
 /// Full session state holding non-destructive edits, revision-aware Undo/Redo history with
 /// saved checkpoint tracking, and protection status.
 #[derive(Clone, Debug, Default)]
 pub struct PdfEditSession {
+    /// Stable monotonic document identity used to cancel/discard stale background analysis results.
+    pub document_id: u64,
+    /// Monotonic edit/reload revision used to discard stale background analysis results.
+    pub revision: u64,
     pub pages: HashMap<usize, PageEditLayer>,
+    /// Per-page async edit-layer analysis status (`Idle` / `Loading` / `Ready` / `Error`).
+    pub page_analysis_states: HashMap<usize, PageAnalysisState>,
     pub active_tool: PdfEditTool,
     pub selected_stamp: Option<(usize, usize)>,
     /// Multi-object selection list `(page_index, object_id)` synchronized with `selected_stamp`.
@@ -542,8 +558,12 @@ pub struct PdfEditSession {
 
 impl PdfEditSession {
     pub fn new() -> Self {
+        static NEXT_DOC_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         Self {
+            document_id: NEXT_DOC_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            revision: 0,
             pages: HashMap::new(),
+            page_analysis_states: HashMap::new(),
             active_tool: PdfEditTool::Select,
             selected_stamp: None,
             selected_objects: Vec::new(),
@@ -767,6 +787,7 @@ impl PdfEditSession {
 
     /// Record the current editable layer state on the Undo stack (call before mutating).
     pub fn push_undo_snapshot(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
         // If we branched off from an earlier point before the saved checkpoint, invalidate checkpoint.
         if let Some(saved_depth) = self.saved_undo_depth
             && self.undo_stack.len() < saved_depth
@@ -798,6 +819,7 @@ impl PdfEditSession {
         };
         let cur = std::mem::replace(&mut self.pages, prev);
         self.redo_stack.push(cur);
+        self.revision = self.revision.wrapping_add(1);
         true
     }
 
@@ -807,7 +829,91 @@ impl PdfEditSession {
         };
         let cur = std::mem::replace(&mut self.pages, next);
         self.undo_stack.push(cur);
+        self.revision = self.revision.wrapping_add(1);
         true
+    }
+
+    /// Pure off-thread builder for [`PageEditLayer`] (runs on worker thread without holding session lock).
+    pub fn build_page_edit_layer(
+        page_index: usize,
+        scene: &PageScene,
+        stream_info: &PageStreamInfo,
+    ) -> PageEditLayer {
+        let table_cell_rects = detect_table_cells(scene);
+        let vector_glyph_path_count = count_glyph_like_vector_paths(scene);
+        let kind = classify_page_kind(scene, stream_info, vector_glyph_path_count);
+        let mut text_blocks = detect_text_blocks(scene, stream_info, &table_cell_rects);
+        if kind == PageContentKind::SearchableOcr {
+            for b in &mut text_blocks {
+                b.is_ocr_invisible = true;
+            }
+        }
+        let stamps = detect_floating_stamps(scene, stream_info, kind);
+        PageEditLayer {
+            page_index,
+            kind,
+            text_blocks,
+            stamps,
+            added_images: Vec::new(),
+            added_shapes: Vec::new(),
+            table_cell_rects,
+            vector_glyph_path_count,
+        }
+    }
+
+    /// Current async analysis state of `page_index`.
+    pub fn page_analysis_state(&self, page_index: usize) -> PageAnalysisState {
+        if self.pages.contains_key(&page_index) {
+            return PageAnalysisState::Ready;
+        }
+        self.page_analysis_states
+            .get(&page_index)
+            .cloned()
+            .unwrap_or(PageAnalysisState::Idle)
+    }
+
+    /// Mark `page_index` as `Loading` if it is currently `Idle` or `Error`, returning `(document_id, revision)`.
+    /// Returns `None` if already `Ready` or `Loading` (deduplicates concurrent worker requests).
+    pub fn begin_page_analysis(&mut self, page_index: usize) -> Option<(u64, u64)> {
+        if self.pages.contains_key(&page_index) {
+            self.page_analysis_states.insert(page_index, PageAnalysisState::Ready);
+            return None;
+        }
+        if matches!(self.page_analysis_states.get(&page_index), Some(PageAnalysisState::Loading)) {
+            return None;
+        }
+        self.page_analysis_states.insert(page_index, PageAnalysisState::Loading);
+        Some((self.document_id, self.revision))
+    }
+
+    /// Commit an off-thread [`PageEditLayer`] ONLY if `(document_id, revision)` still match.
+    pub fn commit_page_analysis(
+        &mut self,
+        expected_doc_id: u64,
+        expected_rev: u64,
+        layer: PageEditLayer,
+    ) -> bool {
+        if self.document_id != expected_doc_id || self.revision != expected_rev {
+            return false;
+        }
+        let idx = layer.page_index;
+        self.pages.entry(idx).or_insert(layer);
+        self.page_analysis_states.insert(idx, PageAnalysisState::Ready);
+        true
+    }
+
+    /// Record a non-fatal page analysis failure if `(document_id, revision)` still match.
+    pub fn fail_page_analysis(
+        &mut self,
+        expected_doc_id: u64,
+        expected_rev: u64,
+        page_index: usize,
+        err: String,
+    ) {
+        if self.document_id != expected_doc_id || self.revision != expected_rev {
+            return;
+        }
+        self.page_analysis_states.insert(page_index, PageAnalysisState::Error(err));
     }
 
     /// Analyze a page using only its `PageScene` (backward-compatible entrypoint).
@@ -824,36 +930,19 @@ impl PdfEditSession {
         stream_info: &PageStreamInfo,
     ) {
         if self.pages.contains_key(&page_index) {
+            self.page_analysis_states.insert(page_index, PageAnalysisState::Ready);
             return;
         }
-        let table_cell_rects = detect_table_cells(scene);
-        let vector_glyph_path_count = count_glyph_like_vector_paths(scene);
-        let kind = classify_page_kind(scene, stream_info, vector_glyph_path_count);
-        let mut text_blocks = detect_text_blocks(scene, stream_info, &table_cell_rects);
-        if kind == PageContentKind::SearchableOcr {
-            for b in &mut text_blocks {
-                b.is_ocr_invisible = true;
-            }
-        }
-        let stamps = detect_floating_stamps(scene, stream_info, kind);
-        self.pages.insert(
-            page_index,
-            PageEditLayer {
-                page_index,
-                kind,
-                text_blocks,
-                stamps,
-                added_images: Vec::new(),
-                added_shapes: Vec::new(),
-                table_cell_rects,
-                vector_glyph_path_count,
-            },
-        );
+        let layer = Self::build_page_edit_layer(page_index, scene, stream_info);
+        self.pages.insert(page_index, layer);
+        self.page_analysis_states.insert(page_index, PageAnalysisState::Ready);
     }
 
     /// Force re-analysis of a page (discarding cached unedited analysis).
     pub fn invalidate_page_analysis(&mut self, page_index: usize) {
         self.pages.remove(&page_index);
+        self.page_analysis_states.remove(&page_index);
+        self.revision = self.revision.wrapping_add(1);
     }
 
     pub fn page(&self, page_index: usize) -> Option<&PageEditLayer> {

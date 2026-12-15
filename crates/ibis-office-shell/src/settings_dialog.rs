@@ -9,6 +9,7 @@
 //! table (rows dragged, a trash button per row) with an add button that opens the common searchable menu, centred in the dialog.
 use std::rc::Rc;
 
+use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::scroll::ScrollbarMode;
 use gpui_kit::component::theme::Theme;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _};
@@ -29,19 +30,37 @@ use crate::icons::Material;
 use crate::palette::rgb;
 
 /// The categories on the left (the ids of their names).
-const CATEGORIES: [&str; 8] =
-    ["settings.general", "settings.save", "settings.trust", "settings.qat", "settings.cmyk", "settings.document", "settings.spreadsheet", "settings.presentation"];
+const CATEGORIES: [&str; 9] = [
+    "settings.general",
+    "settings.save",
+    "settings.trust",
+    "settings.qat",
+    "settings.cmyk",
+    "settings.shortcuts",
+    "settings.document",
+    "settings.spreadsheet",
+    "settings.presentation",
+];
 /// The categories from this one on are the formats' (the others are the whole app's): the list leaves a gap before them.
-const FIRST_FORMAT_CATEGORY: usize = 5;
+const FIRST_FORMAT_CATEGORY: usize = 6;
 /// The index of クイック アクセス ツール バー in [`CATEGORIES`].
 pub(crate) const CATEGORY_QAT: usize = 3;
 /// The index of CMYK のプロファイル in [`CATEGORIES`].
 pub const CATEGORY_CMYK: usize = 4;
+/// The index of Keyboard Shortcuts (Phím tắt) in [`CATEGORIES`].
+pub const CATEGORY_SHORTCUTS: usize = 5;
 /// The index of スプレッドシート in [`CATEGORIES`].
-pub const CATEGORY_SPREADSHEET: usize = 6;
+pub const CATEGORY_SPREADSHEET: usize = 7;
 /// The index of ドキュメント and of プレゼンテーション.
-pub(crate) const CATEGORY_DOCUMENT: usize = 5;
-pub(crate) const CATEGORY_PRESENTATION: usize = 7;
+pub(crate) const CATEGORY_DOCUMENT: usize = 6;
+pub(crate) const CATEGORY_PRESENTATION: usize = 8;
+
+fn category_label(key: &str) -> SharedString {
+    if key == "settings.shortcuts" {
+        return SharedString::new_static("Phím tắt");
+    }
+    text(key)
+}
 
 /// The key of the left pane's width (px) in the app's settings file; an absent or unreadable value is [`NAV_WIDTH_DEFAULT`].
 pub(crate) const NAV_WIDTH_KEY: &str = "settings.nav-width";
@@ -75,6 +94,9 @@ pub struct SettingsDialog {
     /// The CMYK profiles found in the OS's places (scanned when the category is first shown), and what the last choice said.
     pub cmyk_found: Option<Vec<crate::cmyk_profile::ProfileInfo>>,
     pub(crate) cmyk_message: Option<SharedString>,
+    /// GearShortcuts 1.0: search box & optional category filter for Settings > Keyboard Shortcuts.
+    pub(crate) shortcuts_search: Entity<InputState>,
+    pub(crate) shortcuts_category_filter: Option<crate::shortcuts::ShortcutCategory>,
 }
 
 /// ツール > 設定… (and the app menu's 設定…): open the dialog in the editor window the user is in (the active one, else any editor
@@ -315,9 +337,23 @@ pub(crate) fn apply_scrollbar_mode_only(cx: &mut App) {
 
 impl SlideEditor {
     /// Show the settings dialog (modal) with the category `category` selected.
-    pub fn open_settings(&mut self, category: usize, _window: &mut Window, cx: &mut Context<Self>) {
+    pub fn open_settings(&mut self, category: usize, window: &mut Window, cx: &mut Context<Self>) {
         crate::render::shape_view::ensure_system_font_names(cx);
-        self.settings = Some(SettingsDialog { category: category.min(CATEGORIES.len() - 1), nav_width: nav_width(), nav_drag: None, customize: None, cmyk_found: None, cmyk_message: None });
+        let shortcuts_search = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Tìm phím tắt (VD: AutoFit, Alt H O I, Ctrl+1, Freeze...)")
+        });
+        self.settings = Some(SettingsDialog {
+            category: category.min(CATEGORIES.len() - 1),
+            nav_width: nav_width(),
+            nav_drag: None,
+            customize: None,
+            cmyk_found: None,
+            cmyk_message: None,
+            shortcuts_search,
+            shortcuts_category_filter: None,
+        });
+        self.keytips.reset();
         self.sidebar_open = true;
         self.dialog.bounds = None;
         self.dialog.drag = None;
@@ -345,7 +381,7 @@ impl SlideEditor {
                 .cursor_pointer()
                 .when(selected, |d| d.bg(rgb(SELECTED_ROW_BG)))
                 .when(!selected, |d| d.hover(|s| s.bg(crate::palette::shade(0.0, 0.05))))
-                .child(text(key))
+                .child(category_label(key))
                 .on_click(cx.listener(move |e, _, _, cx| {
                     if let Some(s) = e.settings.as_mut() {
                         s.category = i;
@@ -364,6 +400,7 @@ impl SlideEditor {
                 let (found, message) = self.settings.as_ref().map(|s| (s.cmyk_found.clone().unwrap_or_default(), s.cmyk_message.clone())).unwrap_or_default();
                 self.settings_scrolled(self.cmyk_profile_controls(&found, message, cx))
             }
+            CATEGORY_SHORTCUTS => self.settings_scrolled(self.settings_shortcuts_page(cx)),
             _ => self.settings_scrolled(self.settings_qat_page(cx)),
         };
         let body = div()
@@ -582,6 +619,128 @@ impl SlideEditor {
             .child(panel_note(text("settings.trust.links-note")))
             .child(div().mt_2().child(section_heading(text("settings.trust.macros"))))
             .child(panel_note(text("settings.trust.macros-note")))
+    }
+
+    /// GearShortcuts 1.0: Keyboard Shortcuts (Phím tắt) with search and category grouping.
+    fn settings_shortcuts_page(&self, cx: &mut Context<Self>) -> Div {
+        use crate::shortcuts::{ShortcutCategory, search_shortcuts};
+        let Some(state) = self.settings.as_ref() else {
+            return v_flex();
+        };
+        let query = state.shortcuts_search.read(cx).value().to_string();
+        let active_cat = state.shortcuts_category_filter;
+        let matches: Vec<_> = search_shortcuts(&query, None)
+            .into_iter()
+            .filter(|s| active_cat.is_none_or(|c| s.category == c))
+            .collect();
+        let dark = crate::palette::is_dark();
+        let chip_bg = if dark { rgba(0xFFFFFF18) } else { rgba(0x0F172A0E) };
+        let chip_active_bg = if dark { rgba(0x22C55E33) } else { rgba(0x16A34A22) };
+        let chip_border = if dark { rgba(0xFFFFFF22) } else { rgba(0x0F172A1A) };
+        let keycap_bg = if dark { rgba(0xFFFFFF1C) } else { rgba(0x0F172A10) };
+
+        let mut filter_row = h_flex().flex_wrap().gap(px(4.)).items_center();
+        let all_selected = active_cat.is_none();
+        filter_row = filter_row.child(
+            div()
+                .id("shortcuts-filter-all")
+                .px(px(8.))
+                .py(px(3.))
+                .rounded(px(999.))
+                .border_1()
+                .border_color(chip_border)
+                .bg(if all_selected { chip_active_bg } else { chip_bg })
+                .cursor_pointer()
+                .text_xs()
+                .child("Tất cả")
+                .on_click(cx.listener(|e, _, _, cx| {
+                    if let Some(s) = e.settings.as_mut() {
+                        s.shortcuts_category_filter = None;
+                    }
+                    cx.notify();
+                })),
+        );
+        for (idx, cat) in ShortcutCategory::ALL.iter().copied().enumerate() {
+            let selected = active_cat == Some(cat);
+            filter_row = filter_row.child(
+                div()
+                    .id(("shortcuts-filter-cat", idx))
+                    .px(px(8.))
+                    .py(px(3.))
+                    .rounded(px(999.))
+                    .border_1()
+                    .border_color(chip_border)
+                    .bg(if selected { chip_active_bg } else { chip_bg })
+                    .cursor_pointer()
+                    .text_xs()
+                    .child(cat.label_vi())
+                    .on_click(cx.listener(move |e, _, _, cx| {
+                        if let Some(s) = e.settings.as_mut() {
+                            s.shortcuts_category_filter = Some(cat);
+                        }
+                        cx.notify();
+                    })),
+            );
+        }
+
+        let mut body = v_flex()
+            .gap_2()
+            .pr(px(6.))
+            .pb(px(12.))
+            .child(section_heading(SharedString::new_static("GearShortcuts 1.0 — Phím tắt Bảng tính (tương thích Excel)")))
+            .child(panel_note(SharedString::new_static(
+                "Bấm Alt (hoặc Alt+H / Alt+A / Alt+W) trong Bảng tính để mở nhãn phím Liquid Glass, rồi bấm từng phím nối tiếp (không cần giữ Alt). Bấm Esc để quay lại hoặc thoát.",
+            )))
+            .child(Input::new(&state.shortcuts_search).xsmall())
+            .child(filter_row);
+
+        if matches.is_empty() {
+            return body.child(panel_note(SharedString::new_static("Không tìm thấy phím tắt phù hợp.")));
+        }
+
+        for cat in ShortcutCategory::ALL {
+            let group: Vec<_> = matches.iter().copied().filter(|s| s.category == cat).collect();
+            if group.is_empty() {
+                continue;
+            }
+            let mut section = v_flex().gap(px(4.)).mt(px(6.)).child(section_heading(SharedString::new_static(cat.label_vi())));
+            for spec in group {
+                section = section.child(
+                    h_flex()
+                        .w_full()
+                        .justify_between()
+                        .items_center()
+                        .gap(px(8.))
+                        .px(px(8.))
+                        .py(px(5.))
+                        .rounded(px(6.))
+                        .border_1()
+                        .border_color(chip_border)
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .child(div().text_xs().font_weight(FontWeight::MEDIUM).child(spec.label_vi))
+                                .child(div().text_xs().opacity(0.65).child(spec.command_id)),
+                        )
+                        .child(
+                            div()
+                                .flex_none()
+                                .px(px(7.))
+                                .py(px(2.))
+                                .rounded(px(5.))
+                                .bg(keycap_bg)
+                                .border_1()
+                                .border_color(chip_border)
+                                .text_xs()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(spec.keys_display),
+                        ),
+                );
+            }
+            body = body.child(section);
+        }
+        body
     }
 
     /// クイック アクセス ツール バー: the commands of the title row, chosen in ツールバーのカスタマイズ (one order for every format).
