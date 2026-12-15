@@ -77,6 +77,28 @@ const MAX_SCENE_CACHE_BYTES: usize = 64 * 1024 * 1024;
 /// Byte budget for rasterized GPU page bitmaps (96 MB RAM/VRAM).
 const MAX_BITMAP_CACHE_BYTES: usize = 96 * 1024 * 1024;
 
+/// Per-page off-thread rasterization lifecycle scoped to `(document_id, page_index, revision)`.
+///
+/// Prevents infinite raster re-enqueueing for `Unsupported` pages (uses exact vector fallback)
+/// and applies bounded exponential backoff for transient `Failed` errors.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PageRenderStatus {
+    Pending {
+        generation: u64,
+    },
+    Ready,
+    Unsupported {
+        revision: u64,
+    },
+    Failed {
+        revision: u64,
+        attempts: u32,
+        next_retry_at: std::time::Instant,
+    },
+}
+
+const MAX_RENDER_RETRIES: u32 = 3;
+
 /// Outcome of attempting to paint a cached page bitmap on the UI thread.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BitmapPaintResult {
@@ -116,6 +138,11 @@ pub struct PdfViewerState {
     pub document_id: u64,
     /// Monotonic document revision bumped on live reload/edit invalidation.
     pub revision: u64,
+    /// Live viewport zoom bucket (`scale * 100`), DPI bucket (`dpi * 100`), and monotonic generation.
+    pub active_scale_pct: u32,
+    pub active_dpi_pct: u32,
+    pub viewport_generation: u64,
+    page_render_status: HashMap<usize, PageRenderStatus>,
     scene_cache: HashMap<usize, (Arc<PageScene>, usize)>,
     scene_lru: VecDeque<usize>,
     scene_bytes: usize,
@@ -153,6 +180,10 @@ impl PdfViewerState {
             ofd_signature_status: None,
             document_id: NEXT_VIEWER_DOC_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             revision: 0,
+            active_scale_pct: 100,
+            active_dpi_pct: 100,
+            viewport_generation: 1,
+            page_render_status: HashMap::new(),
             scene_cache: HashMap::new(),
             scene_lru: VecDeque::new(),
             scene_bytes: 0,
@@ -282,6 +313,7 @@ impl PdfViewerState {
                     self.bitmap_bytes = self.bitmap_bytes.saturating_sub(bm.byte_size);
                 }
                 self.bitmap_lru.retain(|&p| p != page_idx);
+                self.page_render_status.remove(&page_idx);
                 self.image_cache.retain(|&(p, _), _| p != page_idx);
             }
             self.last_edited_pages = next_dirty;
@@ -292,6 +324,7 @@ impl PdfViewerState {
             self.bitmap_cache.clear();
             self.bitmap_lru.clear();
             self.bitmap_bytes = 0;
+            self.page_render_status.clear();
             self.cached_page_tops.clear();
             self.cached_page_tops_scale = -1.0;
             self.scene_lru.clear();
@@ -742,17 +775,161 @@ impl PdfViewerState {
         self.scene_cache.insert(page_index, (scene, entry_bytes));
     }
 
-    /// Inserts a background-rasterized [`render::RasterizedPageBitmap`] ONLY if
-    /// `(document_id, page_index, revision)` still match AND it will not downgrade an
-    /// already-cached exact-resolution texture for `(active_scale, active_dpi)`.
-    pub fn insert_cached_bitmap_checked(
+    /// Synchronizes the live viewport zoom/DPI target and increments `viewport_generation`
+    /// whenever the zoom or DPI bucket changes (cancelling/superseding stale zoom requests
+    /// while preserving `Unsupported { revision }` status so fallback pages never loop).
+    pub fn sync_viewport_target(&mut self, scale: f32, dpi_scale: f32) -> u64 {
+        let s_pct = (scale * 100.0).round().max(10.0) as u32;
+        let d_pct = (dpi_scale * 100.0).round().max(50.0) as u32;
+        if s_pct != self.active_scale_pct || d_pct != self.active_dpi_pct {
+            self.active_scale_pct = s_pct;
+            self.active_dpi_pct = d_pct;
+            self.viewport_generation = self.viewport_generation.wrapping_add(1).max(1);
+            // Clear stale Pending/Ready markers on zoom change, keeping Unsupported & active Failed intact.
+            self.page_render_status.retain(|_, st| {
+                matches!(
+                    st,
+                    PageRenderStatus::Unsupported { .. } | PageRenderStatus::Failed { .. }
+                )
+            });
+        }
+        self.viewport_generation
+    }
+
+    /// Returns the current per-page render status (for diagnostics & tests).
+    pub fn page_render_status(&self, page_index: usize) -> Option<&PageRenderStatus> {
+        self.page_render_status.get(&page_index)
+    }
+
+    /// Returns `true` if `page_index` should enqueue a background decode/raster worker now.
+    ///
+    /// - `Unsupported` pages NEVER re-enqueue rasterization once their `PageScene` is cached
+    ///   (painted directly via the exact vector renderer until `revision` changes).
+    /// - `Failed` pages respect exponential backoff and stop retrying after `MAX_RENDER_RETRIES`.
+    /// - `Pending` pages for the current `viewport_generation` are deduplicated.
+    pub fn should_enqueue_page_render(
+        &self,
+        page_index: usize,
+        scale: f32,
+        dpi_scale: f32,
+        now: std::time::Instant,
+    ) -> bool {
+        if page_index >= self.pages.len() {
+            return false;
+        }
+        if let Some(status) = self.page_render_status.get(&page_index) {
+            match status {
+                PageRenderStatus::Unsupported { revision } if *revision == self.revision => {
+                    // Only allow a one-time scene decode if scene_cache evicted this fallback page.
+                    return !self.has_cached_scene(page_index);
+                }
+                PageRenderStatus::Failed {
+                    revision,
+                    attempts,
+                    next_retry_at,
+                } if *revision == self.revision => {
+                    if *attempts >= MAX_RENDER_RETRIES || now < *next_retry_at {
+                        return false;
+                    }
+                }
+                PageRenderStatus::Pending { generation }
+                    if *generation == self.viewport_generation =>
+                {
+                    return false;
+                }
+                _ => {}
+            }
+        }
+        !self.has_exact_bitmap(page_index, scale, dpi_scale)
+    }
+
+    /// Marks `page_index` as `Pending` for `generation` (unless permanently `Unsupported` for this revision).
+    pub fn mark_page_render_pending(&mut self, page_index: usize, generation: u64) {
+        if matches!(
+            self.page_render_status.get(&page_index),
+            Some(PageRenderStatus::Unsupported { revision }) if *revision == self.revision
+        ) {
+            return;
+        }
+        self.page_render_status
+            .insert(page_index, PageRenderStatus::Pending { generation });
+    }
+
+    /// Marks `page_index` as `Unsupported` for rasterization at `(doc_id, rev)`, preventing any
+    /// further raster tasks until `revision` changes. Returns `true` ONLY on state transition.
+    pub fn mark_page_render_unsupported(
         &mut self,
         expected_doc_id: u64,
         expected_revision: u64,
         page_index: usize,
+    ) -> bool {
+        if expected_doc_id != self.document_id
+            || expected_revision != self.revision
+            || page_index >= self.pages.len()
+        {
+            return false;
+        }
+        let already = matches!(
+            self.page_render_status.get(&page_index),
+            Some(PageRenderStatus::Unsupported { revision }) if *revision == expected_revision
+        );
+        if already {
+            return false;
+        }
+        self.page_render_status.insert(
+            page_index,
+            PageRenderStatus::Unsupported {
+                revision: expected_revision,
+            },
+        );
+        true
+    }
+
+    /// Records a transient render failure with bounded exponential backoff (`250ms, 500ms, 1000ms`).
+    pub fn mark_page_render_failed(
+        &mut self,
+        expected_doc_id: u64,
+        expected_revision: u64,
+        page_index: usize,
+        now: std::time::Instant,
+    ) -> bool {
+        if expected_doc_id != self.document_id
+            || expected_revision != self.revision
+            || page_index >= self.pages.len()
+        {
+            return false;
+        }
+        let prev_attempts = match self.page_render_status.get(&page_index) {
+            Some(PageRenderStatus::Failed {
+                revision,
+                attempts,
+                ..
+            }) if *revision == expected_revision => *attempts,
+            _ => 0,
+        };
+        let attempts = prev_attempts.saturating_add(1);
+        let backoff_ms = 250u64.saturating_mul(1u64 << (attempts.saturating_sub(1)).min(3));
+        self.page_render_status.insert(
+            page_index,
+            PageRenderStatus::Failed {
+                revision: expected_revision,
+                attempts,
+                next_retry_at: now + std::time::Duration::from_millis(backoff_ms),
+            },
+        );
+        true
+    }
+
+    /// Inserts a background-rasterized [`render::RasterizedPageBitmap`] ONLY if
+    /// `(document_id, page_index, revision)` still match AND it will NEVER overwrite a
+    /// newer-generation or exact-resolution bitmap for the **LIVE** viewport `(active_scale_pct, active_dpi_pct)`.
+    pub fn insert_cached_bitmap_checked(
+        &mut self,
+        expected_doc_id: u64,
+        expected_revision: u64,
+        expected_viewport_gen: u64,
+        page_index: usize,
         bitmap: render::RasterizedPageBitmap,
-        active_scale: f32,
-        active_dpi: f32,
     ) -> bool {
         if expected_doc_id != self.document_id
             || expected_revision != self.revision
@@ -762,22 +939,37 @@ impl PdfViewerState {
         {
             return false;
         }
-        let target_s_pct = (active_scale * 100.0).round().max(10.0) as u32;
-        let target_d_pct = (active_dpi * 100.0).round().max(50.0) as u32;
+        let target_s_pct = self.active_scale_pct;
+        let target_d_pct = self.active_dpi_pct;
         let incoming_is_exact =
             bitmap.scale_bucket_pct == target_s_pct && bitmap.dpi_bucket_pct == target_d_pct;
+        let incoming_is_current_gen = expected_viewport_gen == self.viewport_generation
+            && bitmap.viewport_generation == self.viewport_generation;
+
         if let Some(existing) = self.bitmap_cache.get(&page_index)
             && existing.document_id == self.document_id
             && existing.revision == self.revision
         {
             let existing_is_exact = existing.scale_bucket_pct == target_s_pct
                 && existing.dpi_bucket_pct == target_d_pct;
+            // Never overwrite an exact live-zoom texture with a stale-zoom worker!
             if existing_is_exact && !incoming_is_exact {
-                // Never overwrite a newer exact-resolution texture with a slower stale-zoom worker!
+                return false;
+            }
+            // Never overwrite a newer viewport generation's texture with an older generation!
+            if existing.viewport_generation > bitmap.viewport_generation && !incoming_is_exact {
+                return false;
+            }
+            // If incoming is from an older generation and we already have a preview, reject it!
+            if !incoming_is_current_gen && !incoming_is_exact {
                 return false;
             }
         }
         self.insert_cached_bitmap(page_index, bitmap);
+        if incoming_is_exact {
+            self.page_render_status
+                .insert(page_index, PageRenderStatus::Ready);
+        }
         true
     }
 

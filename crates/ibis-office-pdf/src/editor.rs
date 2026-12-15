@@ -1580,6 +1580,8 @@ impl FormatEditor for PdfDocument {
                                         let dpi_scale = window.scale_factor().clamp(1.0, 2.5);
                                         let viewer_doc_id = guard.document_id;
                                         let viewer_rev = guard.revision;
+                                        let viewport_gen = guard.sync_viewport_target(scale, dpi_scale);
+                                        let now_inst = std::time::Instant::now();
 
                                         let empty_offsets = std::collections::HashMap::new();
                                         // Cached prefix-sum + binary search (`O(log N)`) — ZERO per-frame Vec allocation!
@@ -1691,13 +1693,15 @@ impl FormatEditor for PdfDocument {
                                                         }
                                                         crate::BitmapPaintResult::StaleScaleNeedsRender => {
                                                             // Previous-scale bitmap painted (zero white flash!),
-                                                            // queue high-res re-rasterization off the UI thread.
-                                                            let is_in_viewport = y + ph >= 0.0 && y <= view_h;
-                                                            bg_queue.push((idx, is_in_viewport));
+                                                            // queue high-res re-rasterization ONLY if not already Pending/Unsupported/backoff.
+                                                            if guard.should_enqueue_page_render(idx, scale, dpi_scale, now_inst) {
+                                                                let is_in_viewport = y + ph >= 0.0 && y <= view_h;
+                                                                bg_queue.push((idx, is_in_viewport));
+                                                            }
                                                             painted = true;
                                                         }
                                                         crate::BitmapPaintResult::Miss => {
-                                                            // Fallback: if scene is already cached, paint it once while bitmap rasterizes.
+                                                            // Exact vector fallback when scene is cached (also handles Unsupported pages with 0 extra tasks!).
                                                             let _ = guard.paint_cached_page_with_offsets(
                                                                 idx,
                                                                 point(px(x), px(y)),
@@ -1706,8 +1710,10 @@ impl FormatEditor for PdfDocument {
                                                                 window,
                                                                 cx,
                                                             );
-                                                            let is_in_viewport = y + ph >= 0.0 && y <= view_h;
-                                                            bg_queue.push((idx, is_in_viewport));
+                                                            if guard.should_enqueue_page_render(idx, scale, dpi_scale, now_inst) {
+                                                                let is_in_viewport = y + ph >= 0.0 && y <= view_h;
+                                                                bg_queue.push((idx, is_in_viewport));
+                                                            }
                                                         }
                                                     }
                                                 }
@@ -1742,14 +1748,14 @@ impl FormatEditor for PdfDocument {
                                         if scroll_dir_y >= 0 {
                                             for ahead in 0..2 {
                                                 let p = last_excl + ahead;
-                                                if p < page_count && !guard.has_exact_bitmap(p, scale, dpi_scale) {
+                                                if p < page_count && guard.should_enqueue_page_render(p, scale, dpi_scale, now_inst) {
                                                     bg_queue.push((p, false));
                                                 }
                                             }
                                         } else {
                                             for back in 1..=2 {
                                                 if let Some(p) = first_idx.checked_sub(back)
-                                                    && !guard.has_exact_bitmap(p, scale, dpi_scale)
+                                                    && guard.should_enqueue_page_render(p, scale, dpi_scale, now_inst)
                                                 {
                                                     bg_queue.push((p, false));
                                                 }
@@ -1759,15 +1765,18 @@ impl FormatEditor for PdfDocument {
                                         // Event-driven notification via `worker_tx_paint` (ZERO `on_next_frame` polling!).
                                         if !bg_queue.is_empty() {
                                             let source_handle = guard.source_handle();
-                                            let scale_bucket = (scale * 100.0).round().max(10.0) as u64;
-                                            let dpi_bucket = (dpi_scale * 100.0).round().max(50.0) as u64;
-                                            let key_tag = (viewer_rev << 32) ^ (scale_bucket << 16) ^ dpi_bucket;
+                                            let key_tag = (viewer_rev << 32) ^ viewport_gen;
                                             for (p_idx, high_prio) in bg_queue {
                                                 let should_spawn = lock_recover(&native_inflight_paint, "pdf inflight")
                                                     .insert((p_idx, key_tag));
                                                 if !should_spawn {
                                                     continue;
                                                 }
+                                                let is_unsupported_scene_only = matches!(
+                                                    guard.page_render_status(p_idx),
+                                                    Some(crate::PageRenderStatus::Unsupported { revision }) if *revision == viewer_rev
+                                                );
+                                                guard.mark_page_render_pending(p_idx, viewport_gen);
                                                 let src_bg = source_handle.clone();
                                                 let viewer_bg = Arc::clone(&viewer);
                                                 let inflight_bg = Arc::clone(&native_inflight_paint);
@@ -1791,6 +1800,16 @@ impl FormatEditor for PdfDocument {
                                                             if cancel_check.is_cancelled() {
                                                                 return;
                                                             }
+                                                            // Abort early before heavy work if viewport generation or document/revision already moved on!
+                                                            {
+                                                                let vg = lock_recover(&viewer_bg, "pdf viewer");
+                                                                if vg.document_id != viewer_doc_id
+                                                                    || vg.revision != viewer_rev
+                                                                    || (!is_unsupported_scene_only && vg.viewport_generation != viewport_gen)
+                                                                {
+                                                                    return;
+                                                                }
+                                                            }
                                                             let scene_res = crate::PdfViewerState::interpret_scene_from_source(
                                                                 &src_bg,
                                                                 p_idx,
@@ -1801,38 +1820,62 @@ impl FormatEditor for PdfDocument {
                                                                     if cancel_check.is_cancelled() {
                                                                         return;
                                                                     }
-                                                                    let bitmap = crate::render::rasterize_page_scene_to_image(
-                                                                        &scene,
-                                                                        viewer_doc_id,
-                                                                        scale,
-                                                                        dpi_scale,
-                                                                        viewer_rev,
-                                                                    );
+                                                                    let bitmap = if is_unsupported_scene_only {
+                                                                        None
+                                                                    } else {
+                                                                        crate::render::rasterize_page_scene_to_image(
+                                                                            &scene,
+                                                                            viewer_doc_id,
+                                                                            viewport_gen,
+                                                                            scale,
+                                                                            dpi_scale,
+                                                                            viewer_rev,
+                                                                        )
+                                                                    };
                                                                     if !cancel_check.is_cancelled() {
                                                                         let mut vg = lock_recover(&viewer_bg, "pdf viewer");
+                                                                        let scene_was_cached = vg.has_cached_scene(p_idx);
                                                                         let scene_ok = vg.insert_cached_scene_checked(
                                                                             viewer_doc_id,
                                                                             viewer_rev,
                                                                             p_idx,
                                                                             scene,
                                                                         );
-                                                                        let bm_ok = bitmap.is_some_and(|bm| {
-                                                                            vg.insert_cached_bitmap_checked(
+                                                                        let mut state_changed = scene_ok && !scene_was_cached;
+                                                                        if let Some(bm) = bitmap {
+                                                                            if vg.insert_cached_bitmap_checked(
+                                                                                viewer_doc_id,
+                                                                                viewer_rev,
+                                                                                viewport_gen,
+                                                                                p_idx,
+                                                                                bm,
+                                                                            ) {
+                                                                                state_changed = true;
+                                                                            }
+                                                                        } else if !is_unsupported_scene_only {
+                                                                            // Rasterizer returned None -> mark Unsupported so paint uses exact vector fallback with 0 future raster loops!
+                                                                            if vg.mark_page_render_unsupported(
                                                                                 viewer_doc_id,
                                                                                 viewer_rev,
                                                                                 p_idx,
-                                                                                bm,
-                                                                                scale,
-                                                                                dpi_scale,
-                                                                            )
-                                                                        });
-                                                                        if scene_ok || bm_ok {
+                                                                            ) {
+                                                                                state_changed = true;
+                                                                            }
+                                                                        }
+                                                                        if state_changed {
                                                                             let _ = tx_bg.unbounded_send(PdfWorkerEvent::PageBitmapReady);
                                                                         }
                                                                     }
                                                                 }
                                                                 Err(err) => {
                                                                     log::warn!("PDF background render failed on page {p_idx}: {err}");
+                                                                    let mut vg = lock_recover(&viewer_bg, "pdf viewer");
+                                                                    vg.mark_page_render_failed(
+                                                                        viewer_doc_id,
+                                                                        viewer_rev,
+                                                                        p_idx,
+                                                                        std::time::Instant::now(),
+                                                                    );
                                                                 }
                                                             }
                                                         }));

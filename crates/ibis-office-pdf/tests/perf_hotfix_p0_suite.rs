@@ -9,6 +9,7 @@
 //!    (<= 64 MB scenes, <= 96 MB bitmaps across 150 pages), cached prefix page heights `ensure_page_tops()`,
 //!    and Edit -> Undo -> Redo -> Save integrity.
 
+use std::sync::Arc;
 use std::time::Instant;
 
 use ibis_office_pdf::engine::{PageAnalysisState, PdfEditSession, PdfEditTool};
@@ -195,20 +196,20 @@ fn pdf_p0_bitmap_raster_byte_budget_and_prefix_heights_150p() {
     let prefix_ms = t_prefix.elapsed().as_secs_f64() * 1000.0;
 
     // Rasterize 40 pages off-thread at 100% zoom, 1.0 DPI and insert into byte-budgeted LRU
+    let vgen = viewer.sync_viewport_target(1.0, 1.0);
     let mut raster_times_ms = Vec::with_capacity(40);
     for p in 0..40 {
         let scene = viewer.page_scene(p).expect("interpret page");
         let t0 = Instant::now();
-        let bm = rasterize_page_scene_to_image(&scene, viewer.document_id, 1.0, 1.0, viewer.revision)
+        let bm = rasterize_page_scene_to_image(&scene, viewer.document_id, vgen, 1.0, 1.0, viewer.revision)
             .expect("rasterize page bitmap");
         raster_times_ms.push(t0.elapsed().as_secs_f64() * 1000.0);
         assert!(viewer.insert_cached_bitmap_checked(
             viewer.document_id,
             viewer.revision,
+            vgen,
             p,
             bm,
-            1.0,
-            1.0,
         ));
     }
     raster_times_ms.sort_by(|a, b| a.total_cmp(b));
@@ -278,14 +279,15 @@ fn pdf_p0_render_fidelity_300p_eviction_clipping_transparency_and_staleness() {
         text_index: Default::default(),
     };
 
-    let bm0 = rasterize_page_scene_to_image(&rich_scene, doc_id, 1.0, 1.0, rev)
+    let gen1 = viewer.sync_viewport_target(1.0, 1.0);
+    let bm0 = rasterize_page_scene_to_image(&rich_scene, doc_id, gen1, 1.0, 1.0, rev)
         .expect("rasterize clipping + transparency + text run");
     assert_eq!(
         bm0.fallback_text_runs.len(),
         1,
         "Bitmap must retain its own fallback_text_runs coupled to bitmap lifecycle!"
     );
-    assert!(viewer.insert_cached_bitmap_checked(doc_id, rev, 0, bm0.clone(), 1.0, 1.0));
+    assert!(viewer.insert_cached_bitmap_checked(doc_id, rev, gen1, 0, bm0.clone()));
 
     // Scroll through 30 pages to force scene_cache (LRU=24) to completely evict page 0!
     for p in 0..30 {
@@ -315,24 +317,130 @@ fn pdf_p0_render_fidelity_300p_eviction_clipping_transparency_and_staleness() {
         text_index: Default::default(),
     };
     assert!(
-        rasterize_page_scene_to_image(&interleaved_scene, doc_id, 1.0, 1.0, rev).is_none(),
+        rasterize_page_scene_to_image(&interleaved_scene, doc_id, gen1, 1.0, 1.0, rev).is_none(),
         "Interleaved vector-over-text must fall back cleanly to exact vector renderer!"
     );
 
-    // 3. Strict staleness guards for BOTH scene_cache and bitmap_cache
+    // 3. Strict staleness guards for BOTH scene_cache and bitmap_cache (live viewport generation!)
     let scene0 = viewer.page_scene(0).expect("re-decode page 0");
     assert!(!viewer.insert_cached_scene_checked(doc_id + 1, rev, 0, scene0.clone()));
     assert!(!viewer.insert_cached_scene_checked(doc_id, rev + 1, 0, scene0.clone()));
-    assert!(!viewer.insert_cached_bitmap_checked(doc_id + 1, rev, 0, bm0.clone(), 1.0, 1.0));
-    assert!(!viewer.insert_cached_bitmap_checked(doc_id, rev + 1, 0, bm0.clone(), 1.0, 1.0));
+    assert!(!viewer.insert_cached_bitmap_checked(doc_id + 1, rev, gen1, 0, bm0.clone()));
+    assert!(!viewer.insert_cached_bitmap_checked(doc_id, rev + 1, gen1, 0, bm0.clone()));
 
-    // Slower stale-zoom (1.0x) worker MUST NOT overwrite an already-cached exact 2.0x bitmap!
-    let bm_2x = rasterize_page_scene_to_image(&rich_scene, doc_id, 2.0, 1.0, rev).expect("2x bitmap");
-    assert!(viewer.insert_cached_bitmap_checked(doc_id, rev, 0, bm_2x, 2.0, 1.0));
+    // Slower stale-zoom (1.0x) worker completing AFTER 2.0x worker MUST NOT overwrite 2.0x bitmap!
+    let gen2 = viewer.sync_viewport_target(2.0, 1.0);
+    let bm_2x = rasterize_page_scene_to_image(&rich_scene, doc_id, gen2, 2.0, 1.0, rev).expect("2x bitmap");
+    assert!(viewer.insert_cached_bitmap_checked(doc_id, rev, gen2, 0, bm_2x));
     assert!(
-        !viewer.insert_cached_bitmap_checked(doc_id, rev, 0, bm0, 2.0, 1.0),
+        !viewer.insert_cached_bitmap_checked(doc_id, rev, gen1, 0, bm0),
         "Stale 1.0x worker must never overwrite newer exact 2.0x bitmap!"
     );
     assert!(viewer.has_exact_bitmap(0, 2.0, 1.0));
     eprintln!("[PDF P0 FIDELITY] 300p eviction + clipping/transparency + z-order fallback + staleness guard PASS");
+}
+
+#[test]
+fn pdf_cache_hotfix_1_2_zoom_race_and_unsupported_1000x_no_loop() {
+    use ibis_office_pdf::PageRenderStatus;
+    use ibis_pdf::scene::{DisplayCmd, PageInfo, PageScene, PdfRect};
+
+    let bytes = build_synthetic_pdf(10);
+    let mut viewer = PdfViewerState::open(bytes.clone()).expect("open 10p PDF");
+    let doc_id = viewer.document_id;
+    let rev = viewer.revision;
+    let scene0 = viewer.page_scene(0).expect("scene 0");
+
+    // 1. Rapid zoom sequence: 100% -> 150% -> 200% -> 100% with out-of-order worker completions!
+    let g100_a = viewer.sync_viewport_target(1.0, 1.0);
+    let g150 = viewer.sync_viewport_target(1.5, 1.0);
+    let g200 = viewer.sync_viewport_target(2.0, 1.0);
+    assert!(g200 > g150 && g150 > g100_a);
+
+    // Worker 200% finishes first while viewport is at 200%
+    let bm200 = rasterize_page_scene_to_image(&scene0, doc_id, g200, 2.0, 1.0, rev).expect("200%");
+    assert!(viewer.insert_cached_bitmap_checked(doc_id, rev, g200, 0, bm200));
+    assert!(viewer.has_exact_bitmap(0, 2.0, 1.0));
+
+    // Stale 100% and 150% workers finish AFTER 200% -> BOTH MUST BE REJECTED!
+    let bm100_stale = rasterize_page_scene_to_image(&scene0, doc_id, g100_a, 1.0, 1.0, rev).expect("100%");
+    let bm150_stale = rasterize_page_scene_to_image(&scene0, doc_id, g150, 1.5, 1.0, rev).expect("150%");
+    assert!(!viewer.insert_cached_bitmap_checked(doc_id, rev, g100_a, 0, bm100_stale));
+    assert!(!viewer.insert_cached_bitmap_checked(doc_id, rev, g150, 0, bm150_stale));
+    assert!(viewer.has_exact_bitmap(0, 2.0, 1.0), "200% bitmap must remain intact!");
+
+    // User zooms back to 100%: 200% stays as preview until new g100_b completes
+    let g100_b = viewer.sync_viewport_target(1.0, 1.0);
+    assert!(g100_b > g200);
+    let bm100_fresh = rasterize_page_scene_to_image(&scene0, doc_id, g100_b, 1.0, 1.0, rev).expect("100% fresh");
+    assert!(viewer.insert_cached_bitmap_checked(doc_id, rev, g100_b, 0, bm100_fresh));
+    assert!(viewer.has_exact_bitmap(0, 1.0, 1.0));
+
+    // 2. Unsupported page painted 1,000 times -> MUST enqueue ONLY 1 task total (0 duplicate tasks!)
+    let unsupported_scene = Arc::new(PageScene {
+        info: PageInfo {
+            index: 1,
+            object_id: viewer.pages[1].object_id,
+            media_box: PdfRect { x0: 0.0, y0: 0.0, x1: 200.0, y1: 200.0 },
+            crop_box: PdfRect { x0: 0.0, y0: 0.0, x1: 200.0, y1: 200.0 },
+            rotate: 0,
+        },
+        display_list: vec![
+            DisplayCmd::DrawGlyphRun {
+                text: "Underneath".to_string(),
+                origin: (10.0, 40.0),
+                font_size: 12.0,
+                rgba: [0, 0, 0, 255],
+            },
+            DisplayCmd::DrawRect {
+                rect: PdfRect { x0: 0.0, y0: 0.0, x1: 100.0, y1: 100.0 },
+                fill_rgba: Some([255, 255, 0, 255]),
+            },
+        ],
+        text_index: Default::default(),
+    });
+    let mut enqueued_tasks = 0usize;
+    let now = Instant::now();
+    for _ in 0..1_000 {
+        if viewer.should_enqueue_page_render(1, 1.0, 1.0, now) {
+            enqueued_tasks += 1;
+            viewer.mark_page_render_pending(1, g100_b);
+            // Simulate worker running once: caches scene, rasterizer returns None -> mark Unsupported
+            assert!(viewer.insert_cached_scene_checked(doc_id, rev, 1, unsupported_scene.clone()));
+            assert!(rasterize_page_scene_to_image(&unsupported_scene, doc_id, g100_b, 1.0, 1.0, rev).is_none());
+            assert!(viewer.mark_page_render_unsupported(doc_id, rev, 1));
+        }
+    }
+    assert_eq!(
+        enqueued_tasks, 1,
+        "Unsupported page painted 1,000 times must enqueue exactly 1 task, not {enqueued_tasks}!"
+    );
+    assert!(matches!(
+        viewer.page_render_status(1),
+        Some(PageRenderStatus::Unsupported { revision }) if *revision == rev
+    ));
+    // Even after zooming, Unsupported stays Unsupported without re-enqueueing!
+    let _ = viewer.sync_viewport_target(1.5, 1.0);
+    assert!(!viewer.should_enqueue_page_render(1, 1.5, 1.0, now));
+
+    // 3. Revision bump (Edit / Reload) resets Unsupported so edited page can re-evaluate cleanly
+    viewer.reload_pdf_bytes_dirty_pages(bytes, Some(&[1])).expect("reload dirty page 1");
+    assert!(viewer.revision > rev);
+    assert!(viewer.page_render_status(1).is_none());
+    assert!(viewer.should_enqueue_page_render(1, 1.5, 1.0, now));
+
+    // 4. Transient Failed backoff + max retry cap (3)
+    let rev2 = viewer.revision;
+    let t0 = Instant::now();
+    assert!(viewer.mark_page_render_failed(doc_id, rev2, 2, t0));
+    assert!(!viewer.should_enqueue_page_render(2, 1.5, 1.0, t0), "Must wait for 250ms backoff");
+    assert!(viewer.should_enqueue_page_render(2, 1.5, 1.0, t0 + std::time::Duration::from_millis(300)));
+    assert!(viewer.mark_page_render_failed(doc_id, rev2, 2, t0 + std::time::Duration::from_millis(300)));
+    assert!(viewer.mark_page_render_failed(doc_id, rev2, 2, t0 + std::time::Duration::from_secs(2)));
+    assert!(
+        !viewer.should_enqueue_page_render(2, 1.5, 1.0, t0 + std::time::Duration::from_secs(60)),
+        "Must stop retrying after 3 consecutive failures until revision changes!"
+    );
+
+    eprintln!("[PDF CACHE HOTFIX 1.2] Zoom race (100->150->200->100) + Unsupported 1,000x (tasks=1) + Backoff cap PASS");
 }

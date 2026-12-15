@@ -101,6 +101,7 @@ pub struct RasterizedPageBitmap {
     pub height_px: u32,
     pub byte_size: usize,
     pub document_id: u64,
+    pub viewport_generation: u64,
     pub scale_bucket_pct: u32,
     pub dpi_bucket_pct: u32,
     pub revision: u64,
@@ -152,6 +153,7 @@ fn build_clip_mask(rect: Option<tiny_skia::Rect>, px_w: u32, px_h: u32) -> Optio
 pub fn rasterize_page_scene_to_image(
     scene: &PageScene,
     document_id: u64,
+    viewport_generation: u64,
     scale: f32,
     dpi_scale: f32,
     revision: u64,
@@ -453,6 +455,7 @@ pub fn rasterize_page_scene_to_image(
         height_px: px_h,
         byte_size,
         document_id,
+        viewport_generation,
         scale_bucket_pct: (scale * 100.0).round().max(10.0) as u32,
         dpi_bucket_pct: (dpi_scale * 100.0).round().max(50.0) as u32,
         revision,
