@@ -14,6 +14,18 @@ use std::collections::HashMap;
 use gear_ai_router::{ActiveSessionBinding, EngineKind, RouterDocumentKind};
 use serde::{Deserialize, Serialize};
 
+pub mod ids;
+pub mod markdown;
+pub mod store;
+pub mod streaming;
+pub mod timeline;
+
+pub use ids::{DocumentId, MessageId, StepId, TurnId};
+pub use markdown::{IncrementalMarkdownCache, MdBlock, MdInline, parse_inline_spans, parse_markdown_blocks};
+pub use store::{ChatCitation, ChatEvent, ChatMessage, ChatRole, ChatStore, DocumentChatThread, TurnStatus};
+pub use streaming::{FrameDeltaBatcher, StreamDeltaFilter};
+pub use timeline::{AgentTimeline, TimelineStep, TimelineStepStatus};
+
 /// Module-aware Liquid Glass color palette aligned with GearOffice Brand Identity.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct AiUiThemeSpec {
