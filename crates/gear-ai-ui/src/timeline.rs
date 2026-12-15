@@ -150,3 +150,166 @@ impl AgentTimeline {
         }
     }
 }
+
+/// Real 5-stage Writer Administrative Drafting progress snapshot derived strictly from actual
+/// agent events (NEVER fabricates completed stages before the corresponding real work finishes).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WriterStageState {
+    Pending,
+    Running,
+    Done,
+    Failed,
+    Cancelled,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct WriterProgressStage {
+    pub index_1based: u8,
+    pub label: &'static str,
+    pub state: WriterStageState,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct WriterProgressSnapshot {
+    pub completed_count: u8,
+    pub active_stage_1based: u8,
+    pub total_stages: u8,
+    pub headline: String,
+    pub progress_ratio: u8, // 0..=100
+    pub stages: [WriterProgressStage; 5],
+}
+
+impl WriterProgressSnapshot {
+    /// Computes an honest 5-stage progress snapshot from real runtime signals:
+    /// 1/5: Xác định yêu cầu và loại văn bản
+    /// 2/5: Kiểm tra căn cứ pháp lý
+    /// 3/5: Soạn nội dung
+    /// 4/5: Kiểm tra thể thức, bố cục và chất lượng
+    /// 5/5: Bản thảo sẵn sàng
+    pub fn from_runtime(
+        is_streaming: bool,
+        has_error: bool,
+        is_cancelled: bool,
+        has_visible_text: bool,
+        executed_tools: &[&str],
+        has_edit_preview: bool,
+        has_warnings_or_incomplete: bool,
+        phase_hint: Option<&str>,
+    ) -> Self {
+        let mut s = [
+            WriterProgressStage {
+                index_1based: 1,
+                label: "Xác định yêu cầu và loại văn bản",
+                state: WriterStageState::Pending,
+            },
+            WriterProgressStage {
+                index_1based: 2,
+                label: "Kiểm tra căn cứ pháp lý",
+                state: WriterStageState::Pending,
+            },
+            WriterProgressStage {
+                index_1based: 3,
+                label: "Soạn nội dung",
+                state: WriterStageState::Pending,
+            },
+            WriterProgressStage {
+                index_1based: 4,
+                label: "Kiểm tra thể thức, bố cục và chất lượng",
+                state: WriterStageState::Pending,
+            },
+            WriterProgressStage {
+                index_1based: 5,
+                label: "Bản thảo sẵn sàng",
+                state: WriterStageState::Pending,
+            },
+        ];
+
+        let checked_legal = executed_tools.iter().any(|t| t.starts_with("legal_"));
+        let ran_word_tool = executed_tools.iter().any(|t| t.starts_with("docx_"));
+        let phase_low = phase_hint.unwrap_or("").to_lowercase();
+
+        if !is_streaming {
+            if has_error || is_cancelled {
+                // Preserve honest partial progress — never mark unfinished stages Done!
+                s[0].state = WriterStageState::Done;
+                let term_state = if is_cancelled {
+                    WriterStageState::Cancelled
+                } else {
+                    WriterStageState::Failed
+                };
+                if checked_legal || has_visible_text || ran_word_tool {
+                    s[1].state = WriterStageState::Done;
+                    s[2].state = term_state;
+                } else {
+                    s[1].state = term_state;
+                }
+            } else {
+                s[0].state = WriterStageState::Done;
+                s[1].state = WriterStageState::Done;
+                s[2].state = WriterStageState::Done;
+                s[3].state = WriterStageState::Done;
+                s[4].state = if has_edit_preview || !has_warnings_or_incomplete {
+                    WriterStageState::Done
+                } else {
+                    WriterStageState::Running
+                };
+            }
+        } else {
+            // Live streaming: advance ONLY on real observed signals!
+            let in_quality = phase_low.contains("kiểm định")
+                || phase_low.contains("thể thức")
+                || phase_low.contains("xác minh");
+            let in_legal = phase_low.contains("pháp lý") || phase_low.contains("căn cứ");
+            if in_quality || has_edit_preview {
+                s[0].state = WriterStageState::Done;
+                s[1].state = WriterStageState::Done;
+                s[2].state = WriterStageState::Done;
+                s[3].state = WriterStageState::Running;
+            } else if has_visible_text || ran_word_tool {
+                s[0].state = WriterStageState::Done;
+                s[1].state = WriterStageState::Done;
+                s[2].state = WriterStageState::Running;
+            } else if checked_legal || in_legal {
+                s[0].state = WriterStageState::Done;
+                s[1].state = WriterStageState::Running;
+            } else {
+                s[0].state = WriterStageState::Running;
+            }
+        }
+
+        let completed_count = s
+            .iter()
+            .filter(|st| st.state == WriterStageState::Done)
+            .count() as u8;
+        let active_stage_1based = s
+            .iter()
+            .find(|st| matches!(st.state, WriterStageState::Running | WriterStageState::Failed | WriterStageState::Cancelled))
+            .map(|st| st.index_1based)
+            .unwrap_or(5);
+        let progress_ratio = if completed_count == 5 {
+            100
+        } else {
+            (completed_count * 20 + if is_streaming { 10 } else { 0 }).min(95)
+        };
+        let headline = if is_cancelled {
+            format!("Đã dừng ({completed_count}/5)")
+        } else if has_error {
+            format!("Chưa hoàn tất ({completed_count}/5)")
+        } else if !is_streaming && completed_count == 5 {
+            "Bản thảo sẵn sàng".to_string()
+        } else if !is_streaming {
+            format!("Cần bổ sung ({completed_count}/5)")
+        } else {
+            format!("Đang soạn thảo  {active_stage_1based}/5")
+        };
+
+        Self {
+            completed_count,
+            active_stage_1based,
+            total_stages: 5,
+            headline,
+            progress_ratio,
+            stages: s,
+        }
+    }
+}

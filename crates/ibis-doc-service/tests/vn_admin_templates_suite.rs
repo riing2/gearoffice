@@ -346,3 +346,138 @@ fn vn_date_zero_padding_rules_work_accurately() {
     assert!(!has_unpadded_vn_date("ngày 03 tháng 01 năm 2026"));
     assert!(!has_unpadded_vn_date("ngày ... tháng ... năm 202..."));
 }
+
+#[test]
+fn giao_thuy_proposal_acceptance_test() {
+    let prompt = "Soạn tờ trình về tổ chức lấy ý kiến Nhân dân đối với phương án xây dựng công trình tại xã Giao Thủy.";
+    assert_eq!(detect_admin_doc_type(prompt), DocType::Proposal);
+
+    let profile = AgencyProfile::commune_preset("ỦY BAN NHÂN DÂN XÃ GIAO THỦY", "Giao Thủy");
+    let spec = build_admin_template(
+        DocType::Proposal,
+        &profile,
+        Some("tổ chức lấy ý kiến Nhân dân đối với phương án xây dựng công trình tại xã Giao Thủy"),
+    );
+
+    // Real DOCX save + reopen round-trip
+    let (docx_bytes, reopened) = build_and_roundtrip_docx(&spec);
+    assert!(docx_bytes.len() > 2_000, "DOCX output too small");
+
+    let full_text = collect_all_text(&reopened);
+    let folded = ibis_doc_service::legal::kb::fold_vietnamese(&full_text);
+
+    // 1. Structure & ND30 components
+    assert!(matches!(reopened.body.first(), Some(Block::Table(_))), "2-column NationalHeader table required");
+    assert!(full_text.contains("TỜ TRÌNH"));
+    assert!(full_text.contains("Về việc tổ chức lấy ý kiến Nhân dân đối với phương án xây dựng công trình tại xã Giao Thủy"));
+    assert!(full_text.contains("Kính gửi:"));
+    assert!(full_text.contains("I. SỰ CẦN THIẾT VÀ CƠ SỞ ĐỀ XUẤT"));
+    assert!(full_text.contains("II. NỘI DUNG CHỦ YẾU TRÌNH XEM XÉT, PHÊ DUYỆT"));
+    assert!(full_text.contains("III. ĐỀ XUẤT, KIẾN NGHỊ"));
+    assert!(full_text.contains("Nơi nhận:"));
+
+    // 2. Legal bases accuracy: MUST cite 72/2025/QH15 and 10/2022/QH15; NEVER 65/2025/QH15, 30/2020/NĐ-CP, or trưng cầu ý dân!
+    assert!(full_text.contains("72/2025/QH15"), "Must cite effective Luật Tổ chức chính quyền địa phương 72/2025/QH15");
+    assert!(full_text.contains("10/2022/QH15"), "Must cite Luật Thực hiện dân chủ ở cơ sở 10/2022/QH15");
+    assert!(!full_text.contains("65/2025/QH15"), "Must NEVER cite repealed Luật 65/2025/QH15");
+    assert!(!full_text.contains("30/2020/NĐ-CP"), "Must NEVER insert formatting-only NĐ 30/2020/NĐ-CP into substantive Căn cứ");
+    assert!(!folded.contains("trung cau y dan"), "Must NEVER confuse grassroots consultation with national referendum");
+    assert!(!full_text.contains("96/2015/QH13"), "Must NEVER cite Luật Trưng cầu ý dân 96/2015/QH13");
+
+    // 3. Bold/Italic hierarchy preserved after DOCX round-trip
+    let mut italic_basis_count = 0usize;
+    let mut bold_section_count = 0usize;
+    for b in &reopened.body {
+        if let Block::Paragraph(p) = b {
+            let txt = p.text();
+            if txt.trim_start().starts_with("Căn cứ ")
+                && p.runs.iter().any(|r| r.style.italic)
+            {
+                italic_basis_count += 1;
+            }
+            if (txt.starts_with("I. ") || txt.starts_with("II. ") || txt.starts_with("III. "))
+                && p.runs.iter().all(|r| r.style.bold)
+            {
+                bold_section_count += 1;
+            }
+        }
+    }
+    assert!(italic_basis_count >= 2, "Căn cứ lines must be separate italic paragraphs (got {italic_basis_count})");
+    assert_eq!(bold_section_count, 3, "Sections I, II, III must be bold headings");
+
+    // 4. Quality Gate: passes legal & layout checks, AND flags unresolved placeholders so it does NOT stamp "Hoàn thành"
+    let report = ibis_doc_service::structured_doc::inspect_flow_document_quality(
+        &reopened,
+        Some(prompt),
+        None,
+    );
+    assert!(report.passed, "Valid Giao Thủy Tờ trình must pass Quality Gate: {:?}", report.issues);
+    assert!(!report.has_critical());
+    assert!(
+        !report.missing_items.is_empty() && !report.is_complete(),
+        "Draft with unfilled placeholders must surface missing_items checklist and NOT report is_complete()"
+    );
+}
+
+#[test]
+fn legal_quality_gate_blocks_repealed_nd30_and_referendum_misuse() {
+    use ibis_doc_service::structured_doc::{DocBlock, TextAlignSpec, TextRunSpec};
+    let bad_spec = ibis_doc_service::structured_doc::StructuredDocument {
+        doc_type: DocType::Proposal,
+        font_family: Some("Times New Roman".into()),
+        font_size_pt: Some(14.0),
+        margins_mm: None,
+        header: None,
+        footer: None,
+        blocks: vec![
+            DocBlock::Heading {
+                level: 1,
+                text: "TỜ TRÌNH".into(),
+                subtitle: Some("Về việc tổ chức trưng cầu ý dân tại xã Giao Thủy".into()),
+                align: Some(TextAlignSpec::Center),
+            },
+            DocBlock::Paragraph {
+                runs: vec![TextRunSpec::plain(
+                    "Căn cứ Luật Tổ chức chính quyền địa phương số 65/2025/QH15;",
+                )],
+                align: Some(TextAlignSpec::Justify),
+                first_line_indent_cm: Some(1.27),
+                left_indent_cm: None,
+                space_before_pt: None,
+                space_after_pt: None,
+                font_size_pt: Some(14.0),
+            },
+            DocBlock::Paragraph {
+                runs: vec![TextRunSpec::plain(
+                    "Căn cứ Nghị định số 30/2020/NĐ-CP ngày 05 tháng 3 năm 2020 của Chính phủ về công tác văn thư;",
+                )],
+                align: Some(TextAlignSpec::Justify),
+                first_line_indent_cm: Some(1.27),
+                left_indent_cm: None,
+                space_before_pt: None,
+                space_after_pt: None,
+                font_size_pt: Some(14.0),
+            },
+            DocBlock::Paragraph {
+                runs: vec![TextRunSpec::plain(
+                    "UBND xã Giao Thủy kính trình tổ chức trưng cầu ý dân đối với phương án xây dựng công trình.",
+                )],
+                align: Some(TextAlignSpec::Justify),
+                first_line_indent_cm: Some(1.27),
+                left_indent_cm: None,
+                space_before_pt: None,
+                space_after_pt: None,
+                font_size_pt: Some(14.0),
+            },
+        ],
+    };
+
+    let (_bytes, flow) = build_and_roundtrip_docx(&bad_spec);
+    let report = ibis_doc_service::structured_doc::inspect_flow_document_quality(&flow, None, None);
+    assert!(!report.passed && report.has_critical(), "Bad legal bases must fail Quality Gate");
+
+    let codes: Vec<&str> = report.issues.iter().map(|i| i.code).collect();
+    assert!(codes.contains(&"EXPIRED_LEGAL_CITATION"), "Must flag repealed 65/2025/QH15: {codes:?}");
+    assert!(codes.contains(&"ND30_SUBSTANTIVE_MISUSE"), "Must flag misplaced 30/2020/NĐ-CP in Căn cứ: {codes:?}");
+    assert!(codes.contains(&"REFERENDUM_SCOPE_MISMATCH"), "Must flag 'trưng cầu ý dân' misuse at commune level: {codes:?}");
+}

@@ -125,6 +125,19 @@ impl LegalDocument {
         format!("{:x}", h.finalize())
     }
 
+    /// Returns `true` when this legal document governs administrative clerical/formatting rules only
+    /// (e.g. Nghị định 30/2020/NĐ-CP) and must NOT be inserted into substantive `Căn cứ ...`
+    /// unless the document itself is about clerical/archival work.
+    pub fn is_formatting_only(&self) -> bool {
+        normalize_symbol(&self.so_ky_hieu) == "30/2020/ND-CP"
+    }
+
+    /// Returns `true` when this legal document applies strictly to national referendums decided by
+    /// the National Assembly (Luật Trưng cầu ý dân 96/2015/QH13), NOT grassroots consultation.
+    pub fn is_national_referendum_only(&self) -> bool {
+        normalize_symbol(&self.so_ky_hieu) == "96/2015/QH13"
+    }
+
     pub fn to_citation_json(&self, matched_article: Option<&LegalArticle>) -> Value {
         json!({
             "so_ky_hieu": self.so_ky_hieu,
@@ -241,6 +254,16 @@ impl LegalKnowledgeBase {
 
     pub fn documents(&self) -> &[LegalDocument] {
         &self.docs
+    }
+
+    /// Latest verification/update date across entries in the local offline KB.
+    pub fn last_verified_date(&self) -> &str {
+        self.docs
+            .iter()
+            .map(|d| d.ngay_cap_nhat.as_str())
+            .filter(|s| !s.is_empty() && *s != "local")
+            .max()
+            .unwrap_or("2026-04-01")
     }
 
     /// Adds or replaces a [`LegalDocument`] by normalized `so_ky_hieu`.
@@ -1045,6 +1068,144 @@ fn builtin_vietnam_documents() -> Vec<LegalDocument> {
             "https://vanban.chinhphu.vn",
             "Quy định về tổ chức, hoạt động của Bộ phận Một cửa và quy trình tiếp nhận, giải quyết thủ tục hành chính.",
             vec![],
+        ),
+        make_doc(
+            "72/2025/QH15",
+            "Luật",
+            "Luật Tổ chức chính quyền địa phương số 72/2025/QH15",
+            "Quốc hội",
+            "16/06/2025",
+            "16/06/2025",
+            EffectiveStatus::ConHieuLuc,
+            &[],
+            &[],
+            &[],
+            &["Chính quyền địa phương", "Tổ chức bộ máy", "Hành chính", "UBND", "HĐND"],
+            "Toàn quốc (chính quyền địa phương các cấp: tỉnh, thành phố trực thuộc trung ương và xã, phường, đặc khu)",
+            "Cơ sở dữ liệu quốc gia về văn bản pháp luật (vbpl.vn) / Cổng Thông tin điện tử Quốc hội",
+            "https://vbpl.vn",
+            "Quy định về đơn vị hành chính và tổ chức, hoạt động của chính quyền địa phương (thay thế Luật Tổ chức chính quyền địa phương số 65/2025/QH15).",
+            vec![
+                art(
+                    "Điều 1",
+                    "Đơn vị hành chính",
+                    "Quy định tổ chức đơn vị hành chính và chính quyền địa phương hai cấp (cấp tỉnh và cấp xã/phường/đặc khu).",
+                    None,
+                ),
+                art(
+                    "Điều 22",
+                    "Nhiệm vụ, quyền hạn của Ủy ban nhân dân cấp xã",
+                    "Quy định nhiệm vụ, quyền hạn của Ủy ban nhân dân cấp xã trong quản lý hành chính, phát triển kinh tế - xã hội, xây dựng cơ sở hạ tầng và tổ chức lấy ý kiến Nhân dân tại địa phương theo quy định pháp luật.",
+                    None,
+                ),
+                art(
+                    "Hiệu lực thi hành",
+                    "Thay thế Luật 65/2025/QH15",
+                    "Luật Tổ chức chính quyền địa phương số 72/2025/QH15 có hiệu lực thi hành từ ngày 16/06/2025 và thay thế Luật Tổ chức chính quyền địa phương số 65/2025/QH15.",
+                    None,
+                ),
+            ],
+        ),
+        make_doc(
+            "65/2025/QH15",
+            "Luật",
+            "Luật Tổ chức chính quyền địa phương số 65/2025/QH15",
+            "Quốc hội",
+            "19/02/2025",
+            "01/03/2025",
+            EffectiveStatus::HetHieuLuc,
+            &["72/2025/QH15"],
+            &[],
+            &[],
+            &["Chính quyền địa phương", "Tổ chức bộ máy", "Hành chính"],
+            "Đã hết hiệu lực từ ngày 16/06/2025 — thay thế bởi Luật Tổ chức chính quyền địa phương số 72/2025/QH15",
+            "Cơ sở dữ liệu quốc gia về văn bản pháp luật (vbpl.vn)",
+            "https://vbpl.vn",
+            "Đã HẾT HIỆU LỰC và bị thay thế hoàn toàn bởi Luật Tổ chức chính quyền địa phương số 72/2025/QH15. Không trích dẫn làm căn cứ pháp lý hiện hành.",
+            vec![art(
+                "Hiệu lực",
+                "Tình trạng hết hiệu lực",
+                "Luật Tổ chức chính quyền địa phương số 65/2025/QH15 đã hết hiệu lực và được thay thế bởi Luật Tổ chức chính quyền địa phương số 72/2025/QH15.",
+                None,
+            )],
+        ),
+        make_doc(
+            "77/2015/QH13",
+            "Luật",
+            "Luật Tổ chức chính quyền địa phương số 77/2015/QH13",
+            "Quốc hội",
+            "19/06/2015",
+            "01/01/2016",
+            EffectiveStatus::HetHieuLuc,
+            &["72/2025/QH15"],
+            &["47/2019/QH14"],
+            &[],
+            &["Chính quyền địa phương", "Tổ chức bộ máy", "Hành chính"],
+            "Đã hết hiệu lực — thay thế bởi Luật Tổ chức chính quyền địa phương số 72/2025/QH15",
+            "Cơ sở dữ liệu quốc gia về văn bản pháp luật (vbpl.vn)",
+            "https://vbpl.vn",
+            "Luật Tổ chức chính quyền địa phương năm 2015 đã HẾT HIỆU LỰC; không dùng làm căn cứ pháp lý hiện hành.",
+            vec![],
+        ),
+        make_doc(
+            "10/2022/QH15",
+            "Luật",
+            "Luật Thực hiện dân chủ ở cơ sở số 10/2022/QH15",
+            "Quốc hội",
+            "10/11/2022",
+            "01/07/2023",
+            EffectiveStatus::ConHieuLuc,
+            &[],
+            &[],
+            &["59/2023/NĐ-CP"],
+            &["Dân chủ ở cơ sở", "Lấy ý kiến Nhân dân", "Chính quyền địa phương", "Hành chính"],
+            "Cơ sở: xã, phường, đặc khu/cộng đồng dân cư, cơ quan, đơn vị, tổ chức có sử dụng lao động",
+            "Cơ sở dữ liệu quốc gia về văn bản pháp luật (vbpl.vn)",
+            "https://vbpl.vn",
+            "Quy định nội dung, cách thức thực hiện dân chủ ở cơ sở, bao gồm công khai thông tin, Nhân dân bàn và quyết định, Nhân dân tham gia ý kiến (lấy ý kiến Nhân dân đối với phương án, kế hoạch, công trình tại địa phương).",
+            vec![
+                art(
+                    "Điều 15",
+                    "Những nội dung Nhân dân bàn và quyết định",
+                    "Quy định các chủ trương, mức đóng góp xây dựng cơ sở hạ tầng, công trình công cộng trong phạm vi cấp xã, thôn, tổ dân phố do Nhân dân đóng góp toàn bộ hoặc một phần kinh phí, tài sản, công sức.",
+                    None,
+                ),
+                art(
+                    "Điều 25",
+                    "Những nội dung Nhân dân tham gia ý kiến trước khi cơ quan có thẩm quyền quyết định",
+                    "Quy định các dự thảo kế hoạch phát triển kinh tế - xã hội, phương án quy hoạch, kế hoạch sử dụng đất, phương án xây dựng công trình hạ tầng công cộng ảnh hưởng trực tiếp đến đời sống Nhân dân trên địa bàn phải tổ chức lấy ý kiến Nhân dân.",
+                    None,
+                ),
+                art(
+                    "Điều 26",
+                    "Hình thức Nhân dân tham gia ý kiến",
+                    "Tổ chức lấy ý kiến Nhân dân thông qua hội nghị trao đổi, đối thoại, họp thôn/tổ dân phố, phát phiếu lấy ý kiến, hòm thư góp ý hoặc cổng thông tin điện tử theo quy định.",
+                    None,
+                ),
+            ],
+        ),
+        make_doc(
+            "96/2015/QH13",
+            "Luật",
+            "Luật Trưng cầu ý dân số 96/2015/QH13",
+            "Quốc hội",
+            "25/11/2015",
+            "01/07/2016",
+            EffectiveStatus::ConHieuLuc,
+            &[],
+            &[],
+            &[],
+            &["Trưng cầu ý dân", "Quốc hội"],
+            "Chỉ áp dụng cho trưng cầu ý dân trên phạm vi cả nước do Quốc hội quyết định; KHÔNG áp dụng cho lấy ý kiến Nhân dân ở cấp xã/cơ sở.",
+            "Cơ sở dữ liệu quốc gia về văn bản pháp luật (vbpl.vn)",
+            "https://vbpl.vn",
+            "Quy định về trưng cầu ý dân cấp quốc gia do Quốc hội quyết định — cần phân biệt rạch ròi với 'lấy ý kiến Nhân dân ở cơ sở' theo Luật Thực hiện dân chủ ở cơ sở số 10/2022/QH15.",
+            vec![art(
+                "Điều 6",
+                "Các vấn đề trưng cầu ý dân",
+                "Quốc hội xem xét, quyết định trưng cầu ý dân về toàn văn Hiến pháp hoặc một số nội dung quan trọng của Hiến pháp; vấn đề đặc biệt quan trọng về chủ quyền, lãnh thổ quốc gia, quốc phòng, an ninh, đối ngoại.",
+                None,
+            )],
         ),
     ]
 }

@@ -24,7 +24,10 @@ pub use ids::{DocumentId, MessageId, StepId, TurnId};
 pub use markdown::{IncrementalMarkdownCache, MdBlock, MdInline, parse_inline_spans, parse_markdown_blocks};
 pub use store::{ChatCitation, ChatEvent, ChatMessage, ChatRole, ChatStore, DocumentChatThread, TurnStatus};
 pub use streaming::{FrameDeltaBatcher, StreamDeltaFilter};
-pub use timeline::{AgentTimeline, TimelineStep, TimelineStepStatus};
+pub use timeline::{
+    AgentTimeline, TimelineStep, TimelineStepStatus, WriterProgressSnapshot, WriterProgressStage,
+    WriterStageState,
+};
 
 /// Module-aware Liquid Glass color palette aligned with GearOffice Brand Identity.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

@@ -579,7 +579,7 @@ pub fn build_admin_template(
                     space_after_pt: Some(6.0),
                     font_size_pt: Some(14.0),
                 },
-                italic_basis_para("Căn cứ Luật Tổ chức chính quyền địa phương [số/năm ban hành — cần xác minh];"),
+                italic_basis_para("Căn cứ Luật Tổ chức chính quyền địa phương số 72/2025/QH15 ngày 16 tháng 6 năm 2025;"),
                 italic_basis_para("Căn cứ [văn bản pháp lý chuyên ngành liên quan — cần xác minh];"),
                 italic_basis_para("Xét đề nghị của [Chức danh/Đơn vị đề nghị — cần xác minh]."),
                 DocBlock::Paragraph {
@@ -636,7 +636,7 @@ pub fn build_admin_template(
                     space_after_pt: Some(6.0),
                     font_size_pt: Some(14.0),
                 },
-                italic_basis_para("Căn cứ Luật Tổ chức chính quyền địa phương [số/năm — cần xác minh];"),
+                italic_basis_para("Căn cứ Luật Tổ chức chính quyền địa phương số 72/2025/QH15 ngày 16 tháng 6 năm 2025;"),
                 italic_basis_para("Xét đề nghị của [Đơn vị trình — cần xác minh]."),
                 DocBlock::Paragraph {
                     runs: vec![TextRunSpec {
@@ -936,40 +936,106 @@ pub fn build_admin_template(
             ],
         },
 
-        // E3. Tờ trình — Mẫu 1.4
-        DocType::Proposal => StructuredDocument {
-            doc_type: DocType::Proposal,
-            font_family: Some("Times New Roman".into()),
-            font_size_pt: Some(14.0),
-            margins_mm: Some(nd30_margins()),
-            header: None,
-            footer: None,
-            blocks: vec![
+        // E3. Tờ trình — Mẫu 1.4 Phụ lục III NĐ 30/2020/NĐ-CP
+        DocType::Proposal => {
+            let topic_fold = fold_vietnamese(topic);
+            let is_public_consultation = topic_fold.contains("lay y kien nhan dan")
+                || topic_fold.contains("dan chu o co so")
+                || topic_fold.contains("lay y kien cu tri")
+                || topic_fold.contains("lay y kien cong dong");
+            let clean_subject = topic
+                .strip_prefix("Về việc ")
+                .or_else(|| topic.strip_prefix("về việc "))
+                .or_else(|| topic.strip_prefix("V/v "))
+                .unwrap_or(topic);
+
+            let mut blocks = vec![
                 std_national_header(profile, Some("TTr"), None),
                 DocBlock::Heading {
                     level: 1,
                     text: "TỜ TRÌNH".into(),
-                    subtitle: Some(format!("Về việc {topic}")),
+                    subtitle: Some(format!("Về việc {clean_subject}")),
                     align: Some(TextAlignSpec::Center),
                 },
                 DocBlock::HorizontalRule,
                 DocBlock::FormField {
                     label: "Kính gửi:".into(),
-                    value: "[Cơ quan cấp trên có thẩm quyền phê duyệt]".into(),
+                    value: "[Cơ quan, cấp có thẩm quyền xem xét, phê duyệt]".into(),
                     bold_label: bold_kinh_gui,
                     indent_cm: Some(1.27),
                 },
-                body_para("Căn cứ [các căn cứ pháp lý liên quan — cần xác minh];"),
-                body_para(format!("{} kính trình [Cơ quan cấp trên] xem xét, phê duyệt {topic} với các nội dung chủ yếu sau:", profile.issuing_org)),
-                DocBlock::Heading { level: 2, text: "I. SỰ CẦN THIẾT VÀ CĂN CỨ XÂY DỰNG".into(), subtitle: None, align: Some(TextAlignSpec::Left) },
-                body_para("[Trình bày cơ sở thực tiễn và sự cần thiết]."),
-                DocBlock::Heading { level: 2, text: "II. NỘI DUNG CHỦ YẾU TRÌNH PHÊ DUYỆT".into(), subtitle: None, align: Some(TextAlignSpec::Left) },
-                body_para("[Trình bày chi tiết phương án, kinh phí, tiến độ]."),
-                DocBlock::Heading { level: 2, text: "III. ĐỀ XUẤT, KIẾN NGHỊ".into(), subtitle: None, align: Some(TextAlignSpec::Left) },
-                body_para(format!("{} kính trình Quý cấp xem xét, quyết định./.", profile.issuing_org)),
-                std_signature_block(profile, true),
-            ],
-        },
+                italic_basis_para("Căn cứ Luật Tổ chức chính quyền địa phương số 72/2025/QH15 ngày 16 tháng 6 năm 2025;"),
+            ];
+            if is_public_consultation {
+                blocks.push(italic_basis_para(
+                    "Căn cứ Luật Thực hiện dân chủ ở cơ sở số 10/2022/QH15 ngày 10 tháng 11 năm 2022;",
+                ));
+            }
+            blocks.push(italic_basis_para(
+                "Căn cứ [văn bản pháp lý chuyên ngành, chủ trương đầu tư hoặc hồ sơ kỹ thuật có liên quan — cần xác minh];",
+            ));
+            blocks.push(body_para(format!(
+                "{} kính trình [Cơ quan có thẩm quyền] xem xét, cho ý kiến và phê duyệt nội dung về {clean_subject} với các nội dung chủ yếu sau:",
+                profile.issuing_org
+            )));
+            blocks.push(DocBlock::Heading {
+                level: 2,
+                text: "I. SỰ CẦN THIẾT VÀ CƠ SỞ ĐỀ XUẤT".into(),
+                subtitle: None,
+                align: Some(TextAlignSpec::Left),
+            });
+            blocks.push(body_para(
+                "[Trình bày hiện trạng, yêu cầu thực tiễn tại địa phương và lý do cần trình phê duyệt phương án].",
+            ));
+            blocks.push(DocBlock::Heading {
+                level: 2,
+                text: "II. NỘI DUNG CHỦ YẾU TRÌNH XEM XÉT, PHÊ DUYỆT".into(),
+                subtitle: None,
+                align: Some(TextAlignSpec::Left),
+            });
+            if is_public_consultation {
+                blocks.push(body_para(
+                    "1. Đối tượng và phạm vi lấy ý kiến: [Nhân dân, hộ gia đình, đại diện thôn/xóm/tổ dân phố chịu tác động trực tiếp trên địa bàn].",
+                ));
+                blocks.push(body_para(
+                    "2. Nội dung lấy ý kiến: [Quy mô, địa điểm, thiết kế sơ bộ, phạm vi ảnh hưởng và phương án tổ chức thực hiện công trình].",
+                ));
+                blocks.push(body_para(
+                    "3. Hình thức, thời gian và quy trình tổ chức: [Họp thôn/tổ dân phố, phát phiếu lấy ý kiến, niêm yết công khai tại trụ sở UBND và nhà văn hóa; thời gian dự kiến từ ngày ... đến ngày ...].",
+                ));
+                blocks.push(body_para(
+                    "4. Phân công trách nhiệm và tổng hợp kết quả: [Đơn vị chủ trì lập phiếu, tổng hợp biên bản, báo cáo kết quả lấy ý kiến Nhân dân trình cấp có thẩm quyền].",
+                ));
+            } else {
+                blocks.push(body_para(
+                    "1. Mục tiêu, quy mô và phạm vi thực hiện: [Nêu cụ thể hạng mục, địa điểm, quy mô].",
+                ));
+                blocks.push(body_para(
+                    "2. Nguồn kinh phí và tiến độ dự kiến: [Nguồn vốn, dự toán nếu có và mốc thời gian thực hiện].",
+                ));
+            }
+            blocks.push(DocBlock::Heading {
+                level: 2,
+                text: "III. ĐỀ XUẤT, KIẾN NGHỊ".into(),
+                subtitle: None,
+                align: Some(TextAlignSpec::Left),
+            });
+            blocks.push(body_para(format!(
+                "{} kính trình [Cơ quan có thẩm quyền] xem xét, quyết định để làm cơ sở tổ chức triển khai thực hiện theo đúng quy định./.",
+                profile.issuing_org
+            )));
+            blocks.push(std_signature_block(profile, true));
+
+            StructuredDocument {
+                doc_type: DocType::Proposal,
+                font_family: Some("Times New Roman".into()),
+                font_size_pt: Some(14.0),
+                margins_mm: Some(nd30_margins()),
+                header: None,
+                footer: None,
+                blocks,
+            }
+        }
 
         // E4. Báo cáo — Mẫu 1.4
         DocType::Report => StructuredDocument {

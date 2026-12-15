@@ -288,6 +288,160 @@ fn collect_all_text(flow: &FlowDocument) -> String {
     parts.join("\n")
 }
 
+/// Reusable Legal Intelligence validator shared by both [`review_flow_document`] and the
+/// pre-render [`crate::structured_doc::DocumentQualityReport`] Quality Gate.
+///
+/// Checks:
+/// 1. Effective status of every legal symbol against [`LegalKnowledgeBase`] (catches repealed laws
+///    like `65/2025/QH15` → `72/2025/QH15`).
+/// 2. Misplaced `Nghị định 30/2020/NĐ-CP` inside substantive `Căn cứ ...` lines of non-clerical docs.
+/// 3. Scope confusion between grassroots consultation (`lấy ý kiến Nhân dân` — Luật 10/2022/QH15)
+///    and national referendum (`trưng cầu ý dân` — Luật 96/2015/QH13).
+pub fn inspect_legal_basis_compliance(
+    full_text: &str,
+    kb: &LegalKnowledgeBase,
+) -> (Vec<ReviewFinding>, Vec<CitationVerification>) {
+    let mut findings = Vec::new();
+    let mut citations = Vec::new();
+    let folded_full = fold_vietnamese(full_text);
+
+    // Determine clerical topic ONLY from non-"Căn cứ" lines (title/subject/body),
+    // because the title of Nghị định 30/2020/NĐ-CP itself contains "về công tác văn thư"!
+    let non_basis_folded = full_text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !fold_vietnamese(line).starts_with("can cu"))
+        .map(fold_vietnamese)
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    let is_clerical_topic = non_basis_folded.contains("cong tac van thu")
+        || non_basis_folded.contains("the thuc van ban")
+        || non_basis_folded.contains("quan ly van ban di")
+        || non_basis_folded.contains("luu tru ho so");
+
+    let is_local_level_context = folded_full.contains("uy ban nhan dan")
+        || folded_full.contains("ubnd")
+        || folded_full.contains("hdnd")
+        || folded_full.contains("hoi dong nhan dan")
+        || folded_full.contains("tai xa ")
+        || folded_full.contains("xa giao thuy")
+        || folded_full.contains("phuong ")
+        || folded_full.contains("lay y kien nhan dan")
+        || folded_full.contains("phuong an xay dung")
+        || folded_full.contains("cong trinh");
+
+    // Check individual `Căn cứ ...` lines for formatting-only NĐ30 misuse.
+    let mut nd30_in_substantive_basis = false;
+    for line in full_text.lines() {
+        let lf = fold_vietnamese(line.trim());
+        if lf.starts_with("can cu")
+            && (lf.contains("30/2020/nd-cp") || lf.contains("nghi dinh 30/2020") || lf.contains("nghi dinh so 30/2020"))
+            && !is_clerical_topic
+        {
+            nd30_in_substantive_basis = true;
+            break;
+        }
+    }
+    if nd30_in_substantive_basis {
+        findings.push(ReviewFinding {
+            rule_id: "LEG-ND30-SUBSTANTIVE-MISUSE".into(),
+            rule_source: "Nghị định 30/2020/NĐ-CP (chỉ áp dụng cho thể thức & công tác văn thư)".into(),
+            severity: FindingSeverity::Error,
+            category: "Căn cứ pháp lý".into(),
+            message: "Nghị định 30/2020/NĐ-CP chỉ dùng để quy định thể thức và kỹ thuật trình bày văn bản, KHÔNG đưa vào phần \"Căn cứ ...\" nội dung chuyên môn của văn bản không thuộc lĩnh vực văn thư, lưu trữ.".into(),
+            expected: "Loại bỏ Nghị định 30/2020/NĐ-CP khỏi phần Căn cứ nội dung; chỉ giữ các văn bản luật chuyên ngành còn hiệu lực.".into(),
+            actual: "Trích dẫn 30/2020/NĐ-CP trong dòng Căn cứ nội dung".into(),
+            location: "Phần Căn cứ pháp lý".into(),
+            auto_fix_supported: false,
+        });
+    }
+
+    // Check confusion between grassroots consultation and national referendum.
+    let mentions_referendum = folded_full.contains("trung cau y dan")
+        || folded_full.contains("96/2015/qh13");
+    if mentions_referendum && is_local_level_context {
+        findings.push(ReviewFinding {
+            rule_id: "LEG-REFERENDUM-SCOPE-MISMATCH".into(),
+            rule_source: "Luật Thực hiện dân chủ ở cơ sở 10/2022/QH15 & Luật Trưng cầu ý dân 96/2015/QH13".into(),
+            severity: FindingSeverity::Error,
+            category: "Căn cứ pháp lý".into(),
+            message: "Nhầm lẫn phạm vi pháp lý: \"Trưng cầu ý dân\" (Luật 96/2015/QH13) chỉ thuộc thẩm quyền Quốc hội trên phạm vi cả nước. Ở cấp xã/địa phương phải dùng \"lấy ý kiến Nhân dân ở cơ sở\" theo Luật Thực hiện dân chủ ở cơ sở số 10/2022/QH15.".into(),
+            expected: "Dùng thuật ngữ \"lấy ý kiến Nhân dân\" và căn cứ Luật Thực hiện dân chủ ở cơ sở số 10/2022/QH15.".into(),
+            actual: "Sử dụng \"trưng cầu ý dân\" / Luật 96/2015/QH13 trong văn bản địa phương".into(),
+            location: "Nội dung / Căn cứ pháp lý".into(),
+            auto_fix_supported: false,
+        });
+    }
+
+    let cited_symbols = extract_citations_from_text(full_text);
+    for sym in cited_symbols {
+        let ver = kb.verify_citation(&sym);
+        match ver.status {
+            EffectiveStatus::HetHieuLuc => {
+                findings.push(ReviewFinding {
+                    rule_id: "LEG-CITATION-EXPIRED".into(),
+                    rule_source: "Kho tri thức pháp luật Việt Nam".into(),
+                    severity: FindingSeverity::Error,
+                    category: "Căn cứ pháp lý".into(),
+                    message: ver.message.clone(),
+                    expected: ver
+                        .document
+                        .as_ref()
+                        .filter(|d| !d.van_ban_thay_the.is_empty())
+                        .map(|d| format!("Thay bằng: {}", d.van_ban_thay_the.join(", ")))
+                        .unwrap_or_else(|| "Văn bản còn hiệu lực".into()),
+                    actual: format!("{sym} (Hết hiệu lực)"),
+                    location: "Căn cứ pháp lý trong văn bản".into(),
+                    auto_fix_supported: false,
+                });
+            }
+            EffectiveStatus::SuaDoiBoSung => {
+                findings.push(ReviewFinding {
+                    rule_id: "LEG-CITATION-AMENDED".into(),
+                    rule_source: "Kho tri thức pháp luật Việt Nam".into(),
+                    severity: FindingSeverity::Warning,
+                    category: "Căn cứ pháp lý".into(),
+                    message: ver.message.clone(),
+                    expected: "Ghi chú thêm văn bản sửa đổi, bổ sung nếu cần thiết".into(),
+                    actual: format!("{sym} (Đã được sửa đổi, bổ sung)"),
+                    location: "Căn cứ pháp lý trong văn bản".into(),
+                    auto_fix_supported: false,
+                });
+            }
+            EffectiveStatus::ConHieuLuc => {
+                findings.push(ReviewFinding {
+                    rule_id: "LEG-CITATION-VERIFIED".into(),
+                    rule_source: "Kho tri thức pháp luật Việt Nam".into(),
+                    severity: FindingSeverity::Verified,
+                    category: "Căn cứ pháp lý".into(),
+                    message: ver.message.clone(),
+                    expected: "Văn bản còn hiệu lực".into(),
+                    actual: format!("{sym} (Còn hiệu lực)"),
+                    location: "Căn cứ pháp lý trong văn bản".into(),
+                    auto_fix_supported: false,
+                });
+            }
+            _ => {
+                findings.push(ReviewFinding {
+                    rule_id: "LEG-CITATION-UNVERIFIED".into(),
+                    rule_source: "Kho tri thức pháp luật Việt Nam".into(),
+                    severity: FindingSeverity::Unverified,
+                    category: "Căn cứ pháp lý".into(),
+                    message: ver.message.clone(),
+                    expected: "Xác minh từ nguồn chính thống (vbpl.vn / vanban.chinhphu.vn)".into(),
+                    actual: format!("{sym} (Chưa xác minh)"),
+                    location: "Căn cứ pháp lý trong văn bản".into(),
+                    auto_fix_supported: false,
+                });
+            }
+        }
+        citations.push(ver);
+    }
+
+    (findings, citations)
+}
+
 /// Performs a comprehensive local Rust legal & formatting review directly over `FlowDocument`.
 pub fn review_flow_document(
     flow: &FlowDocument,
@@ -596,72 +750,10 @@ pub fn review_flow_document(
         });
     }
 
-    // 5. Legal Citations Verification against Vietnam Legal Knowledge Base (`upgrade.md` §14–§15).
-    let cited_symbols = extract_citations_from_text(&full_text);
-    let mut citations = Vec::new();
-    for sym in cited_symbols {
-        let ver = kb.verify_citation(&sym);
-        match ver.status {
-            EffectiveStatus::HetHieuLuc => {
-                findings.push(ReviewFinding {
-                    rule_id: "LEG-CITATION-EXPIRED".into(),
-                    rule_source: "Kho tri thức pháp luật Việt Nam".into(),
-                    severity: FindingSeverity::Error,
-                    category: "Căn cứ pháp lý".into(),
-                    message: ver.message.clone(),
-                    expected: ver
-                        .document
-                        .as_ref()
-                        .filter(|d| !d.van_ban_thay_the.is_empty())
-                        .map(|d| format!("Thay bằng: {}", d.van_ban_thay_the.join(", ")))
-                        .unwrap_or_else(|| "Văn bản còn hiệu lực".into()),
-                    actual: format!("{sym} (Hết hiệu lực)"),
-                    location: "Căn cứ pháp lý trong văn bản".into(),
-                    auto_fix_supported: false,
-                });
-            }
-            EffectiveStatus::SuaDoiBoSung => {
-                findings.push(ReviewFinding {
-                    rule_id: "LEG-CITATION-AMENDED".into(),
-                    rule_source: "Kho tri thức pháp luật Việt Nam".into(),
-                    severity: FindingSeverity::Warning,
-                    category: "Căn cứ pháp lý".into(),
-                    message: ver.message.clone(),
-                    expected: "Ghi chú thêm văn bản sửa đổi, bổ sung nếu cần thiết".into(),
-                    actual: format!("{sym} (Đã được sửa đổi, bổ sung)"),
-                    location: "Căn cứ pháp lý trong văn bản".into(),
-                    auto_fix_supported: false,
-                });
-            }
-            EffectiveStatus::ConHieuLuc => {
-                findings.push(ReviewFinding {
-                    rule_id: "LEG-CITATION-VERIFIED".into(),
-                    rule_source: "Kho tri thức pháp luật Việt Nam".into(),
-                    severity: FindingSeverity::Verified,
-                    category: "Căn cứ pháp lý".into(),
-                    message: ver.message.clone(),
-                    expected: "Văn bản còn hiệu lực".into(),
-                    actual: format!("{sym} (Còn hiệu lực)"),
-                    location: "Căn cứ pháp lý trong văn bản".into(),
-                    auto_fix_supported: false,
-                });
-            }
-            _ => {
-                findings.push(ReviewFinding {
-                    rule_id: "LEG-CITATION-UNVERIFIED".into(),
-                    rule_source: "Kho tri thức pháp luật Việt Nam".into(),
-                    severity: FindingSeverity::Unverified,
-                    category: "Căn cứ pháp lý".into(),
-                    message: ver.message.clone(),
-                    expected: "Xác minh từ nguồn chính thống (vbpl.vn / vanban.chinhphu.vn)".into(),
-                    actual: format!("{sym} (Chưa xác minh)"),
-                    location: "Căn cứ pháp lý trong văn bản".into(),
-                    auto_fix_supported: false,
-                });
-            }
-        }
-        citations.push(ver);
-    }
+    // 5. Legal Citations Verification against Vietnam Legal Knowledge Base (`upgrade.md` §14–§15)
+    //    plus substantive relevance & scope checks (NĐ30 clerical-only guard, grassroots vs national referendum).
+    let (legal_findings, citations) = inspect_legal_basis_compliance(&full_text, kb);
+    findings.extend(legal_findings);
 
     // 6. Sensitive Data / State Secret Security Advisory (`upgrade.md` §24).
     let (_, pii_report) = scan_and_redact(&full_text, false);

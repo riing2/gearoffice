@@ -2228,11 +2228,33 @@ pub fn build_flow_document_blocks(
                 font_size_pt,
             } => {
                 let plain = runs_plain_text(runs);
+                let trimmed_plain = plain.trim();
                 let resolved_align = align
                     .map(FlowAlign::from)
-                    .unwrap_or_else(|| choose_smart_paragraph_align(plain.trim()).into());
+                    .unwrap_or_else(|| choose_smart_paragraph_align(trimmed_plain).into());
+                // NĐ 30/2020/NĐ-CP: legal basis lines (`Căn cứ ...;`, `Xét đề nghị ...`) in
+                // administrative documents are rendered in italic when the caller left them plain.
+                let is_admin_basis = doc.doc_type.uses_vn_admin_margins() && {
+                    let folded = crate::legal::kb::fold_vietnamese(trimmed_plain);
+                    folded.starts_with("can cu ")
+                        || folded.starts_with("xet de nghi ")
+                        || folded.starts_with("theo de nghi ")
+                };
+                let effective_runs: Vec<TextRunSpec> = if is_admin_basis
+                    && !runs.is_empty()
+                    && runs.iter().all(|r| !r.italic && !r.bold)
+                {
+                    runs.iter()
+                        .map(|r| TextRunSpec {
+                            italic: true,
+                            ..r.clone()
+                        })
+                        .collect()
+                } else {
+                    runs.clone()
+                };
                 blocks.push(Block::Paragraph(make_runs_para(
-                    runs,
+                    &effective_runs,
                     font_family,
                     font_size_pt.unwrap_or(default_size_pt),
                     resolved_align,
@@ -3262,6 +3284,9 @@ pub struct DocumentQualityReport {
     pub passed: bool,
     pub auto_repaired: Vec<String>,
     pub issues: Vec<QualityIssue>,
+    /// Unresolved placeholders / mandatory fields that the user must supplement before signing.
+    /// When non-empty, callers must NOT report `"Hoàn thành"` — instead show the checklist.
+    pub missing_items: Vec<String>,
 }
 
 impl DocumentQualityReport {
@@ -3271,9 +3296,36 @@ impl DocumentQualityReport {
             .any(|i| i.severity == QualitySeverity::Critical)
     }
 
+    pub fn is_complete(&self) -> bool {
+        self.passed && !self.has_critical() && self.missing_items.is_empty()
+    }
+
     pub fn warning_messages(&self) -> Vec<String> {
         self.issues.iter().map(|i| i.message.clone()).collect()
     }
+}
+
+/// Extracts user-facing unresolved placeholders like `[Họ và tên]`, `[Cơ quan cấp trên...]`, etc.
+pub fn extract_unresolved_placeholders(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut rest = text;
+    while let Some(start) = rest.find('[') {
+        let after = &rest[start + 1..];
+        let Some(end) = after.find(']') else { break };
+        let inner = after[..end].trim();
+        let full = format!("[{inner}]");
+        // Skip internal control markers (handled separately) and tiny numeric indices like [1]
+        let is_control = CONTROL_TAGS.iter().any(|t| t.eq_ignore_ascii_case(&full));
+        let is_short_index = inner.len() <= 2 && inner.chars().all(|c| c.is_ascii_digit());
+        if !inner.is_empty() && !is_control && !is_short_index && !out.contains(&full) {
+            out.push(full);
+            if out.len() >= 12 {
+                break;
+            }
+        }
+        rest = &after[end + 1..];
+    }
+    out
 }
 
 /// Inspects an actual `FlowDocument` after building/editing to detect formatting, structural,
@@ -3443,11 +3495,75 @@ pub fn inspect_flow_document_quality(
         }
     }
 
+    // 8. Legal Intelligence Gate: check repealed laws (e.g. 65/2025/QH15 -> 72/2025/QH15),
+    //    misplaced NĐ 30/2020/NĐ-CP in substantive `Căn cứ`, and grassroots vs national referendum misuse.
+    if let Ok(kb) = crate::legal::kb::global_legal_kb().read() {
+        let (legal_findings, _) = crate::legal::rules::inspect_legal_basis_compliance(&all_text, &kb);
+        for f in legal_findings {
+            match f.rule_id.as_str() {
+                "LEG-CITATION-EXPIRED" => issues.push(QualityIssue {
+                    severity: QualitySeverity::Critical,
+                    code: "EXPIRED_LEGAL_CITATION",
+                    message: format!("{} ({})", f.message, f.expected),
+                }),
+                "LEG-ND30-SUBSTANTIVE-MISUSE" => issues.push(QualityIssue {
+                    severity: QualitySeverity::Critical,
+                    code: "ND30_SUBSTANTIVE_MISUSE",
+                    message: f.message,
+                }),
+                "LEG-REFERENDUM-SCOPE-MISMATCH" => issues.push(QualityIssue {
+                    severity: QualitySeverity::Critical,
+                    code: "REFERENDUM_SCOPE_MISMATCH",
+                    message: f.message,
+                }),
+                "LEG-CITATION-UNVERIFIED" => issues.push(QualityIssue {
+                    severity: QualitySeverity::Warning,
+                    code: "UNVERIFIED_LEGAL_CITATION",
+                    message: f.message,
+                }),
+                _ => {}
+            }
+        }
+    }
+
+    // 9. Unresolved placeholders checklist (never report "Hoàn thành" while mandatory slots remain empty).
+    let missing_items = extract_unresolved_placeholders(&all_text);
+
+    // 10. Original content/number preservation check when user requested formatting/standardization.
+    if let (Some(prompt), Some(prior)) = (user_prompt, prior_doc_text) {
+        let pf = crate::legal::kb::fold_vietnamese(prompt);
+        let is_format_only = (pf.contains("chuan hoa") || pf.contains("dinh dang"))
+            && !pf.contains("soan moi")
+            && !pf.contains("viet moi");
+        if is_format_only && !prior.trim().is_empty() {
+            let prior_nums: Vec<&str> = prior
+                .split(|c: char| !c.is_ascii_digit() && c != '/' && c != '.')
+                .filter(|tok| tok.len() >= 4 && tok.chars().filter(|c| c.is_ascii_digit()).count() >= 3)
+                .take(12)
+                .collect();
+            let lost: Vec<&str> = prior_nums
+                .into_iter()
+                .filter(|num| !all_text.contains(*num))
+                .collect();
+            if !lost.is_empty() {
+                issues.push(QualityIssue {
+                    severity: QualitySeverity::Critical,
+                    code: "LOST_ORIGINAL_NUMBERS",
+                    message: format!(
+                        "Chuẩn hóa định dạng làm thất lạc số liệu gốc: {}.",
+                        lost.join(", ")
+                    ),
+                });
+            }
+        }
+    }
+
     let passed = !issues.iter().any(|i| i.severity == QualitySeverity::Critical);
     DocumentQualityReport {
         passed,
         auto_repaired: Vec::new(),
         issues,
+        missing_items,
     }
 }
 

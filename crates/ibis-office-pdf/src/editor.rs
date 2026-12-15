@@ -77,8 +77,219 @@ pub struct State {
 #[derive(Clone, Debug)]
 pub enum PdfWorkerEvent {
     PageBitmapReady,
-    EditLayerReady { page: usize },
+    EditLayerReady { doc_id: u64, page: usize },
     EditLayerError { page: usize, message: String },
+}
+
+/// Deferred click intent captured when the user clicks a PDF page while its edit layer is `Loading`.
+///
+/// Resumes automatically on `EditLayerReady` for `EditText` (no second click needed!), and only
+/// executes destructive/drag intents (`EraseText` / `MoveImage`) if the mouse is still held down
+/// with matching `(document_id, revision, tool)`. Cleared on tool switch, `Esc`, or tab switch.
+#[derive(Clone, Copy, Debug)]
+pub struct PendingEditIntent {
+    pub interaction_id: u64,
+    pub document_id: u64,
+    pub revision: u64,
+    pub page: usize,
+    pub tool: crate::engine::PdfEditTool,
+    pub x_pt: f32,
+    pub y_pt: f32,
+    pub additive: bool,
+    pub click_count: usize,
+    pub mouse_still_down: bool,
+}
+
+static NEXT_PDF_INTERACTION_ID: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(1);
+
+fn record_pending_edit_intent(
+    editor: &SlideEditor,
+    page: usize,
+    tool: crate::engine::PdfEditTool,
+    x_pt: f32,
+    y_pt: f32,
+    additive: bool,
+    click_count: usize,
+) {
+    let Some(state) = editor.format_state::<State>() else { return };
+    let (doc_id, rev) = {
+        let sess = lock_recover(&state.session, "pdf session");
+        (sess.document_id, sess.revision)
+    };
+    let mut ui = lock_recover(&state.ui, "pdf ui");
+    ui.pending_intent = Some(PendingEditIntent {
+        interaction_id: NEXT_PDF_INTERACTION_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+        document_id: doc_id,
+        revision: rev,
+        page,
+        tool,
+        x_pt,
+        y_pt,
+        additive,
+        click_count,
+        mouse_still_down: true,
+    });
+}
+
+/// Shared hit-test & inline text editor / erase handler on a page whose edit layer is `Ready`.
+fn execute_text_edit_on_ready_page(
+    editor: &mut SlideEditor,
+    page: usize,
+    x: f32,
+    y: f32,
+    active_tool: crate::engine::PdfEditTool,
+    window: &mut Window,
+    cx: &mut Context<SlideEditor>,
+) -> bool {
+    use crate::engine::PdfEditTool;
+    let lookup = {
+        let Some(state) = editor.format_state::<State>() else { return false };
+        let sess = lock_recover(&state.session, "pdf session");
+        let page_kind = sess.pages.get(&page).map(|p| p.kind);
+        if let Some(kind) = page_kind
+            && !kind.is_native_editable()
+        {
+            Err(kind.label_vi())
+        } else {
+            let found = sess.hit_test_text_block(page, x, y).or_else(|| {
+                // Nearest line fallback within 14pt vertically & 24pt horizontally.
+                sess.pages.get(&page).and_then(|p| {
+                    p.text_blocks
+                        .iter()
+                        .filter(|b| !b.deleted)
+                        .filter_map(|b| {
+                            let r = b.bounds_pt;
+                            let (x0, x1) = (r.x0.min(r.x1), r.x0.max(r.x1));
+                            let (y0, y1) = (r.y0.min(r.y1), r.y0.max(r.y1));
+                            let dx = if x < x0 { x0 - x } else if x > x1 { x - x1 } else { 0.0 };
+                            let dy = if y < y0 { y0 - y } else if y > y1 { y - y1 } else { 0.0 };
+                            (dx <= 24.0 && dy <= 14.0).then_some((b.id, dx + dy * 2.0))
+                        })
+                        .min_by(|a, b| a.1.total_cmp(&b.1))
+                        .map(|(id, _)| id)
+                })
+            });
+            let result = found.and_then(|bid| {
+                sess.pages
+                    .get(&page)
+                    .and_then(|p| p.text_blocks.iter().find(|b| b.id == bid))
+                    .map(|b| (b.id, b.edited_text.clone()))
+            });
+            Ok(result)
+        }
+    };
+
+    match lookup {
+        Err(kind_label) => {
+            editor.set_status(
+                format!("{kind_label}: không có lớp văn bản gốc để sửa trực tiếp. Dùng 'Thêm chữ' để chèn mới.").into(),
+                cx,
+            );
+            true
+        }
+        Ok(Some((block_id, text))) => {
+            if active_tool == PdfEditTool::EraseText {
+                let deleted = editor
+                    .format_state::<State>()
+                    .is_some_and(|s| lock_recover(&s.session, "pdf session").delete_text_block(page, block_id));
+                if deleted {
+                    sync_live_pdf_from_session(editor, cx);
+                }
+                return true;
+            }
+            let Some(state) = editor.format_state_mut::<State>() else { return false };
+            lock_recover(&state.session, "pdf session").selected_text_block = Some((page, block_id));
+            state.text_edit_open = true;
+            lock_recover(&state.ui, "pdf ui").dragging = false;
+            let input = state.text_edit_input.clone();
+            input.update(cx, |field, cx| {
+                field.set_value(text, window, cx);
+                field.focus(window, cx);
+                field.select_all(window, cx);
+            });
+            cx.notify();
+            true
+        }
+        Ok(None) => false,
+    }
+}
+
+/// Resumes a validated [`PendingEditIntent`] once the async edit-layer worker reports `Ready`.
+fn resume_pending_edit_intent(
+    editor: &mut SlideEditor,
+    intent: PendingEditIntent,
+    window: &mut Window,
+    cx: &mut Context<SlideEditor>,
+) {
+    use crate::engine::PdfEditTool;
+    match intent.tool {
+        PdfEditTool::EditText | PdfEditTool::EraseText => {
+            if !execute_text_edit_on_ready_page(
+                editor,
+                intent.page,
+                intent.x_pt,
+                intent.y_pt,
+                intent.tool,
+                window,
+                cx,
+            ) {
+                editor.set_status(format!("Trang {} đã sẵn sàng chỉnh sửa", intent.page + 1).into(), cx);
+            }
+        }
+        PdfEditTool::Select if intent.click_count >= 2 => {
+            let _ = execute_text_edit_on_ready_page(
+                editor,
+                intent.page,
+                intent.x_pt,
+                intent.y_pt,
+                PdfEditTool::EditText,
+                window,
+                cx,
+            );
+        }
+        PdfEditTool::MoveImage => {
+            let hit_obj = {
+                let Some(state) = editor.format_state::<State>() else { return };
+                let mut sess = lock_recover(&state.session, "pdf session");
+                let found = sess.hit_test_stamp(intent.page, intent.x_pt, intent.y_pt).and_then(|sid| {
+                    sess.pages
+                        .get(&intent.page)
+                        .and_then(|p| p.stamps.iter().find(|s| s.id == sid))
+                        .map(|s| (s.id, s.offset_x_pt, s.offset_y_pt, s.kind.clone(), s.label.clone()))
+                });
+                if let Some((stamp_id, ox, oy, kind, label)) = found {
+                    sess.select_object(intent.page, stamp_id, intent.additive);
+                    if !intent.additive && kind.is_removable_image() {
+                        sess.push_undo_snapshot();
+                    }
+                    Some((stamp_id, ox, oy, kind, label))
+                } else {
+                    None
+                }
+            };
+            if let Some((stamp_id, ox, oy, kind, label)) = hit_obj {
+                if kind.is_signature_field() {
+                    editor.set_status(
+                        format!("{label}: chữ ký số có giá trị xác thực — không thể xóa như dấu thông thường.").into(),
+                        cx,
+                    );
+                } else {
+                    if !intent.additive && kind.is_removable_image() && intent.mouse_still_down {
+                        if let Some(state) = editor.format_state::<State>() {
+                            let mut ui = lock_recover(&state.ui, "pdf ui");
+                            ui.stamp_drag = Some((intent.page, stamp_id, intent.x_pt, intent.y_pt, ox, oy));
+                            ui.dragging = false;
+                        }
+                    }
+                    editor.set_status(format!("Đã chọn: {label} ({})", kind.label_vi()).into(), cx);
+                }
+            } else {
+                editor.set_status(format!("Trang {} đã sẵn sàng chọn đối tượng", intent.page + 1).into(), cx);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// Poison-safe mutex lock helper: logs lock poisoning and recovers instead of crashing the app.
@@ -91,8 +302,9 @@ fn lock_recover<'a, T>(mutex: &'a Mutex<T>, name: &str) -> std::sync::MutexGuard
 
 /// Unified command for switching PDF tools (`Select` / `EditText` / `AddText` / `EraseText` / `MoveImage`).
 ///
-/// Strictly updates tool state & UI focus ONLY: NEVER parses PDF bytes, NEVER runs OCR/stream
-/// analysis, and NEVER mutates PDF content just because the user clicked a tool icon.
+/// Updates tool state & UI focus immediately (NEVER parses PDF on the UI thread), cancels any
+/// stale `pending_intent`, and pre-warms the currently visible page's edit layer asynchronously
+/// on a `P1ActiveDocument` worker when switching to `EditText` / `EraseText` / `MoveImage`.
 pub(crate) fn set_active_pdf_tool(
     editor: &mut SlideEditor,
     tool: crate::engine::PdfEditTool,
@@ -108,6 +320,17 @@ pub(crate) fn set_active_pdf_tool(
             let mut ui = lock_recover(&state.ui, "pdf ui");
             ui.stamp_drag = None;
             ui.dragging = false;
+            ui.pending_intent = None;
+        }
+    }
+    if matches!(
+        tool,
+        crate::engine::PdfEditTool::EditText
+            | crate::engine::PdfEditTool::EraseText
+            | crate::engine::PdfEditTool::MoveImage
+    ) {
+        if let Some(active_page) = page_at_top(editor) {
+            let _ = ensure_page_edit_layer_async(editor, active_page, false, cx);
         }
     }
     cx.notify();
@@ -120,6 +343,7 @@ pub(crate) fn set_active_pdf_tool(
 fn ensure_page_edit_layer_async(
     editor: &mut SlideEditor,
     page: usize,
+    show_status: bool,
     cx: &mut Context<SlideEditor>,
 ) -> crate::engine::PageAnalysisState {
     let Some(state) = editor.format_state::<State>() else {
@@ -137,14 +361,14 @@ fn ensure_page_edit_layer_async(
         let mut sess = lock_recover(&state.session, "pdf session");
         match sess.page_analysis_state(page) {
             crate::engine::PageAnalysisState::Ready => return crate::engine::PageAnalysisState::Ready,
-            crate::engine::PageAnalysisState::Loading => return crate::engine::PageAnalysisState::Loading,
+            st @ crate::engine::PageAnalysisState::Loading { .. } => return st,
             crate::engine::PageAnalysisState::Idle | crate::engine::PageAnalysisState::Error(_) => {
                 sess.begin_page_analysis(page)
             }
         }
     };
-    let Some((doc_id, rev)) = begin_token else {
-        return crate::engine::PageAnalysisState::Loading;
+    let Some((doc_id, rev, req_id)) = begin_token else {
+        return crate::engine::PageAnalysisState::Idle;
     };
 
     let viewer_bg = Arc::clone(&state.viewer);
@@ -152,7 +376,7 @@ fn ensure_page_edit_layer_async(
     let cancel_tok = state.native_render_cancel.clone();
     let cancel_check = cancel_tok.clone();
     let tx_bg = state.worker_tx.clone();
-    let dedup_key = format!("pdf-edit-layer:{doc_id}:{rev}:{page}");
+    let dedup_key = format!("pdf-edit-layer:{doc_id}:{rev}:{req_id}:{page}");
 
     pdf_native_render_scheduler().submit(
         gear_core::TaskPriority::P1ActiveDocument,
@@ -201,19 +425,21 @@ fn ensure_page_edit_layer_async(
                     }
                     let committed = {
                         let mut sg = lock_recover(&session_bg, "pdf session");
-                        sg.commit_page_analysis(doc_id, rev, layer)
+                        sg.commit_page_analysis(doc_id, rev, req_id, layer)
                     };
                     if committed {
-                        let _ = tx_bg.unbounded_send(PdfWorkerEvent::EditLayerReady { page });
+                        let _ = tx_bg.unbounded_send(PdfWorkerEvent::EditLayerReady { doc_id, page });
                     }
                 }
                 Ok(Ok(None)) => {
-                    // Cancelled cleanly.
+                    // Cancelled cleanly: clear Loading so page can retry if needed.
+                    let mut sg = lock_recover(&session_bg, "pdf session");
+                    sg.clear_loading_if_matching(doc_id, req_id, page);
                 }
                 Ok(Err(err)) => {
                     log::error!("PDF edit-layer worker error on page {page}: {err}");
                     let mut sg = lock_recover(&session_bg, "pdf session");
-                    sg.fail_page_analysis(doc_id, rev, page, err.to_string());
+                    sg.fail_page_analysis(doc_id, req_id, page, err.to_string());
                     let _ = tx_bg.unbounded_send(PdfWorkerEvent::EditLayerError {
                         page,
                         message: err.to_string(),
@@ -224,7 +450,7 @@ fn ensure_page_edit_layer_async(
                     let mut sg = lock_recover(&session_bg, "pdf session");
                     sg.fail_page_analysis(
                         doc_id,
-                        rev,
+                        req_id,
                         page,
                         "Lỗi nội bộ khi phân tích trang PDF".to_string(),
                     );
@@ -237,8 +463,13 @@ fn ensure_page_edit_layer_async(
         },
     );
 
-    editor.set_status(format!("Đang chuẩn bị trang {}…", page + 1).into(), cx);
-    crate::engine::PageAnalysisState::Loading
+    if show_status {
+        editor.set_status(format!("Đang chuẩn bị trang {}…", page + 1).into(), cx);
+    }
+    crate::engine::PageAnalysisState::Loading {
+        revision: rev,
+        request_id: req_id,
+    }
 }
 
 impl Drop for State {
@@ -257,6 +488,8 @@ pub struct Ui {
     pub stamp_drag: Option<(usize, usize, f32, f32, f32, f32)>,
     /// Active GearAI PDF Intelligence citation highlight: `(page_0based, [x0, y0, x1, y1] in PDF pt)`.
     pub citation_highlight: Option<(usize, [f32; 4])>,
+    /// Deferred click intent while an edit layer is asynchronously analyzing on a worker.
+    pub pending_intent: Option<PendingEditIntent>,
 }
 
 /// A PDF is only looked at: no touch gesture changes anything of the state the viewer keeps (the scroll is the workspace's).
@@ -603,15 +836,53 @@ impl FormatEditor for PdfDocument {
             worker_tx: {
                 use futures::StreamExt as _;
                 let (tx, mut rx) = futures::channel::mpsc::unbounded::<PdfWorkerEvent>();
-                cx.spawn(async move |this, cx| {
+                cx.spawn_in(window, async move |this, cx| {
                     while let Some(ev) = rx.next().await {
-                        let _ = this.update(cx, |editor, cx| {
+                        let _ = this.update_in(cx, |editor, window, cx| {
                             match ev {
                                 PdfWorkerEvent::PageBitmapReady => {}
-                                PdfWorkerEvent::EditLayerReady { page } => {
-                                    editor.set_status(format!("Trang {} đã sẵn sàng chỉnh sửa", page + 1).into(), cx);
+                                PdfWorkerEvent::EditLayerReady { doc_id, page } => {
+                                    // Resume any valid PendingEditIntent on this page (no second click needed!).
+                                    let intent_opt = editor.format_state::<State>().and_then(|s| {
+                                        let (cur_doc, cur_rev, cur_tool) = {
+                                            let sess = lock_recover(&s.session, "pdf session");
+                                            (sess.document_id, sess.revision, sess.active_tool)
+                                        };
+                                        let mut ui = lock_recover(&s.ui, "pdf ui");
+                                        let matches = ui.pending_intent.is_some_and(|i| {
+                                            i.document_id == doc_id
+                                                && cur_doc == doc_id
+                                                && i.page == page
+                                                && i.tool == cur_tool
+                                        });
+                                        if matches {
+                                            let intent = ui.pending_intent.take().unwrap();
+                                            // Destructive/drag intents only execute if mouse is still down & revision matches!
+                                            let safe = match intent.tool {
+                                                crate::engine::PdfEditTool::EraseText
+                                                | crate::engine::PdfEditTool::MoveImage => {
+                                                    intent.mouse_still_down && intent.revision == cur_rev
+                                                }
+                                                _ => true,
+                                            };
+                                            safe.then_some(intent)
+                                        } else {
+                                            None
+                                        }
+                                    });
+                                    if let Some(intent) = intent_opt {
+                                        resume_pending_edit_intent(editor, intent, window, cx);
+                                    } else {
+                                        editor.set_status(format!("Trang {} đã sẵn sàng chỉnh sửa", page + 1).into(), cx);
+                                    }
                                 }
                                 PdfWorkerEvent::EditLayerError { page, message } => {
+                                    if let Some(s) = editor.format_state::<State>() {
+                                        let mut ui = lock_recover(&s.ui, "pdf ui");
+                                        if ui.pending_intent.is_some_and(|i| i.page == page) {
+                                            ui.pending_intent = None;
+                                        }
+                                    }
                                     editor.set_status(
                                         format!("Không thể phân tích trang {}: {message}", page + 1).into(),
                                         cx,
@@ -1253,6 +1524,11 @@ impl FormatEditor for PdfDocument {
                 )
             })
             .unwrap_or((false, false));
+        if keystroke.key == "escape" {
+            if let Some(state) = editor.format_state::<State>() {
+                lock_recover(&state.ui, "pdf ui").pending_intent = None;
+            }
+        }
         if text_edit_open && keystroke.key == "escape" {
             if let Some(state) = editor.format_state_mut::<State>() {
                 state.text_edit_open = false;
@@ -3142,12 +3418,12 @@ fn press(editor: &mut SlideEditor, event: &MouseDownEvent, window: &mut Window, 
     }
 
     // 1. Selectable PDF object hit-test (Stamp annotations, Raster images, Signature fields).
-    //    If MoveImage is active and this page's edit layer isn't analyzed yet, trigger async worker.
+    //    If MoveImage is active and this page's edit layer isn't analyzed yet, trigger async worker & record intent.
     if active_tool == PdfEditTool::MoveImage {
-        match ensure_page_edit_layer_async(editor, page, cx) {
+        match ensure_page_edit_layer_async(editor, page, true, cx) {
             crate::engine::PageAnalysisState::Ready => {}
-            crate::engine::PageAnalysisState::Loading | crate::engine::PageAnalysisState::Idle => {
-                editor.set_status(format!("Đang chuẩn bị trang {}…", page + 1).into(), cx);
+            crate::engine::PageAnalysisState::Loading { .. } | crate::engine::PageAnalysisState::Idle => {
+                record_pending_edit_intent(editor, page, active_tool, x, y, event.modifiers.shift, event.click_count);
                 cx.notify();
                 return;
             }
@@ -3228,10 +3504,10 @@ fn press(editor: &mut SlideEditor, event: &MouseDownEvent, window: &mut Window, 
         || event.click_count >= 2;
     if wants_text_edit {
         // P0: Prepare edit layer asynchronously on worker if not yet Ready (never block or copy PDF on UI click!).
-        match ensure_page_edit_layer_async(editor, page, cx) {
+        match ensure_page_edit_layer_async(editor, page, true, cx) {
             crate::engine::PageAnalysisState::Ready => {}
-            crate::engine::PageAnalysisState::Loading | crate::engine::PageAnalysisState::Idle => {
-                editor.set_status(format!("Đang chuẩn bị trang {}…", page + 1).into(), cx);
+            crate::engine::PageAnalysisState::Loading { .. } | crate::engine::PageAnalysisState::Idle => {
+                record_pending_edit_intent(editor, page, active_tool, x, y, event.modifiers.shift, event.click_count);
                 cx.notify();
                 return;
             }
@@ -3241,75 +3517,8 @@ fn press(editor: &mut SlideEditor, event: &MouseDownEvent, window: &mut Window, 
                 return;
             }
         }
-        let lookup = {
-            let Some(state) = editor.format_state::<State>() else { return };
-            let sess = lock_recover(&state.session, "pdf session");
-            let page_kind = sess.pages.get(&page).map(|p| p.kind);
-            if let Some(kind) = page_kind
-                && !kind.is_native_editable()
-            {
-                Err(kind.label_vi())
-            } else {
-                let found = sess.hit_test_text_block(page, x, y).or_else(|| {
-                    // Nearest line fallback within 14pt vertically & 24pt horizontally.
-                    sess.pages.get(&page).and_then(|p| {
-                        p.text_blocks
-                            .iter()
-                            .filter(|b| !b.deleted)
-                            .filter_map(|b| {
-                                let r = b.bounds_pt;
-                                let (x0, x1) = (r.x0.min(r.x1), r.x0.max(r.x1));
-                                let (y0, y1) = (r.y0.min(r.y1), r.y0.max(r.y1));
-                                let dx = if x < x0 { x0 - x } else if x > x1 { x - x1 } else { 0.0 };
-                                let dy = if y < y0 { y0 - y } else if y > y1 { y - y1 } else { 0.0 };
-                                (dx <= 24.0 && dy <= 14.0).then_some((b.id, dx + dy * 2.0))
-                            })
-                            .min_by(|a, b| a.1.total_cmp(&b.1))
-                            .map(|(id, _)| id)
-                    })
-                });
-                let result = found.and_then(|bid| {
-                    sess.pages
-                        .get(&page)
-                        .and_then(|p| p.text_blocks.iter().find(|b| b.id == bid))
-                        .map(|b| (b.id, b.edited_text.clone()))
-                });
-                Ok(result)
-            }
-        };
-
-        match lookup {
-            Err(kind_label) => {
-                editor.set_status(
-                    format!("{kind_label}: không có lớp văn bản gốc để sửa trực tiếp. Dùng 'Thêm chữ' để chèn mới.").into(),
-                    cx,
-                );
-                return;
-            }
-            Ok(Some((block_id, text))) => {
-                if active_tool == PdfEditTool::EraseText {
-                    let deleted = editor
-                        .format_state::<State>()
-                        .is_some_and(|s| s.session.lock().expect("pdf session lock").delete_text_block(page, block_id));
-                    if deleted {
-                        sync_live_pdf_from_session(editor, cx);
-                    }
-                    return;
-                }
-                let Some(state) = editor.format_state_mut::<State>() else { return };
-                state.session.lock().expect("pdf session lock").selected_text_block = Some((page, block_id));
-                state.text_edit_open = true;
-                state.ui.lock().expect("pdf ui lock").dragging = false;
-                let input = state.text_edit_input.clone();
-                input.update(cx, |field, cx| {
-                    field.set_value(text, window, cx);
-                    field.focus(window, cx);
-                    field.select_all(window, cx);
-                });
-                cx.notify();
-                return;
-            }
-            Ok(None) => {}
+        if execute_text_edit_on_ready_page(editor, page, x, y, active_tool, window, cx) {
+            return;
         }
     }
 
@@ -3371,8 +3580,18 @@ fn drag(editor: &mut SlideEditor, event: &MouseMoveEvent, cx: &mut Context<Slide
 fn release(editor: &mut SlideEditor, cx: &mut Context<SlideEditor>) {
     let completed_stamp = {
         let Some(state) = editor.format_state::<State>() else { return };
-        let mut ui = state.ui.lock().expect("pdf ui lock");
+        let mut ui = lock_recover(&state.ui, "pdf ui");
         ui.dragging = false;
+        if let Some(intent) = ui.pending_intent.as_mut() {
+            intent.mouse_still_down = false;
+            // Cancel destructive/drag intents immediately on mouse release so we never delete/drag accidentally!
+            if matches!(
+                intent.tool,
+                crate::engine::PdfEditTool::MoveImage | crate::engine::PdfEditTool::EraseText
+            ) {
+                ui.pending_intent = None;
+            }
+        }
         ui.stamp_drag.take()
     };
     if let Some((page, stamp_id, _, _, ox, oy)) = completed_stamp {

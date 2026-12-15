@@ -134,8 +134,11 @@ fn pdf_p0_tool_switch_100x_async_lifecycle_and_zero_stale_commit() {
 
     // Async lifecycle: Idle -> Loading -> Ready (deduplicated)
     assert_eq!(session.page_analysis_state(0), PageAnalysisState::Idle);
-    let (doc_id, rev) = session.begin_page_analysis(0).expect("transition Idle -> Loading");
-    assert_eq!(session.page_analysis_state(0), PageAnalysisState::Loading);
+    let (doc_id, rev, req_id) = session.begin_page_analysis(0).expect("transition Idle -> Loading");
+    assert!(matches!(
+        session.page_analysis_state(0),
+        PageAnalysisState::Loading { revision, request_id } if revision == rev && request_id == req_id
+    ));
     assert!(
         session.begin_page_analysis(0).is_none(),
         "Concurrent duplicate analysis request must be deduplicated"
@@ -146,29 +149,77 @@ fn pdf_p0_tool_switch_100x_async_lifecycle_and_zero_stale_commit() {
     let stream_info = viewer.page_stream_info(0).unwrap_or_default();
     let layer = PdfEditSession::build_page_edit_layer(0, &scene, &stream_info);
 
-    // Stale revision or wrong doc_id MUST be discarded
-    assert!(!session.commit_page_analysis(doc_id + 1, rev, layer.clone()));
-    assert!(!session.commit_page_analysis(doc_id, rev + 1, layer.clone()));
-    assert_eq!(session.page_analysis_state(0), PageAnalysisState::Loading);
+    // Wrong doc_id MUST be discarded
+    assert!(!session.commit_page_analysis(doc_id + 1, rev, req_id, layer.clone()));
+    assert!(matches!(session.page_analysis_state(0), PageAnalysisState::Loading { .. }));
 
-    // Matching (doc_id, rev) commits cleanly
-    assert!(session.commit_page_analysis(doc_id, rev, layer));
+    // Matching (doc_id, rev, req_id) commits cleanly
+    assert!(session.commit_page_analysis(doc_id, rev, req_id, layer));
     assert_eq!(session.page_analysis_state(0), PageAnalysisState::Ready);
 
-    // Edit + Undo + Redo bumps revision and preserves integrity
-    let rev_before = session.revision;
-    session.add_text_block(
-        0,
+    // Regression 1: AddText on unanalyzed page 2 MUST NOT mark page 2 as Ready!
+    // Then analyzing page 2 merges original text blocks + preserves user's added text block!
+    let added_id = session.add_text_block(
+        2,
         80.0,
         120.0,
-        "Added text".to_string(),
+        "Added before analysis".to_string(),
         "Helvetica".to_string(),
         12.0,
         false,
         false,
         [0, 0, 0, 255],
     );
-    assert_ne!(session.revision, rev_before);
+    assert_eq!(
+        session.page_analysis_state(2),
+        PageAnalysisState::Idle,
+        "Temporary AddText layer must NOT be treated as Ready!"
+    );
+    let (d2, r2, q2) = session.begin_page_analysis(2).expect("analyze page 2 after AddText");
+    let scene2 = viewer.page_scene(2).expect("interpret page 2");
+    let stream2 = viewer.page_stream_info(2).unwrap_or_default();
+    let layer2 = PdfEditSession::build_page_edit_layer(2, &scene2, &stream2);
+    assert!(session.commit_page_analysis(d2, r2, q2, layer2));
+    assert_eq!(session.page_analysis_state(2), PageAnalysisState::Ready);
+    let merged_p2 = session.page(2).expect("page 2 layer");
+    assert!(merged_p2.analyzed);
+    assert!(
+        merged_p2.text_blocks.iter().any(|b| !b.is_new),
+        "Original PDF text blocks must be present after merge!"
+    );
+    assert!(
+        merged_p2.text_blocks.iter().any(|b| b.is_new && b.edited_text == "Added before analysis"),
+        "User's AddedText block (was id={added_id}) must be preserved after merge!"
+    );
+
+    // Regression 2: Edit page 0 while page 3 is Loading -> page 3 MUST NOT get stuck in Loading!
+    let (d3, r3, q3) = session.begin_page_analysis(3).expect("begin page 3");
+    let _ = session.add_text_block(
+        0,
+        90.0,
+        130.0,
+        "Edit on page 0 while page 3 loads".to_string(),
+        "Helvetica".to_string(),
+        12.0,
+        false,
+        false,
+        [0, 0, 0, 255],
+    );
+    // Page 3's stale Loading auto-recovers to Idle if queried before worker finishes
+    assert_eq!(session.page_analysis_state(3), PageAnalysisState::Idle);
+    // And when page 3's worker finishes, it safely merges & marks page 3 Ready!
+    let scene3 = viewer.page_scene(3).expect("interpret page 3");
+    let stream3 = viewer.page_stream_info(3).unwrap_or_default();
+    let layer3 = PdfEditSession::build_page_edit_layer(3, &scene3, &stream3);
+    assert!(session.commit_page_analysis(d3, r3, q3, layer3));
+    assert_eq!(session.page_analysis_state(3), PageAnalysisState::Ready);
+
+    // Cancel cleanup: clear_loading_if_matching returns page 4 to Idle so it can retry
+    let (d4, _, q4) = session.begin_page_analysis(4).expect("begin page 4");
+    session.clear_loading_if_matching(d4, q4, 4);
+    assert_eq!(session.page_analysis_state(4), PageAnalysisState::Idle);
+
+    // Undo + Redo preserves integrity
     assert!(session.can_undo());
     assert!(session.undo());
     assert!(session.can_redo());

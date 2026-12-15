@@ -502,6 +502,10 @@ pub struct AddedShapeObject {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PageEditLayer {
     pub page_index: usize,
+    /// `true` ONLY when this layer has been fully analyzed from the page's `PageScene` +
+    /// content stream; `false` for temporary/synthetic layers created by `AddText`/`AddImage`
+    /// before full page analysis has run.
+    pub analyzed: bool,
     pub kind: PageContentKind,
     pub text_blocks: Vec<EditableTextBlock>,
     pub stamps: Vec<FloatingStamp>,
@@ -522,7 +526,10 @@ impl Default for PageContentKind {
 pub enum PageAnalysisState {
     #[default]
     Idle,
-    Loading,
+    Loading {
+        revision: u64,
+        request_id: u64,
+    },
     Ready,
     Error(String),
 }
@@ -535,6 +542,7 @@ pub struct PdfEditSession {
     pub document_id: u64,
     /// Monotonic edit/reload revision used to discard stale background analysis results.
     pub revision: u64,
+    next_analysis_request_id: u64,
     pub pages: HashMap<usize, PageEditLayer>,
     /// Per-page async edit-layer analysis status (`Idle` / `Loading` / `Ready` / `Error`).
     pub page_analysis_states: HashMap<usize, PageAnalysisState>,
@@ -562,6 +570,7 @@ impl PdfEditSession {
         Self {
             document_id: NEXT_DOC_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             revision: 0,
+            next_analysis_request_id: 1,
             pages: HashMap::new(),
             page_analysis_states: HashMap::new(),
             active_tool: PdfEditTool::Select,
@@ -851,6 +860,7 @@ impl PdfEditSession {
         let stamps = detect_floating_stamps(scene, stream_info, kind);
         PageEditLayer {
             page_index,
+            analyzed: true,
             kind,
             text_blocks,
             stamps,
@@ -861,59 +871,165 @@ impl PdfEditSession {
         }
     }
 
-    /// Current async analysis state of `page_index`.
-    pub fn page_analysis_state(&self, page_index: usize) -> PageAnalysisState {
-        if self.pages.contains_key(&page_index) {
-            return PageAnalysisState::Ready;
+    /// Merges a freshly analyzed [`PageEditLayer`] into `self.pages[idx]` WITHOUT losing
+    /// any user-added text blocks (`is_new`), added images, added shapes, or Undo history.
+    fn merge_analyzed_layer(&mut self, mut analyzed: PageEditLayer) {
+        let idx = analyzed.page_index;
+        analyzed.analyzed = true;
+        if let Some(existing) = self.pages.get(&idx) {
+            if existing.analyzed {
+                return;
+            }
+            let added_images = existing.added_images.clone();
+            let added_shapes = existing.added_shapes.clone();
+            let user_added_blocks: Vec<EditableTextBlock> = existing
+                .text_blocks
+                .iter()
+                .filter(|b| b.is_new)
+                .cloned()
+                .collect();
+            let mut next_id = analyzed
+                .text_blocks
+                .iter()
+                .map(|b| b.id)
+                .max()
+                .map_or(0, |m| m + 1);
+            for mut b in user_added_blocks {
+                let old_id = b.id;
+                b.id = next_id;
+                next_id += 1;
+                if self.selected_text_block == Some((idx, old_id)) {
+                    self.selected_text_block = Some((idx, b.id));
+                }
+                analyzed.text_blocks.push(b);
+            }
+            analyzed.added_images = added_images;
+            analyzed.added_shapes = added_shapes;
         }
-        self.page_analysis_states
-            .get(&page_index)
-            .cloned()
-            .unwrap_or(PageAnalysisState::Idle)
+        self.pages.insert(idx, analyzed);
     }
 
-    /// Mark `page_index` as `Loading` if it is currently `Idle` or `Error`, returning `(document_id, revision)`.
-    /// Returns `None` if already `Ready` or `Loading` (deduplicates concurrent worker requests).
-    pub fn begin_page_analysis(&mut self, page_index: usize) -> Option<(u64, u64)> {
-        if self.pages.contains_key(&page_index) {
+    /// Current async analysis state of `page_index`.
+    ///
+    /// - Returns `Ready` ONLY when `pages[page_index].analyzed == true` (NEVER treats a
+    ///   temporary `AddText`-only layer as `Ready`!).
+    /// - Automatically treats stale `Loading { revision, .. }` from an older revision as `Idle`
+    ///   so editing page A never leaves page B stuck in `Loading`.
+    pub fn page_analysis_state(&self, page_index: usize) -> PageAnalysisState {
+        if self.pages.get(&page_index).is_some_and(|l| l.analyzed) {
+            return PageAnalysisState::Ready;
+        }
+        match self.page_analysis_states.get(&page_index) {
+            Some(PageAnalysisState::Loading { revision, .. }) if *revision != self.revision => {
+                PageAnalysisState::Idle
+            }
+            Some(PageAnalysisState::Ready) => PageAnalysisState::Idle,
+            Some(other) => other.clone(),
+            None => PageAnalysisState::Idle,
+        }
+    }
+
+    /// Mark `page_index` as `Loading` if it is currently `Idle` or `Error`, returning
+    /// `(document_id, revision, request_id)`.
+    /// Returns `None` if already `Ready` (fully analyzed) or actively `Loading` at `self.revision`.
+    pub fn begin_page_analysis(&mut self, page_index: usize) -> Option<(u64, u64, u64)> {
+        if self.pages.get(&page_index).is_some_and(|l| l.analyzed) {
             self.page_analysis_states.insert(page_index, PageAnalysisState::Ready);
             return None;
         }
-        if matches!(self.page_analysis_states.get(&page_index), Some(PageAnalysisState::Loading)) {
+        if matches!(
+            self.page_analysis_states.get(&page_index),
+            Some(PageAnalysisState::Loading { revision, .. }) if *revision == self.revision
+        ) {
             return None;
         }
-        self.page_analysis_states.insert(page_index, PageAnalysisState::Loading);
-        Some((self.document_id, self.revision))
+        let request_id = self.next_analysis_request_id;
+        self.next_analysis_request_id = self.next_analysis_request_id.wrapping_add(1).max(1);
+        self.page_analysis_states.insert(
+            page_index,
+            PageAnalysisState::Loading {
+                revision: self.revision,
+                request_id,
+            },
+        );
+        Some((self.document_id, self.revision, request_id))
     }
 
-    /// Commit an off-thread [`PageEditLayer`] ONLY if `(document_id, revision)` still match.
+    /// Commit an off-thread [`PageEditLayer`], merging cleanly with any user-added text/images/shapes.
+    ///
+    /// - Rejects if `document_id` changed (tab switch / document reload).
+    /// - Even if another page was edited while this page was analyzing (`expected_rev != self.revision`),
+    ///   merges cleanly as long as this page itself is not yet analyzed and only has unanalyzed/added edits;
+    ///   otherwise clears any matching `Loading` marker so the page can retry without getting stuck!
     pub fn commit_page_analysis(
         &mut self,
         expected_doc_id: u64,
         expected_rev: u64,
+        expected_req_id: u64,
         layer: PageEditLayer,
     ) -> bool {
-        if self.document_id != expected_doc_id || self.revision != expected_rev {
+        if self.document_id != expected_doc_id {
             return false;
         }
         let idx = layer.page_index;
-        self.pages.entry(idx).or_insert(layer);
+        if self.pages.get(&idx).is_some_and(|l| l.analyzed) {
+            self.page_analysis_states.insert(idx, PageAnalysisState::Ready);
+            return false;
+        }
+        if expected_rev != self.revision {
+            // If this page itself has no conflicting analyzed edits (e.g. user edited page A while
+            // analyzing page B, or ran AddText on page B), merge safely without losing user edits!
+            let safe_to_merge = self
+                .pages
+                .get(&idx)
+                .is_none_or(|l| !l.analyzed && l.text_blocks.iter().all(|b| b.is_new));
+            if !safe_to_merge {
+                self.clear_loading_if_matching(expected_doc_id, expected_req_id, idx);
+                return false;
+            }
+        }
+        self.merge_analyzed_layer(layer);
         self.page_analysis_states.insert(idx, PageAnalysisState::Ready);
         true
     }
 
-    /// Record a non-fatal page analysis failure if `(document_id, revision)` still match.
+    /// Clean up a `Loading` state on cancellation, panic, or scheduler rejection so the page
+    /// never gets stuck and can immediately retry on next interaction.
+    pub fn clear_loading_if_matching(
+        &mut self,
+        expected_doc_id: u64,
+        expected_req_id: u64,
+        page_index: usize,
+    ) {
+        if self.document_id != expected_doc_id {
+            return;
+        }
+        if matches!(
+            self.page_analysis_states.get(&page_index),
+            Some(PageAnalysisState::Loading { request_id, .. }) if *request_id == expected_req_id
+        ) {
+            self.page_analysis_states.insert(page_index, PageAnalysisState::Idle);
+        }
+    }
+
+    /// Record a non-fatal page analysis failure, clearing `Loading` so the user can retry.
     pub fn fail_page_analysis(
         &mut self,
         expected_doc_id: u64,
-        expected_rev: u64,
+        expected_req_id: u64,
         page_index: usize,
         err: String,
     ) {
-        if self.document_id != expected_doc_id || self.revision != expected_rev {
+        if self.document_id != expected_doc_id {
             return;
         }
-        self.page_analysis_states.insert(page_index, PageAnalysisState::Error(err));
+        let matches_req = matches!(
+            self.page_analysis_states.get(&page_index),
+            Some(PageAnalysisState::Loading { request_id, .. }) if *request_id == expected_req_id
+        );
+        if matches_req {
+            self.page_analysis_states.insert(page_index, PageAnalysisState::Error(err));
+        }
     }
 
     /// Analyze a page using only its `PageScene` (backward-compatible entrypoint).
@@ -929,12 +1045,12 @@ impl PdfEditSession {
         scene: &PageScene,
         stream_info: &PageStreamInfo,
     ) {
-        if self.pages.contains_key(&page_index) {
+        if self.pages.get(&page_index).is_some_and(|l| l.analyzed) {
             self.page_analysis_states.insert(page_index, PageAnalysisState::Ready);
             return;
         }
         let layer = Self::build_page_edit_layer(page_index, scene, stream_info);
-        self.pages.insert(page_index, layer);
+        self.merge_analyzed_layer(layer);
         self.page_analysis_states.insert(page_index, PageAnalysisState::Ready);
     }
 

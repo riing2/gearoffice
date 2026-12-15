@@ -233,6 +233,7 @@ pub fn compose_writer_system_prompt(
                 module_rules.push(
                     "[Văn bản hành chính Việt Nam — Nghị định 30/2020/NĐ-CP]\n\
                      - CÔNG VĂN (`official_dispatch`, Mẫu 1.5): TUYỆT ĐỐI KHÔNG tạo heading \"CÔNG VĂN\" giữa trang; đặt trích yếu `V/v ...` vào trường `dispatch_subject` của `national_header` (nằm dưới Số/ký hiệu ở cột trái), `Kính gửi:` là `form_field` toàn chiều rộng ngay dưới khối đầu trang.\n\
+                     - TỜ TRÌNH (`proposal`, Mẫu 1.4): khối đầu trang 2 cột (`national_header`), tiêu đề `TỜ TRÌNH` in hoa đậm căn giữa + trích yếu (`Về việc ...`) riêng bên dưới, `Kính gửi:` đúng cấp thẩm quyền, mỗi `Căn cứ ...;` là một đoạn nghiêng riêng, các mục `I, II, III` (hoặc `1, 2, 3`) in đậm phân cấp rõ ràng, hành văn cụ thể không lặp ý chung chung, `Nơi nhận:` + khối ký đúng thẩm quyền.\n\
                      - QUYẾT ĐỊNH (`decision` Mẫu 1.2 / `decision_with_attachment` Mẫu 1.3): tiêu đề `QUYẾT ĐỊNH` + trích yếu căn giữa, gạch ngang ngắn, dòng thẩm quyền ban hành in hoa đậm căn giữa, mỗi `Căn cứ ...;` là một đoạn nghiêng riêng, dòng `QUYẾT ĐỊNH:` căn giữa đậm, các `Điều 1.`, `Điều 2.` in đậm nhãn điều.\n\
                      - ĐƠN CÁ NHÂN (`personal_application`): KHÔNG tự thêm số hiệu, cơ quan ban hành hay `Nơi nhận:` của CQNN; phân biệt rạch ròi với GIẤY NGHỈ PHÉP cơ quan cấp (`leave_certificate`, Mẫu 1.10).\n\
                      - Ngày dưới 10 và tháng 1, 2 phải có số 0 ở đầu (`ngày 05 tháng 02`); KHÔNG tự bịa số văn bản, căn cứ pháp lý, tên người ký hay ký hiệu `TM.`, `KT.`, `TL.`, `TUQ.` khi chưa được xác nhận.\n\
@@ -241,7 +242,11 @@ pub fn compose_writer_system_prompt(
             }
             WriterPromptPack::LegalIntelligence => {
                 module_rules.push(
-                    "[Pháp luật Việt Nam] Không tự bịa số hiệu, điều khoản hay hiệu lực văn bản. Dùng `legal_search`, `legal_verify_citation`, `legal_review_document` để kiểm tra nguồn chính thức (vbpl.vn, vanban.chinhphu.vn, congbao.chinhphu.vn). Phân biệt rõ quy định đã xác minh với nhận định AI; không chèn URL web vào thân văn bản hành chính.",
+                    "[Pháp luật Việt Nam — Kiểm chứng căn cứ]\n\
+                     - Chỉ trích dẫn văn bản pháp luật liên quan trực tiếp và CÒN HIỆU LỰC (ví dụ: dùng Luật Tổ chức chính quyền địa phương số 72/2025/QH15; KHÔNG trích dẫn Luật 65/2025/QH15 hoặc 77/2015/QH13 đã hết hiệu lực).\n\
+                     - Nghị định 30/2020/NĐ-CP chỉ dùng cho thể thức trình bày, TUYỆT ĐỐI KHÔNG đưa vào dòng `Căn cứ ...` nội dung chuyên môn (trừ văn bản về công tác văn thư, lưu trữ).\n\
+                     - Phân biệt rạch ròi `lấy ý kiến Nhân dân ở cơ sở` (Luật Thực hiện dân chủ ở cơ sở số 10/2022/QH15) với `trưng cầu ý dân` cấp quốc gia (Luật 96/2015/QH13).\n\
+                     - KHÔNG tự bịa số công văn, nghị định, điều khoản, ngày ban hành hay quyết định phê duyệt. Dùng `legal_search`, `legal_verify_citation`, `legal_review_document` để kiểm tra Kho tri thức pháp luật cục bộ; nếu thiếu căn cứ chuyên ngành, hỏi ngắn gọn hoặc đánh dấu `[cần xác minh]`.",
                 );
             }
             WriterPromptPack::Formatting => {
