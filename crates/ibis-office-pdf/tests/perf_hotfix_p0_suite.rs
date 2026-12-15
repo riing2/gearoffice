@@ -199,10 +199,17 @@ fn pdf_p0_bitmap_raster_byte_budget_and_prefix_heights_150p() {
     for p in 0..40 {
         let scene = viewer.page_scene(p).expect("interpret page");
         let t0 = Instant::now();
-        let bm = rasterize_page_scene_to_image(&scene, 1.0, 1.0, viewer.revision)
+        let bm = rasterize_page_scene_to_image(&scene, viewer.document_id, 1.0, 1.0, viewer.revision)
             .expect("rasterize page bitmap");
         raster_times_ms.push(t0.elapsed().as_secs_f64() * 1000.0);
-        viewer.insert_cached_bitmap(p, bm);
+        assert!(viewer.insert_cached_bitmap_checked(
+            viewer.document_id,
+            viewer.revision,
+            p,
+            bm,
+            1.0,
+            1.0,
+        ));
     }
     raster_times_ms.sort_by(|a, b| a.total_cmp(b));
     let p50 = raster_times_ms[raster_times_ms.len() / 2];
@@ -227,4 +234,105 @@ fn pdf_p0_bitmap_raster_byte_budget_and_prefix_heights_150p() {
         scene_bytes as f64 / (1024.0 * 1024.0),
         bitmap_bytes as f64 / (1024.0 * 1024.0),
     );
+}
+
+#[test]
+fn pdf_p0_render_fidelity_300p_eviction_clipping_transparency_and_staleness() {
+    use ibis_pdf::scene::{DisplayCmd, PageInfo, PageScene, PdfRect};
+
+    // 1. 300-page PDF: force scene_cache eviction while retaining page 0 bitmap with fallback text runs
+    let bytes = build_synthetic_pdf(300);
+    let mut viewer = PdfViewerState::open(bytes).expect("open 300-page PDF");
+    assert_eq!(viewer.pages.len(), 300);
+    let doc_id = viewer.document_id;
+    let rev = viewer.revision;
+
+    // Build a rich synthetic PageScene with Clipping Stack + Transparency Group + Red Stamp + Fallback GlyphRun
+    let info = PageInfo {
+        index: 0,
+        object_id: viewer.pages[0].object_id,
+        media_box: PdfRect { x0: 0.0, y0: 0.0, x1: 200.0, y1: 200.0 },
+        crop_box: PdfRect { x0: 0.0, y0: 0.0, x1: 200.0, y1: 200.0 },
+        rotate: 0,
+    };
+    let rich_scene = PageScene {
+        info: info.clone(),
+        display_list: vec![
+            // Clipped transparency group with semi-transparent red stamp
+            DisplayCmd::PushClip(PdfRect { x0: 10.0, y0: 10.0, x1: 100.0, y1: 100.0 }),
+            DisplayCmd::PushTransparencyGroup { opacity: 0.5 },
+            DisplayCmd::DrawRect {
+                rect: PdfRect { x0: 0.0, y0: 0.0, x1: 150.0, y1: 150.0 },
+                fill_rgba: Some([220, 38, 38, 255]),
+            },
+            DisplayCmd::PopTransparencyGroup,
+            DisplayCmd::PopClip,
+            // Fallback text run on top
+            DisplayCmd::DrawGlyphRun {
+                text: "Chữ không được mất khi scene cache evict".to_string(),
+                origin: (20.0, 140.0),
+                font_size: 12.0,
+                rgba: [0, 0, 0, 255],
+            },
+        ],
+        text_index: Default::default(),
+    };
+
+    let bm0 = rasterize_page_scene_to_image(&rich_scene, doc_id, 1.0, 1.0, rev)
+        .expect("rasterize clipping + transparency + text run");
+    assert_eq!(
+        bm0.fallback_text_runs.len(),
+        1,
+        "Bitmap must retain its own fallback_text_runs coupled to bitmap lifecycle!"
+    );
+    assert!(viewer.insert_cached_bitmap_checked(doc_id, rev, 0, bm0.clone(), 1.0, 1.0));
+
+    // Scroll through 30 pages to force scene_cache (LRU=24) to completely evict page 0!
+    for p in 0..30 {
+        let _ = viewer.page_scene(p).expect("decode page");
+    }
+    assert!(!viewer.has_cached_scene(0), "Page 0 scene should be evicted after 30 pages");
+    assert!(
+        viewer.has_exact_bitmap(0, 1.0, 1.0),
+        "Page 0 bitmap (with retained fallback_text_runs) must still be valid after scene eviction!"
+    );
+
+    // 2. Z-order safety: opaque rect drawn AFTER a DrawGlyphRun MUST return None (exact vector fallback!)
+    let interleaved_scene = PageScene {
+        info,
+        display_list: vec![
+            DisplayCmd::DrawGlyphRun {
+                text: "Covered text".to_string(),
+                origin: (20.0, 40.0),
+                font_size: 12.0,
+                rgba: [0, 0, 0, 255],
+            },
+            DisplayCmd::DrawRect {
+                rect: PdfRect { x0: 10.0, y0: 20.0, x1: 120.0, y1: 60.0 },
+                fill_rgba: Some([255, 255, 0, 255]),
+            },
+        ],
+        text_index: Default::default(),
+    };
+    assert!(
+        rasterize_page_scene_to_image(&interleaved_scene, doc_id, 1.0, 1.0, rev).is_none(),
+        "Interleaved vector-over-text must fall back cleanly to exact vector renderer!"
+    );
+
+    // 3. Strict staleness guards for BOTH scene_cache and bitmap_cache
+    let scene0 = viewer.page_scene(0).expect("re-decode page 0");
+    assert!(!viewer.insert_cached_scene_checked(doc_id + 1, rev, 0, scene0.clone()));
+    assert!(!viewer.insert_cached_scene_checked(doc_id, rev + 1, 0, scene0.clone()));
+    assert!(!viewer.insert_cached_bitmap_checked(doc_id + 1, rev, 0, bm0.clone(), 1.0, 1.0));
+    assert!(!viewer.insert_cached_bitmap_checked(doc_id, rev + 1, 0, bm0.clone(), 1.0, 1.0));
+
+    // Slower stale-zoom (1.0x) worker MUST NOT overwrite an already-cached exact 2.0x bitmap!
+    let bm_2x = rasterize_page_scene_to_image(&rich_scene, doc_id, 2.0, 1.0, rev).expect("2x bitmap");
+    assert!(viewer.insert_cached_bitmap_checked(doc_id, rev, 0, bm_2x, 2.0, 1.0));
+    assert!(
+        !viewer.insert_cached_bitmap_checked(doc_id, rev, 0, bm0, 2.0, 1.0),
+        "Stale 1.0x worker must never overwrite newer exact 2.0x bitmap!"
+    );
+    assert!(viewer.has_exact_bitmap(0, 2.0, 1.0));
+    eprintln!("[PDF P0 FIDELITY] 300p eviction + clipping/transparency + z-order fallback + staleness guard PASS");
 }

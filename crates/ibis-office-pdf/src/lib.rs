@@ -112,6 +112,8 @@ pub struct PdfViewerState {
     pub pages: Vec<PageInfo>,
     pub signatures: Vec<SignatureRecord>,
     ofd_signature_status: Option<String>,
+    /// Stable monotonic document identity used to reject stale background worker results.
+    pub document_id: u64,
     /// Monotonic document revision bumped on live reload/edit invalidation.
     pub revision: u64,
     scene_cache: HashMap<usize, (Arc<PageScene>, usize)>,
@@ -142,11 +144,14 @@ pub struct PdfViewerState {
 impl PdfViewerState {
     /// Empty viewer state used as a non-panicking placeholder while loading.
     pub fn empty() -> Self {
+        static NEXT_VIEWER_DOC_ID: std::sync::atomic::AtomicU64 =
+            std::sync::atomic::AtomicU64::new(1);
         Self {
             source: ViewerSource::Empty,
             pages: Vec::new(),
             signatures: Vec::new(),
             ofd_signature_status: None,
+            document_id: NEXT_VIEWER_DOC_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             revision: 0,
             scene_cache: HashMap::new(),
             scene_lru: VecDeque::new(),
@@ -689,6 +694,25 @@ impl PdfViewerState {
         }
     }
 
+    /// Inserts a background-decoded `PageScene` ONLY if `(document_id, revision)` still match
+    /// and `page_index < self.pages.len()`. Prevents stale workers from polluting the cache.
+    pub fn insert_cached_scene_checked(
+        &mut self,
+        expected_doc_id: u64,
+        expected_revision: u64,
+        page_index: usize,
+        scene: Arc<PageScene>,
+    ) -> bool {
+        if expected_doc_id != self.document_id
+            || expected_revision != self.revision
+            || page_index >= self.pages.len()
+        {
+            return false;
+        }
+        self.insert_cached_scene(page_index, scene);
+        true
+    }
+
     /// Inserts a background-decoded `PageScene` into the count + byte-budgeted LRU cache.
     pub fn insert_cached_scene(&mut self, page_index: usize, scene: Arc<PageScene>) {
         let entry_bytes = estimate_scene_bytes(&scene);
@@ -718,10 +742,49 @@ impl PdfViewerState {
         self.scene_cache.insert(page_index, (scene, entry_bytes));
     }
 
+    /// Inserts a background-rasterized [`render::RasterizedPageBitmap`] ONLY if
+    /// `(document_id, page_index, revision)` still match AND it will not downgrade an
+    /// already-cached exact-resolution texture for `(active_scale, active_dpi)`.
+    pub fn insert_cached_bitmap_checked(
+        &mut self,
+        expected_doc_id: u64,
+        expected_revision: u64,
+        page_index: usize,
+        bitmap: render::RasterizedPageBitmap,
+        active_scale: f32,
+        active_dpi: f32,
+    ) -> bool {
+        if expected_doc_id != self.document_id
+            || expected_revision != self.revision
+            || bitmap.document_id != self.document_id
+            || bitmap.revision != self.revision
+            || page_index >= self.pages.len()
+        {
+            return false;
+        }
+        let target_s_pct = (active_scale * 100.0).round().max(10.0) as u32;
+        let target_d_pct = (active_dpi * 100.0).round().max(50.0) as u32;
+        let incoming_is_exact =
+            bitmap.scale_bucket_pct == target_s_pct && bitmap.dpi_bucket_pct == target_d_pct;
+        if let Some(existing) = self.bitmap_cache.get(&page_index)
+            && existing.document_id == self.document_id
+            && existing.revision == self.revision
+        {
+            let existing_is_exact = existing.scale_bucket_pct == target_s_pct
+                && existing.dpi_bucket_pct == target_d_pct;
+            if existing_is_exact && !incoming_is_exact {
+                // Never overwrite a newer exact-resolution texture with a slower stale-zoom worker!
+                return false;
+            }
+        }
+        self.insert_cached_bitmap(page_index, bitmap);
+        true
+    }
+
     /// Inserts a background-rasterized [`render::RasterizedPageBitmap`] into the byte-budgeted LRU cache.
     pub fn insert_cached_bitmap(&mut self, page_index: usize, bitmap: render::RasterizedPageBitmap) {
-        if bitmap.revision != self.revision {
-            return; // Discard stale worker result after reload/edit.
+        if bitmap.document_id != self.document_id || bitmap.revision != self.revision {
+            return; // Discard stale worker result after reload/edit/doc switch.
         }
         let entry_bytes = bitmap.byte_size;
         if let Some(old) = self.bitmap_cache.remove(&page_index) {
@@ -756,7 +819,10 @@ impl PdfViewerState {
         let s_pct = (scale * 100.0).round().max(10.0) as u32;
         let d_pct = (dpi_scale * 100.0).round().max(50.0) as u32;
         self.bitmap_cache.get(&page_index).is_some_and(|bm| {
-            bm.revision == self.revision && bm.scale_bucket_pct == s_pct && bm.dpi_bucket_pct == d_pct
+            bm.document_id == self.document_id
+                && bm.revision == self.revision
+                && bm.scale_bucket_pct == s_pct
+                && bm.dpi_bucket_pct == d_pct
         })
     }
 
@@ -764,6 +830,8 @@ impl PdfViewerState {
     /// from the off-thread rasterized bitmap cache!
     ///
     /// - Zero vector path tessellation or RGBA->BGRA conversion on the UI thread during scrolling!
+    /// - Retained `fallback_text_runs` live on the bitmap itself so evicting `scene_cache`
+    ///   can NEVER drop text from the page!
     /// - If the user zoomed to a new scale, keeps painting the previous bitmap scaled smoothly
     ///   (zero white flash!) while returning [`BitmapPaintResult::StaleScaleNeedsRender`].
     pub fn paint_cached_bitmap_fast(
@@ -778,7 +846,7 @@ impl PdfViewerState {
         let Some(bm) = self.bitmap_cache.get(&page_index).cloned() else {
             return BitmapPaintResult::Miss;
         };
-        if bm.revision != self.revision {
+        if bm.document_id != self.document_id || bm.revision != self.revision {
             return BitmapPaintResult::Miss;
         }
         if self.bitmap_lru.back() != Some(&page_index) {
@@ -793,10 +861,8 @@ impl PdfViewerState {
             0,
             false,
         );
-        if bm.has_text_runs
-            && let Some((scene, _)) = self.scene_cache.get(&page_index).cloned()
-        {
-            render::paint_fallback_text_runs_only(&scene, bounds, scale, window, cx);
+        if !bm.fallback_text_runs.is_empty() {
+            render::paint_fallback_text_runs_slice(&bm.fallback_text_runs, bounds, scale, window, cx);
         }
         let s_pct = (scale * 100.0).round().max(10.0) as u32;
         let d_pct = (dpi_scale * 100.0).round().max(50.0) as u32;

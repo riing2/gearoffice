@@ -3953,16 +3953,18 @@ fn tool_button(b: &ToolButton, index: usize, editor: &WeakEntity<SlideEditor>) -
             .into_any_element();
     }
     let enabled = b.enabled();
+    let nc = crate::design_system::GearTheme::nested_capsule(crate::design_system::ColorScheme::current());
+    let r = px(nc.inner_radius);
     let color: Hsla = if !enabled {
-        disabled_color()
+        nc.fg_disabled
     } else if b.on {
-        rgb(0x041e49).into()
+        nc.fg_selected
     } else {
-        rgb(ICON).into()
+        nc.fg_primary
     };
     let render_tool_icon = |name: &'static str, bar: Option<Hsla>| -> AnyElement {
         if name == "format_color_text" {
-            // Render a crisp standalone 'A' over a single colour bar (avoiding Material's built-in second bar).
+            // Render a crisp standalone 'A' over a single live colour bar (no built-in duplicate bar).
             let bar_el = match bar {
                 Some(c) => div().w(px(16.)).h(px(3.)).rounded(px(1.5)).bg(c),
                 None => div().w(px(16.)).h(px(3.)).rounded(px(1.5)).border_1().border_color(gpui::rgba(0x94A3B8_99)),
@@ -3979,6 +3981,24 @@ fn tool_button(b: &ToolButton, index: usize, editor: &WeakEntity<SlideEditor>) -
                         .text_color(color)
                         .child("A"),
                 )
+                .child(bar_el)
+                .into_any_element()
+        } else if name == "format_color_fill" || name == "border_color" {
+            // Use bar-free glyph variant so Fill Color & Border Color show ONLY 1 live colour indicator bar!
+            let glyph_name = if name == "format_color_fill" {
+                "format_color_fill_nobar"
+            } else {
+                "border_color_nobar"
+            };
+            let bar_el = match bar {
+                Some(c) => div().w(px(16.)).h(px(3.)).mt(px(-1.)).rounded(px(1.5)).bg(c),
+                None => div().w(px(16.)).h(px(3.)).mt(px(-1.)).rounded(px(1.5)).border_1().border_color(gpui::rgba(0x94A3B8_99)),
+            };
+            v_flex()
+                .items_center()
+                .justify_center()
+                .pt(px(1.))
+                .child(icon(glyph_name, 16.0, color))
                 .child(bar_el)
                 .into_any_element()
         } else if name == "ink_highlighter" {
@@ -4005,26 +4025,31 @@ fn tool_button(b: &ToolButton, index: usize, editor: &WeakEntity<SlideEditor>) -
         .when_some(b.icon, |d, name| d.child(render_tool_icon(name, b.color)))
         .when_some(b.text.clone(), |d, text| d.child(div().px(px(3.)).text_size(px(14.)).text_color(if enabled { rgb(TEXT).into() } else { disabled_color() }).child(crate::i18n::text(&text))))
         .when(b.menu.is_some() && b.id != "menu-search", |d| d.child(div().ml(px(-2.)).child(icon("arrow_drop_down", 16.0, color))));
-    // A split button: the icon (what was last used is done at once) and the ▼ (the menu) are two buttons side by side,
-    // each with its own hover and click.
+    // A split button (e.g. Underline, Fill/Font/Border Color): unified Nested Capsule container so
+    // active/selected state matches Bold & Italic (no grey square!) and hover never overrides selected.
     if let (Some(menu), true) = (&b.menu, enabled && (b.left_action().is_some() || b.wants_remembered_choice())) {
         let quick = b.left_action().cloned();
+        let split_bg = if b.on { nc.selected_bg } else { nc.idle_bg };
+        let split_border = if b.on { nc.selected_border } else { nc.idle_border };
+        let split_fg = if b.on { nc.fg_selected } else { nc.fg_primary };
         let left = probed(Button::new(SharedString::from(format!("{}-{index}", b.id))), SharedString::from(format!("{}-{index}", b.id)))
             .ghost()
             .xsmall()
-            .h(px(28.))
-            .min_w(px(28.))
+            .h(px(nc.control_height - 2.))
+            .min_w(px(26.))
             .px(px(3.))
-            .rounded_l(px(4.))
+            .rounded_l(px(nc.inner_radius - 1.))
             .rounded_r(px(0.))
+            .bg(if b.on { nc.selected_bg } else { gpui::transparent_black().into() })
+            .text_color(split_fg)
+            .when(!b.on, |d| d.hover(move |s| s.bg(nc.hover_bg)))
             .tooltip(crate::i18n::text(&b.tooltip))
-            .selected(b.on)
             .child(
                 h_flex()
                     .items_center()
                     .justify_center()
                     .when_some(b.icon, |d, name| d.child(render_tool_icon(name, b.color)))
-                    .when_some(b.text.clone(), |d, text| d.child(div().px(px(3.)).text_size(px(14.)).text_color(rgb(TEXT)).child(crate::i18n::text(&text)))),
+                    .when_some(b.text.clone(), |d, text| d.child(div().px(px(3.)).text_size(px(14.)).text_color(split_fg).child(crate::i18n::text(&text)))),
             )
             ;
         // The left half does the last choice; before one has been made it opens the same menu as the ▼.
@@ -4039,18 +4064,28 @@ fn tool_button(b: &ToolButton, index: usize, editor: &WeakEntity<SlideEditor>) -
         let right = probed(action_button(SharedString::from(format!("{}-{index}-menu", b.id))), SharedString::from(format!("{}-{index}-menu", b.id)))
             .ghost()
             .xsmall()
-            .h(px(28.))
+            .h(px(nc.control_height - 2.))
             .w(px(TOOLBAR_CARET_WIDTH))
             .px(px(0.))
-            .rounded_r(px(8.))
+            .rounded_r(px(nc.inner_radius - 1.))
             .rounded_l(px(0.))
+            .bg(if b.on { nc.selected_bg } else { gpui::transparent_black().into() })
+            .text_color(split_fg)
+            .when(!b.on, |d| d.hover(move |s| s.bg(nc.hover_bg)))
             .tooltip(crate::i18n::text(&b.tooltip))
             .child(icon("arrow_drop_down", 16.0, color));
         let right=if menu.iter().any(|e|matches!(e,MenuEntry::Palette(_))){ColorPaletteDropdown::from_palette(b.id,right,(*menu).clone(),&editor).into_any_element()}else{right.dropdown_menu(move|m,w,cx|fill_menu(m,&menu,&editor,w,cx)).into_any_element()};
-        return h_flex().items_center().child(left).child(right).into_any_element();
+        return h_flex()
+            .h(px(nc.control_height))
+            .items_center()
+            .rounded(r)
+            .border_1()
+            .border_color(split_border)
+            .bg(split_bg)
+            .child(left)
+            .child(right)
+            .into_any_element();
     }
-    let nc = crate::design_system::GearTheme::nested_capsule(crate::design_system::ColorScheme::current());
-    let r = px(nc.inner_radius);
     let button = probed(Button::new(SharedString::from(format!("{}-{index}", b.id))), SharedString::from(format!("{}-{index}", b.id)))
         .ghost()
         .xsmall()
@@ -4061,8 +4096,8 @@ fn tool_button(b: &ToolButton, index: usize, editor: &WeakEntity<SlideEditor>) -
         .border_color(if b.on { nc.selected_border } else { nc.idle_border })
         .bg(if b.on { nc.selected_bg } else { nc.idle_bg })
         .text_color(if !enabled { nc.fg_disabled } else if b.on { nc.fg_selected } else { nc.fg_primary })
+        .when(enabled && !b.on, |d| d.hover(move |s| s.bg(nc.hover_bg)))
         .tooltip(crate::i18n::text(&b.tooltip))
-        .selected(b.on)
         .disabled(!enabled)
         .child(content);
     let button = match b.segment {

@@ -91,27 +91,67 @@ fn rgba_to_render_image(width: u32, height: u32, rgba: &[u8]) -> Option<Arc<Rend
 }
 
 /// Result of off-thread page rasterization ready for single-quad GPU painting in GPUI.
+///
+/// Carries its own `fallback_text_runs` coupled to the bitmap's lifecycle so evicting
+/// `scene_cache` can NEVER drop `DrawGlyphRun` / `DrawStyledGlyphRun` text from the page!
 #[derive(Clone)]
 pub struct RasterizedPageBitmap {
     pub image: Arc<RenderImage>,
     pub width_px: u32,
     pub height_px: u32,
     pub byte_size: usize,
+    pub document_id: u64,
     pub scale_bucket_pct: u32,
     pub dpi_bucket_pct: u32,
     pub revision: u64,
-    pub has_text_runs: bool,
+    /// Any fallback `DrawGlyphRun` / `DrawStyledGlyphRun` commands (with their clip rect)
+    /// retained directly on the bitmap so they survive `scene_cache` eviction.
+    pub fallback_text_runs: Arc<Vec<(Option<PdfRect>, DisplayCmd)>>,
 }
 
 const MAX_PAGE_BITMAP_DIM: u32 = 2200;
 
+fn intersect_rect(a: Option<tiny_skia::Rect>, b: tiny_skia::Rect) -> Option<tiny_skia::Rect> {
+    match a {
+        None => Some(b),
+        Some(prev) => {
+            let x0 = prev.left().max(b.left());
+            let y0 = prev.top().max(b.top());
+            let x1 = prev.right().min(b.right());
+            let y1 = prev.bottom().min(b.bottom());
+            tiny_skia::Rect::from_ltrb(x0, y0, x1, y1)
+        }
+    }
+}
+
+fn pdf_rect_to_px_rect(r: PdfRect, final_scale: f32, px_w: u32, px_h: u32) -> Option<tiny_skia::Rect> {
+    let x0 = (r.x0.min(r.x1) * final_scale).clamp(0.0, px_w as f32);
+    let y0 = (r.y0.min(r.y1) * final_scale).clamp(0.0, px_h as f32);
+    let x1 = (r.x0.max(r.x1) * final_scale).clamp(0.0, px_w as f32);
+    let y1 = (r.y0.max(r.y1) * final_scale).clamp(0.0, px_h as f32);
+    tiny_skia::Rect::from_ltrb(x0, y0, x1, y1)
+}
+
+fn build_clip_mask(rect: Option<tiny_skia::Rect>, px_w: u32, px_h: u32) -> Option<tiny_skia::Mask> {
+    let tr = rect?;
+    let mut mask = tiny_skia::Mask::new(px_w, px_h)?;
+    let path = tiny_skia::PathBuilder::from_rect(tr);
+    mask.fill_path(&path, tiny_skia::FillRule::Winding, false, tiny_skia::Transform::identity());
+    Some(mask)
+}
+
 /// Rasterize a [`PageScene`] into a GPU-ready [`RasterizedPageBitmap`] completely OFF the UI thread.
 ///
-/// Flattens all `DrawRect`, `DrawPath` (including vector glyph outlines from `hayro-interpret`),
-/// `DrawImage`, and `SetClipRect` commands into a single premultiplied texture so scrolling paints
-/// 1 quad per visible page with zero per-frame path tessellation or RGBA->BGRA conversion.
+/// Faithfully handles:
+/// - `DrawRect`, `DrawPath` (including vector glyph outlines from `hayro-interpret`), `DrawImage`
+/// - Nested clipping stack (`PushClip` / `PopClip` + `SetClipRect` intersection)
+/// - Nested transparency groups (`PushTransparencyGroup { opacity }` / `PopTransparencyGroup`)
+/// - Preserves `DrawGlyphRun` / `DrawStyledGlyphRun` overlay runs inside the bitmap itself so
+///   evicting `scene_cache` never loses text; returns `None` (exact vector fallback) if a glyph
+///   run is covered by a later opaque layer or if an offscreen group allocation fails.
 pub fn rasterize_page_scene_to_image(
     scene: &PageScene,
+    document_id: u64,
     scale: f32,
     dpi_scale: f32,
     revision: u64,
@@ -133,29 +173,100 @@ pub fn rasterize_page_scene_to_image(
         eff_scale
     };
 
-    let mut pixmap = tiny_skia::Pixmap::new(px_w, px_h)?;
-    pixmap.fill(tiny_skia::Color::WHITE);
+    let mut base_pixmap = tiny_skia::Pixmap::new(px_w, px_h)?;
+    base_pixmap.fill(tiny_skia::Color::WHITE);
 
     let transform = tiny_skia::Transform::from_scale(final_scale, final_scale);
+    let mut group_stack: Vec<(tiny_skia::Pixmap, f32)> = Vec::new();
+    let mut clip_stack: Vec<Option<tiny_skia::Rect>> = Vec::new();
+    let mut current_clip_pdf: Option<PdfRect> = None;
+    let mut active_clip_rect: Option<tiny_skia::Rect> = None;
     let mut clip_mask: Option<tiny_skia::Mask> = None;
-    let mut has_text_runs = false;
+    let mut clip_empty = false;
+    let mut fallback_text_runs: Vec<(Option<PdfRect>, DisplayCmd)> = Vec::new();
 
     for cmd in &scene.display_list {
         match cmd {
             DisplayCmd::SetClipRect(rect) => {
-                clip_mask = rect.and_then(|r| {
-                    let x0 = (r.x0.min(r.x1) * final_scale).clamp(0.0, px_w as f32);
-                    let y0 = (r.y0.min(r.y1) * final_scale).clamp(0.0, px_h as f32);
-                    let x1 = (r.x0.max(r.x1) * final_scale).clamp(0.0, px_w as f32);
-                    let y1 = (r.y0.max(r.y1) * final_scale).clamp(0.0, px_h as f32);
-                    let tr = tiny_skia::Rect::from_ltrb(x0, y0, x1, y1)?;
-                    let mut mask = tiny_skia::Mask::new(px_w, px_h)?;
-                    let path = tiny_skia::PathBuilder::from_rect(tr);
-                    mask.fill_path(&path, tiny_skia::FillRule::Winding, false, tiny_skia::Transform::identity());
-                    Some(mask)
-                });
+                current_clip_pdf = *rect;
+                match rect {
+                    None => {
+                        active_clip_rect = clip_stack.last().copied().flatten();
+                        clip_empty = false;
+                        clip_mask = build_clip_mask(active_clip_rect, px_w, px_h);
+                    }
+                    Some(r) => {
+                        if let Some(px_r) = pdf_rect_to_px_rect(*r, final_scale, px_w, px_h) {
+                            let base = clip_stack.last().copied().flatten();
+                            active_clip_rect = intersect_rect(base, px_r);
+                            clip_empty = active_clip_rect.is_none();
+                            clip_mask = build_clip_mask(active_clip_rect, px_w, px_h);
+                        } else {
+                            active_clip_rect = None;
+                            clip_empty = true;
+                            clip_mask = None;
+                        }
+                    }
+                }
+            }
+            DisplayCmd::PushClip(r) => {
+                clip_stack.push(active_clip_rect);
+                current_clip_pdf = Some(*r);
+                if clip_empty {
+                    // Stays empty until PopClip restores non-empty ancestor.
+                } else if let Some(px_r) = pdf_rect_to_px_rect(*r, final_scale, px_w, px_h) {
+                    active_clip_rect = intersect_rect(active_clip_rect, px_r);
+                    clip_empty = active_clip_rect.is_none();
+                    clip_mask = build_clip_mask(active_clip_rect, px_w, px_h);
+                } else {
+                    active_clip_rect = None;
+                    clip_empty = true;
+                    clip_mask = None;
+                }
+            }
+            DisplayCmd::PopClip => {
+                if let Some(prev) = clip_stack.pop() {
+                    active_clip_rect = prev;
+                    clip_empty = false;
+                    clip_mask = build_clip_mask(active_clip_rect, px_w, px_h);
+                }
+                if clip_stack.is_empty() {
+                    current_clip_pdf = None;
+                }
+            }
+            DisplayCmd::PushTransparencyGroup { opacity } => {
+                let offscreen = tiny_skia::Pixmap::new(px_w, px_h)?;
+                group_stack.push((offscreen, opacity.clamp(0.0, 1.0)));
+            }
+            DisplayCmd::PopTransparencyGroup => {
+                if let Some((group_pm, opacity)) = group_stack.pop() {
+                    let target = group_stack
+                        .last_mut()
+                        .map(|(pm, _)| pm)
+                        .unwrap_or(&mut base_pixmap);
+                    let paint = tiny_skia::PixmapPaint {
+                        opacity,
+                        blend_mode: tiny_skia::BlendMode::SourceOver,
+                        quality: tiny_skia::FilterQuality::Nearest,
+                    };
+                    target.draw_pixmap(
+                        0,
+                        0,
+                        group_pm.as_ref(),
+                        &paint,
+                        tiny_skia::Transform::identity(),
+                        clip_mask.as_ref(),
+                    );
+                }
             }
             DisplayCmd::DrawRect { rect, fill_rgba } => {
+                if clip_empty {
+                    continue;
+                }
+                if !fallback_text_runs.is_empty() {
+                    // Vector/rect drawn AFTER fallback text run -> fall back to exact vector z-order!
+                    return None;
+                }
                 if let Some([r, g, b, a]) = fill_rgba
                     && *a > 0
                     && let Some(tr) = tiny_skia::Rect::from_ltrb(
@@ -165,10 +276,14 @@ pub fn rasterize_page_scene_to_image(
                         rect.y0.max(rect.y1),
                     )
                 {
+                    let target = group_stack
+                        .last_mut()
+                        .map(|(pm, _)| pm)
+                        .unwrap_or(&mut base_pixmap);
                     let mut paint = tiny_skia::Paint::default();
                     paint.set_color_rgba8(*r, *g, *b, *a);
                     paint.anti_alias = true;
-                    pixmap.fill_rect(tr, &paint, transform, clip_mask.as_ref());
+                    target.fill_rect(tr, &paint, transform, clip_mask.as_ref());
                 }
             }
             DisplayCmd::DrawPath {
@@ -179,6 +294,12 @@ pub fn rasterize_page_scene_to_image(
                 fill_rule,
                 ..
             } => {
+                if clip_empty {
+                    continue;
+                }
+                if !fallback_text_runs.is_empty() {
+                    return None;
+                }
                 let mut pb = tiny_skia::PathBuilder::new();
                 for &pc in commands {
                     match pc {
@@ -192,6 +313,10 @@ pub fn rasterize_page_scene_to_image(
                     }
                 }
                 if let Some(path) = pb.finish() {
+                    let target = group_stack
+                        .last_mut()
+                        .map(|(pm, _)| pm)
+                        .unwrap_or(&mut base_pixmap);
                     if let Some([r, g, b, a]) = fill_rgba
                         && *a > 0
                     {
@@ -202,7 +327,7 @@ pub fn rasterize_page_scene_to_image(
                             ibis_pdf::scene::FillRule::EvenOdd => tiny_skia::FillRule::EvenOdd,
                             ibis_pdf::scene::FillRule::NonZero => tiny_skia::FillRule::Winding,
                         };
-                        pixmap.fill_path(&path, &paint, rule, transform, clip_mask.as_ref());
+                        target.fill_path(&path, &paint, rule, transform, clip_mask.as_ref());
                     }
                     if let Some([r, g, b, a]) = stroke_rgba
                         && *a > 0
@@ -214,7 +339,7 @@ pub fn rasterize_page_scene_to_image(
                             width: (*stroke_width).max(0.35),
                             ..Default::default()
                         };
-                        pixmap.stroke_path(&path, &paint, &stroke, transform, clip_mask.as_ref());
+                        target.stroke_path(&path, &paint, &stroke, transform, clip_mask.as_ref());
                     }
                 }
             }
@@ -224,6 +349,12 @@ pub fn rasterize_page_scene_to_image(
                 height,
                 rgba,
             } => {
+                if clip_empty {
+                    continue;
+                }
+                if !fallback_text_runs.is_empty() {
+                    return None;
+                }
                 if *width > 0
                     && *height > 0
                     && rgba.len() == (*width as usize) * (*height as usize) * 4
@@ -247,6 +378,10 @@ pub fn rasterize_page_scene_to_image(
                     let bw = bounds.width();
                     let bh = bounds.height();
                     if bw > 0.0 && bh > 0.0 {
+                        let target = group_stack
+                            .last_mut()
+                            .map(|(pm, _)| pm)
+                            .unwrap_or(&mut base_pixmap);
                         let x0 = bounds.x0.min(bounds.x1) * final_scale;
                         let y0 = bounds.y0.min(bounds.y1) * final_scale;
                         let sx = (bw * final_scale) / (*width as f32);
@@ -257,27 +392,59 @@ pub fn rasterize_page_scene_to_image(
                             blend_mode: tiny_skia::BlendMode::SourceOver,
                             quality: tiny_skia::FilterQuality::Bilinear,
                         };
-                        pixmap.draw_pixmap(0, 0, img_pm.as_ref(), &paint, img_tx, clip_mask.as_ref());
+                        target.draw_pixmap(0, 0, img_pm.as_ref(), &paint, img_tx, clip_mask.as_ref());
                     }
                 }
             }
             DisplayCmd::DrawGlyphRun { .. } | DisplayCmd::DrawStyledGlyphRun { .. } => {
-                has_text_runs = true;
+                if !clip_empty {
+                    if !group_stack.is_empty() {
+                        // Text inside a transparency group needs exact compositing -> vector fallback!
+                        return None;
+                    }
+                    fallback_text_runs.push((current_clip_pdf, cmd.clone()));
+                }
             }
-            DisplayCmd::PushClip(_)
-            | DisplayCmd::PopClip
-            | DisplayCmd::PushTransparencyGroup { .. }
-            | DisplayCmd::PopTransparencyGroup => {}
         }
     }
 
-    // Convert premultiplied RGBA -> BGRA for GPUI RenderImage (background is opaque white so a==255).
-    let raw = pixmap.data();
+    // Flush any unclosed transparency groups safely.
+    while let Some((group_pm, opacity)) = group_stack.pop() {
+        let target = group_stack
+            .last_mut()
+            .map(|(pm, _)| pm)
+            .unwrap_or(&mut base_pixmap);
+        let paint = tiny_skia::PixmapPaint {
+            opacity,
+            blend_mode: tiny_skia::BlendMode::SourceOver,
+            quality: tiny_skia::FilterQuality::Nearest,
+        };
+        target.draw_pixmap(
+            0,
+            0,
+            group_pm.as_ref(),
+            &paint,
+            tiny_skia::Transform::identity(),
+            None,
+        );
+    }
+
+    // Convert premultiplied RGBA -> BGRA for GPUI RenderImage (base_pixmap is opaque white so a==255).
+    let raw = base_pixmap.data();
     let mut bgra = Vec::with_capacity(raw.len());
     for px_rgba in raw.chunks_exact(4) {
         bgra.extend_from_slice(&[px_rgba[2], px_rgba[1], px_rgba[0], px_rgba[3]]);
     }
-    let byte_size = bgra.len();
+    let text_runs_bytes: usize = fallback_text_runs
+        .iter()
+        .map(|(_, c)| match c {
+            DisplayCmd::DrawGlyphRun { text, .. } | DisplayCmd::DrawStyledGlyphRun { text, .. } => {
+                std::mem::size_of::<DisplayCmd>() + text.len()
+            }
+            _ => std::mem::size_of::<DisplayCmd>(),
+        })
+        .sum();
+    let byte_size = bgra.len().saturating_add(text_runs_bytes);
     let buffer = image::RgbaImage::from_raw(px_w, px_h, bgra)?;
     let image = Arc::new(RenderImage::new([image::Frame::new(buffer)]));
     Some(RasterizedPageBitmap {
@@ -285,26 +452,33 @@ pub fn rasterize_page_scene_to_image(
         width_px: px_w,
         height_px: px_h,
         byte_size,
+        document_id,
         scale_bucket_pct: (scale * 100.0).round().max(10.0) as u32,
         dpi_bucket_pct: (dpi_scale * 100.0).round().max(50.0) as u32,
         revision,
-        has_text_runs,
+        fallback_text_runs: Arc::new(fallback_text_runs),
     })
 }
 
-/// Paint ONLY `DrawGlyphRun` / `DrawStyledGlyphRun` commands from `scene` (used as a lightweight
-/// overlay on top of a cached [`RasterizedPageBitmap`] when fallback/OFD/XPS text runs exist).
-pub fn paint_fallback_text_runs_only(
-    scene: &PageScene,
+/// Paint ONLY the retained `DrawGlyphRun` / `DrawStyledGlyphRun` overlay slice coupled to a
+/// [`RasterizedPageBitmap`] (survives `scene_cache` eviction with ZERO text loss!).
+pub fn paint_fallback_text_runs_slice(
+    runs: &[(Option<PdfRect>, DisplayCmd)],
     page_bounds: Bounds<Pixels>,
     scale: f32,
     window: &mut Window,
     cx: &mut App,
 ) {
+    if runs.is_empty() {
+        return;
+    }
     let origin = page_bounds.origin;
     let mut font_names = None;
-    for cmd in &scene.display_list {
-        match cmd {
+    for (clip_rect, cmd) in runs {
+        let mask = clip_rect.map(|r| ContentMask {
+            bounds: map_rect(origin, scale, r).intersect(&page_bounds),
+        });
+        window.with_content_mask(mask, |window| match cmd {
             DisplayCmd::DrawGlyphRun {
                 text,
                 origin: (gx, gy),
@@ -416,7 +590,7 @@ pub fn paint_fallback_text_runs_only(
                 }
             }
             _ => {}
-        }
+        });
     }
 }
 

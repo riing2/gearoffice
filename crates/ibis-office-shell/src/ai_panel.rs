@@ -2029,9 +2029,10 @@ impl SlideEditor {
                             }
                         }
                         Ok(StreamEvent::Command(cmd)) => {
+                            let doc_id_clone = turn_doc_id.clone();
                             let _ = this.update_in(cx, |this, _, cx| {
                                 if let Some(ai) = this.ai.as_mut()
-                                    && let Some(msg) = ai.messages.get_mut(reply_index)
+                                    && let Some(msg) = ai.message_for_doc_mut(&doc_id_clone, reply_index)
                                 {
                                     msg.pending_command = Some(cmd);
                                 }
@@ -2042,8 +2043,11 @@ impl SlideEditor {
                             native_calls.extend(parse_native_tool_calls(&raw_calls));
                         }
                         Ok(StreamEvent::ReasoningSummary(summary)) => {
+                            let doc_id_clone = turn_doc_id.clone();
                             let _ = this.update_in(cx, |this, _, cx| {
-                                if let Some(ai) = this.ai.as_mut() {
+                                if let Some(ai) = this.ai.as_mut()
+                                    && ai.active_document_id == doc_id_clone
+                                {
                                     ai.live_reasoning_summary = Some(summary);
                                 }
                                 cx.notify();
@@ -2061,10 +2065,17 @@ impl SlideEditor {
                     match err {
                         ProxyError::Unauthorized(msg) => {
                             unauth_triggered = true;
+                            let doc_id_clone = turn_doc_id.clone();
                             let _ = this.update_in(cx, |this, _, cx| {
-                                if let Some(mark) = tx_mark.take() {
+                                let on_origin_doc = this
+                                    .ai
+                                    .as_ref()
+                                    .is_some_and(|ai| ai.active_document_id == doc_id_clone);
+                                if on_origin_doc && let Some(mark) = tx_mark.take() {
                                     this.document.rollback_gesture(mark);
                                     with_format!(this, view_from_model(this));
+                                } else {
+                                    let _ = tx_mark.take();
                                 }
                                 ai_auth::revoke_session();
                                 if let Some(ai) = this.ai.as_mut() {
@@ -2072,7 +2083,25 @@ impl SlideEditor {
                                     ai.agent_phase = None;
                                     ai.cancel_flag = None;
                                     ai.queued_messages.clear();
-                                    ai.messages.truncate(reply_index);
+                                    // Never truncate/wipe already-displayed text! Record error on the exact originating doc.
+                                    if let Some(m) = ai.message_for_doc_mut(&doc_id_clone, reply_index) {
+                                        m.streaming = false;
+                                        m.revealing = false;
+                                        m.error = true;
+                                        m.status_badge = Some("Hết phiên".into());
+                                        if m.text.trim().is_empty() {
+                                            m.text = msg.clone();
+                                        } else {
+                                            m.note = Some(msg.clone());
+                                        }
+                                        m.revealed_chars = m.text.chars().count();
+                                    }
+                                    ai.chat_store.reduce(gear_ai_ui::ChatEvent::Failed {
+                                        doc_id: gear_ai_ui::DocumentId::new(doc_id_clone.clone()),
+                                        turn_id,
+                                        error_message: msg.clone(),
+                                        total_duration_ms: turn_started.elapsed().as_millis() as u64,
+                                    });
                                     ai.auth_error = Some(msg);
                                 }
                                 cx.notify();
@@ -2080,29 +2109,43 @@ impl SlideEditor {
                             break;
                         }
                         other => {
+                            let doc_id_clone = turn_doc_id.clone();
+                            let err_str = other.to_string();
                             let _ = this.update_in(cx, |this, _, cx| {
-                                if let Some(mark) = tx_mark.take() {
+                                let on_origin_doc = this
+                                    .ai
+                                    .as_ref()
+                                    .is_some_and(|ai| ai.active_document_id == doc_id_clone);
+                                if on_origin_doc && let Some(mark) = tx_mark.take() {
                                     this.document.rollback_gesture(mark);
                                     with_format!(this, view_from_model(this));
                                     modified_by_agent = false;
+                                } else {
+                                    let _ = tx_mark.take();
                                 }
                                 if let Some(ai) = this.ai.as_mut() {
                                     ai.busy = false;
                                     ai.agent_phase = None;
                                     ai.cancel_flag = None;
-                                    if let Some(msg) = ai.messages.get_mut(reply_index) {
+                                    if let Some(msg) = ai.message_for_doc_mut(&doc_id_clone, reply_index) {
                                         msg.streaming = false;
                                         msg.revealing = false;
                                         msg.error = true;
                                         msg.status_badge = Some("Thất bại".into());
                                         if msg.text.is_empty() {
-                                            msg.text = other.to_string();
+                                            msg.text = err_str.clone();
                                         } else {
-                                            msg.note = Some(other.to_string());
+                                            msg.note = Some(err_str.clone());
                                         }
                                         msg.revealed_chars = msg.text.chars().count();
                                     }
-                                    if !ai.queued_messages.is_empty() {
+                                    ai.chat_store.reduce(gear_ai_ui::ChatEvent::Failed {
+                                        doc_id: gear_ai_ui::DocumentId::new(doc_id_clone.clone()),
+                                        turn_id,
+                                        error_message: err_str.clone(),
+                                        total_duration_ms: turn_started.elapsed().as_millis() as u64,
+                                    });
+                                    if on_origin_doc && !ai.queued_messages.is_empty() {
                                         next_queued = Some(ai.queued_messages.remove(0));
                                     }
                                 }
@@ -2200,12 +2243,23 @@ impl SlideEditor {
                         let err_msg = format!(
                             "Công cụ `{unknown_tool}` hiện chưa được hỗ trợ hoặc không khả dụng cho tài liệu đang mở. Tài liệu chưa bị chỉnh sửa."
                         );
+                        let doc_id_clone = turn_doc_id.clone();
                         let _ = this.update_in(cx, |this, _, cx| {
-                            if let Some(ai) = this.ai.as_mut()
-                                && let Some(msg) = ai.messages.get_mut(reply_index)
-                            {
-                                msg.text = err_msg;
-                                msg.error = true;
+                            if let Some(ai) = this.ai.as_mut() {
+                                if let Some(msg) = ai.message_for_doc_mut(&doc_id_clone, reply_index) {
+                                    if msg.text.trim().is_empty() {
+                                        msg.text = err_msg.clone();
+                                    } else {
+                                        msg.note = Some(err_msg.clone());
+                                    }
+                                    msg.error = true;
+                                }
+                                ai.chat_store.reduce(gear_ai_ui::ChatEvent::Failed {
+                                    doc_id: gear_ai_ui::DocumentId::new(doc_id_clone.clone()),
+                                    turn_id,
+                                    error_message: err_msg.clone(),
+                                    total_duration_ms: turn_started.elapsed().as_millis() as u64,
+                                });
                             }
                             cx.notify();
                         });
@@ -2304,11 +2358,23 @@ impl SlideEditor {
                     }
                     read_only_nudges += 1;
                     if dup_read_skips > 0 && read_only_nudges >= 2 {
+                        let doc_id_clone = turn_doc_id.clone();
+                        let stop_msg = "Hệ thống đã dừng để tránh lặp vô hạn cùng một lệnh đọc dữ liệu. Tài liệu chưa bị chỉnh sửa.".to_string();
                         let _ = this.update_in(cx, |this, _, cx| {
-                            if let Some(ai) = this.ai.as_mut()
-                                && let Some(msg) = ai.messages.get_mut(reply_index)
-                            {
-                                msg.text = "Hệ thống đã dừng để tránh lặp vô hạn cùng một lệnh đọc dữ liệu. Tài liệu chưa bị chỉnh sửa.".to_string();
+                            if let Some(ai) = this.ai.as_mut() {
+                                if let Some(msg) = ai.message_for_doc_mut(&doc_id_clone, reply_index) {
+                                    if msg.text.trim().is_empty() {
+                                        msg.text = stop_msg.clone();
+                                    } else {
+                                        msg.note = Some(stop_msg.clone());
+                                    }
+                                }
+                                ai.chat_store.reduce(gear_ai_ui::ChatEvent::Failed {
+                                    doc_id: gear_ai_ui::DocumentId::new(doc_id_clone.clone()),
+                                    turn_id,
+                                    error_message: stop_msg.clone(),
+                                    total_duration_ms: turn_started.elapsed().as_millis() as u64,
+                                });
                             }
                             cx.notify();
                         });
@@ -2353,7 +2419,16 @@ impl SlideEditor {
                     None
                 };
 
+                let doc_id_exec = turn_doc_id.clone();
                 let batch_res = this.update_in(cx, |this, window, cx| {
+                    // P0 Document Isolation: NEVER execute tools on a different active document!
+                    let on_origin_doc = this
+                        .ai
+                        .as_ref()
+                        .is_some_and(|ai| ai.active_document_id == doc_id_exec);
+                    if !on_origin_doc {
+                        return Err("Bạn đã chuyển sang tài liệu khác — tác vụ AI trên tài liệu cũ đã dừng chỉnh sửa để bảo vệ tài liệu đang mở.".to_string());
+                    }
                     this.ai_execute_tool_batch(
                         expected_generation,
                         kind,
@@ -2435,10 +2510,13 @@ impl SlideEditor {
 
                         step_observations.push(obs_parts.join("\n\n"));
 
+                        let doc_id_clone = turn_doc_id.clone();
                         let _ = this.update_in(cx, |this, _, cx| {
                             if let Some(ai) = this.ai.as_mut() {
-                                ai.agent_phase = Some(AgentPhase::VerifyingResult { tool: first_tool });
-                                if let Some(msg) = ai.messages.get_mut(reply_index) {
+                                if ai.active_document_id == doc_id_clone {
+                                    ai.agent_phase = Some(AgentPhase::VerifyingResult { tool: first_tool });
+                                }
+                                if let Some(msg) = ai.message_for_doc_mut(&doc_id_clone, reply_index) {
                                     msg.executed_actions.extend(new_chips);
                                     for c in new_citations {
                                         if !msg.citations.iter().any(|e| e.so_ky_hieu == c.so_ky_hieu) {
@@ -2459,19 +2537,37 @@ impl SlideEditor {
                         });
 
                         if consecutive_errors >= agent::DEFAULT_MAX_CONSECUTIVE_ERRORS && !any_ok {
+                            let doc_id_clone = turn_doc_id.clone();
+                            let err_msg = format!(
+                                "Không thể hoàn tất thao tác sau {consecutive_errors} lỗi liên tiếp. Đã tự động hoàn tác các thay đổi dở dang để bảo vệ tài liệu."
+                            );
                             let _ = this.update_in(cx, |this, _, cx| {
-                                if let Some(mark) = tx_mark.take() {
+                                let on_origin_doc = this
+                                    .ai
+                                    .as_ref()
+                                    .is_some_and(|ai| ai.active_document_id == doc_id_clone);
+                                if on_origin_doc && let Some(mark) = tx_mark.take() {
                                     this.document.rollback_gesture(mark);
                                     with_format!(this, view_from_model(this));
                                     modified_by_agent = false;
+                                } else {
+                                    let _ = tx_mark.take();
                                 }
-                                if let Some(ai) = this.ai.as_mut()
-                                    && let Some(msg) = ai.messages.get_mut(reply_index)
-                                {
-                                    msg.text = format!(
-                                        "Không thể hoàn tất thao tác sau {consecutive_errors} lỗi liên tiếp. Đã tự động hoàn tác các thay đổi dở dang để bảo vệ tài liệu."
-                                    );
-                                    msg.error = true;
+                                if let Some(ai) = this.ai.as_mut() {
+                                    if let Some(msg) = ai.message_for_doc_mut(&doc_id_clone, reply_index) {
+                                        if msg.text.trim().is_empty() {
+                                            msg.text = err_msg.clone();
+                                        } else {
+                                            msg.note = Some(err_msg.clone());
+                                        }
+                                        msg.error = true;
+                                    }
+                                    ai.chat_store.reduce(gear_ai_ui::ChatEvent::Failed {
+                                        doc_id: gear_ai_ui::DocumentId::new(doc_id_clone.clone()),
+                                        turn_id,
+                                        error_message: err_msg.clone(),
+                                        total_duration_ms: turn_started.elapsed().as_millis() as u64,
+                                    });
                                 }
                                 cx.notify();
                             });
@@ -2479,17 +2575,34 @@ impl SlideEditor {
                         }
                     }
                     Ok(Err(guard_err)) => {
+                        let doc_id_clone = turn_doc_id.clone();
                         let _ = this.update_in(cx, |this, _, cx| {
-                            if let Some(mark) = tx_mark.take() {
+                            let on_origin_doc = this
+                                .ai
+                                .as_ref()
+                                .is_some_and(|ai| ai.active_document_id == doc_id_clone);
+                            if on_origin_doc && let Some(mark) = tx_mark.take() {
                                 this.document.rollback_gesture(mark);
                                 with_format!(this, view_from_model(this));
                                 modified_by_agent = false;
+                            } else {
+                                let _ = tx_mark.take();
                             }
-                            if let Some(ai) = this.ai.as_mut()
-                                && let Some(msg) = ai.messages.get_mut(reply_index)
-                            {
-                                msg.text = guard_err;
-                                msg.error = true;
+                            if let Some(ai) = this.ai.as_mut() {
+                                if let Some(msg) = ai.message_for_doc_mut(&doc_id_clone, reply_index) {
+                                    if msg.text.trim().is_empty() {
+                                        msg.text = guard_err.clone();
+                                    } else {
+                                        msg.note = Some(guard_err.clone());
+                                    }
+                                    msg.error = true;
+                                }
+                                ai.chat_store.reduce(gear_ai_ui::ChatEvent::Failed {
+                                    doc_id: gear_ai_ui::DocumentId::new(doc_id_clone.clone()),
+                                    turn_id,
+                                    error_message: guard_err.clone(),
+                                    total_duration_ms: turn_started.elapsed().as_millis() as u64,
+                                });
                             }
                             cx.notify();
                         });
@@ -2506,17 +2619,26 @@ impl SlideEditor {
             // Finalize transaction (commit into 1 Undo step, or rollback if user cancelled mid-edit),
             // stamp honest Completion Guard status badge, record into ConversationMemory, & apply Word blocks if present.
             let was_cancelled = cancel_flag.load(Ordering::Relaxed);
+            let doc_id_done = turn_doc_id.clone();
             let _ = this.update_in(cx, |this, window, cx| {
-                if was_cancelled {
-                    if let Some(mark) = tx_mark.take() {
-                        this.document.rollback_gesture(mark);
-                        with_format!(this, view_from_model(this));
-                        this.sync_peers(cx);
-                        window.refresh();
-                        modified_by_agent = false;
+                let on_origin_doc = this
+                    .ai
+                    .as_ref()
+                    .is_some_and(|ai| ai.active_document_id == doc_id_done);
+                if on_origin_doc {
+                    if was_cancelled {
+                        if let Some(mark) = tx_mark.take() {
+                            this.document.rollback_gesture(mark);
+                            with_format!(this, view_from_model(this));
+                            this.sync_peers(cx);
+                            window.refresh();
+                            modified_by_agent = false;
+                        }
+                    } else if let Some(mark) = tx_mark.take() {
+                        this.document.commit_gesture(mark);
                     }
-                } else if let Some(mark) = tx_mark.take() {
-                    this.document.commit_gesture(mark);
+                } else {
+                    let _ = tx_mark.take();
                 }
 
                 let mut mem_tools = Vec::new();
@@ -2529,11 +2651,11 @@ impl SlideEditor {
                     ai.agent_phase = None;
                     ai.live_reasoning_summary = None;
                     ai.cancel_flag = None;
-                    if let Some(msg) = ai.messages.get_mut(reply_index) {
+                    if let Some(msg) = ai.message_for_doc_mut(&doc_id_done, reply_index) {
                         msg.streaming = false;
                         msg.total_duration_ms = turn_started.elapsed().as_millis() as u64;
                         if modified_by_agent {
-                            msg.can_undo_turn = this.document.can_undo();
+                            msg.can_undo_turn = on_origin_doc && this.document.can_undo();
                             if msg.text.trim().is_empty() {
                                 let count = msg.executed_actions.iter().filter(|a| a.succeeded && a.is_edit).count();
                                 msg.text = format!(
@@ -2636,16 +2758,31 @@ impl SlideEditor {
                         );
                     }
 
-                    if next_queued.is_none() && !was_cancelled && !ai.queued_messages.is_empty() {
+                    if was_cancelled {
+                        ai.chat_store.reduce(gear_ai_ui::ChatEvent::Cancelled {
+                            doc_id: gear_ai_ui::DocumentId::new(doc_id_done.clone()),
+                            turn_id,
+                            total_duration_ms: turn_started.elapsed().as_millis() as u64,
+                        });
+                    } else {
+                        ai.chat_store.reduce(gear_ai_ui::ChatEvent::Completed {
+                            doc_id: gear_ai_ui::DocumentId::new(doc_id_done.clone()),
+                            turn_id,
+                            total_duration_ms: turn_started.elapsed().as_millis() as u64,
+                            status_badge: None,
+                        });
+                    }
+
+                    if on_origin_doc && next_queued.is_none() && !was_cancelled && !ai.queued_messages.is_empty() {
                         next_queued = Some(ai.queued_messages.remove(0));
                     }
                 }
 
-                if !was_cancelled {
-                    this.ai_apply_response_actions(reply_index, Some(original_user_prompt.clone()), cx);
+                if !was_cancelled && on_origin_doc {
+                    this.ai_apply_response_actions(&doc_id_done, reply_index, Some(original_user_prompt.clone()), cx);
                 }
 
-                if let Some(queued_prompt) = next_queued.take() {
+                if on_origin_doc && let Some(queued_prompt) = next_queued.take() {
                     this.ai_send(AiAction::Ask, queued_prompt, window, cx);
                 } else {
                     cx.notify();
@@ -2663,11 +2800,20 @@ impl SlideEditor {
     ///   for single-step `Ctrl+Z` Undo and Before/After preview toggling, and runs the Document Quality Gate.
     fn ai_apply_response_actions(
         &mut self,
+        turn_doc_id: &str,
         reply_index: usize,
         user_prompt: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        let Some(raw_text) = self.ai.as_ref().and_then(|ai| ai.messages.get(reply_index)).map(|m| m.text.clone()) else {
+        // P0 Document Isolation: NEVER apply response edits to a different active document!
+        let on_origin_doc = self
+            .ai
+            .as_ref()
+            .is_some_and(|ai| ai.active_document_id == turn_doc_id);
+        if !on_origin_doc {
+            return;
+        }
+        let Some(raw_text) = self.ai.as_mut().and_then(|ai| ai.message_for_doc_mut(turn_doc_id, reply_index)).map(|m| m.text.clone()) else {
             return;
         };
         if raw_text.trim().is_empty() {
@@ -2725,7 +2871,7 @@ impl SlideEditor {
             && (replace_doc.is_some() || append_text.is_some() || !edit_pairs.is_empty());
 
         if let Some(ai) = self.ai.as_mut()
-            && let Some(msg) = ai.messages.get_mut(reply_index)
+            && let Some(msg) = ai.message_for_doc_mut(turn_doc_id, reply_index)
         {
             if had_special_block {
                 let trimmed = cleaned_final.trim().to_string();
@@ -2743,6 +2889,7 @@ impl SlideEditor {
         if has_word_edits {
             if let Some(before_flow) = self.presentation().flow.clone() {
                 self.ai_animate_word_edits(
+                    turn_doc_id.to_string(),
                     reply_index,
                     before_flow,
                     replace_doc,
@@ -2760,6 +2907,7 @@ impl SlideEditor {
     #[allow(clippy::too_many_arguments)]
     fn ai_animate_word_edits(
         &mut self,
+        turn_doc_id: String,
         reply_index: usize,
         before_flow: std::sync::Arc<ibis_doc_model::FlowDocument>,
         replace_doc: Option<String>,
@@ -2821,6 +2969,9 @@ impl SlideEditor {
                         let chunk: String = chars[pos..next].iter().collect();
                         let ok = this
                             .update(cx, |this, cx| {
+                                if this.ai.as_ref().is_none_or(|ai| ai.active_document_id != turn_doc_id) {
+                                    return false;
+                                }
                                 let Some(flow) = this.presentation().flow.as_deref() else { return false };
                                 let Some((lid, llen)) = flow.body.iter().rev().find_map(|b| match b {
                                     Block::Paragraph(p) => Some((p.id, p.len())),
@@ -2873,6 +3024,9 @@ impl SlideEditor {
                         let chunk: String = chars[pos..next].iter().collect();
                         let ok = this
                             .update(cx, |this, cx| {
+                                if this.ai.as_ref().is_none_or(|ai| ai.active_document_id != turn_doc_id) {
+                                    return false;
+                                }
                                 let Some(flow) = this.presentation().flow.as_deref() else { return false };
                                 let Some((lid, llen)) = flow.body.iter().rev().find_map(|b| match b {
                                     Block::Paragraph(p) => Some((p.id, p.len())),
@@ -2968,7 +3122,11 @@ impl SlideEditor {
             }
 
             // Final atomic commit: restore `before_flow` and execute cleanly into the Undo stack once.
+            // P0 Document Isolation: NEVER mutate a different document if the user switched tabs!
             let _ = this.update(cx, |this, cx| {
+                if this.ai.as_ref().is_none_or(|ai| ai.active_document_id != turn_doc_id) {
+                    return;
+                }
                 this.document.presentation_mut().flow = Some(before_flow.clone());
 
                 let mut notes: Vec<String> = Vec::new();
@@ -3015,7 +3173,7 @@ impl SlideEditor {
                 };
 
                 if let Some(ai) = this.ai.as_mut()
-                    && let Some(msg) = ai.messages.get_mut(reply_index)
+                    && let Some(msg) = ai.message_for_doc_mut(&turn_doc_id, reply_index)
                 {
                     if let Some(ref rep) = quality_report {
                         if !rep.auto_repaired.is_empty() {

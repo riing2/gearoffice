@@ -126,13 +126,12 @@ fn ensure_page_edit_layer_async(
         return crate::engine::PageAnalysisState::Idle;
     };
     // Lock order: viewer -> session
-    let (source_handle, page_info, cached_scene) = {
+    let (source_handle, page_info, viewer_doc_id, viewer_rev) = {
         let vg = lock_recover(&state.viewer, "pdf viewer");
         let Some(info) = vg.pages.get(page).cloned() else {
             return crate::engine::PageAnalysisState::Error(format!("Trang {} không hợp lệ", page + 1));
         };
-        let scene = vg.has_cached_scene(page);
-        (vg.source_handle(), info, scene)
+        (vg.source_handle(), info, vg.document_id, vg.revision)
     };
     let begin_token = {
         let mut sess = lock_recover(&state.session, "pdf session");
@@ -154,7 +153,6 @@ fn ensure_page_edit_layer_async(
     let cancel_check = cancel_tok.clone();
     let tx_bg = state.worker_tx.clone();
     let dedup_key = format!("pdf-edit-layer:{doc_id}:{rev}:{page}");
-    let _ = cached_scene;
 
     pdf_native_render_scheduler().submit(
         gear_core::TaskPriority::P1ActiveDocument,
@@ -199,7 +197,7 @@ fn ensure_page_edit_layer_async(
                     // Lock order: viewer -> session
                     {
                         let mut vg = lock_recover(&viewer_bg, "pdf viewer");
-                        vg.insert_cached_scene(page, scene);
+                        vg.insert_cached_scene_checked(viewer_doc_id, viewer_rev, page, scene);
                     }
                     let committed = {
                         let mut sg = lock_recover(&session_bg, "pdf session");
@@ -1580,6 +1578,7 @@ impl FormatEditor for PdfDocument {
                                         let origin_y = f32::from(bounds.origin.y) + PAGE_PAD_PX;
                                         let view_h = f32::from(window.viewport_size().height);
                                         let dpi_scale = window.scale_factor().clamp(1.0, 2.5);
+                                        let viewer_doc_id = guard.document_id;
                                         let viewer_rev = guard.revision;
 
                                         let empty_offsets = std::collections::HashMap::new();
@@ -1804,17 +1803,32 @@ impl FormatEditor for PdfDocument {
                                                                     }
                                                                     let bitmap = crate::render::rasterize_page_scene_to_image(
                                                                         &scene,
+                                                                        viewer_doc_id,
                                                                         scale,
                                                                         dpi_scale,
                                                                         viewer_rev,
                                                                     );
                                                                     if !cancel_check.is_cancelled() {
                                                                         let mut vg = lock_recover(&viewer_bg, "pdf viewer");
-                                                                        vg.insert_cached_scene(p_idx, scene);
-                                                                        if let Some(bm) = bitmap {
-                                                                            vg.insert_cached_bitmap(p_idx, bm);
+                                                                        let scene_ok = vg.insert_cached_scene_checked(
+                                                                            viewer_doc_id,
+                                                                            viewer_rev,
+                                                                            p_idx,
+                                                                            scene,
+                                                                        );
+                                                                        let bm_ok = bitmap.is_some_and(|bm| {
+                                                                            vg.insert_cached_bitmap_checked(
+                                                                                viewer_doc_id,
+                                                                                viewer_rev,
+                                                                                p_idx,
+                                                                                bm,
+                                                                                scale,
+                                                                                dpi_scale,
+                                                                            )
+                                                                        });
+                                                                        if scene_ok || bm_ok {
+                                                                            let _ = tx_bg.unbounded_send(PdfWorkerEvent::PageBitmapReady);
                                                                         }
-                                                                        let _ = tx_bg.unbounded_send(PdfWorkerEvent::PageBitmapReady);
                                                                     }
                                                                 }
                                                                 Err(err) => {
