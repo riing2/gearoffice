@@ -2387,6 +2387,235 @@ pub fn execute_native_fill_handle(
     Ok(count)
 }
 
+/// Unified GearSheet 1.2 native sparse search across `NativeWorkbookSession` (XLSX & ODS).
+/// - Searches authoritative sparse `GearWorkbook` / `OdfWorkbook` storage (NEVER bounded 512×64 UI viewports!).
+/// - Auto-materializes inactive sheets in storage when `scope == SearchScope::Workbook` without mutating UI active tab.
+/// - Merges pending unsaved ODS edits so unsaved modifications are ALWAYS found.
+/// - Applies full Vietnamese NFC/NFD, NBSP/whitespace, wildcard, and optional accent-insensitive matching.
+#[cfg(not(target_family = "wasm"))]
+pub fn search_native_session(
+    session: &NativeWorkbookSession,
+    req: &gear_spreadsheet::SearchRequest,
+) -> gear_spreadsheet::SearchResult {
+    match &session.backend {
+        NativeBackend::Xlsx(wb) => wb.search(req),
+        NativeBackend::Ods(odf_mu) => {
+            let opts = gear_spreadsheet::MatchOptions::from(req);
+            if req.query.trim().is_empty() {
+                return gear_spreadsheet::SearchResult {
+                    search_id: req.search_id,
+                    revision: req.revision.clone(),
+                    matches: Vec::new(),
+                    exact_total: 0,
+                    scanned_cells: 0,
+                    complete: true,
+                    error: None,
+                };
+            }
+            let Ok(odf) = odf_mu.lock() else {
+                return gear_spreadsheet::SearchResult {
+                    search_id: req.search_id,
+                    revision: req.revision.clone(),
+                    matches: Vec::new(),
+                    exact_total: 0,
+                    scanned_cells: 0,
+                    complete: false,
+                    error: Some("Không thể khóa phiên ODS để tìm kiếm.".to_string()),
+                };
+            };
+            let pending_snapshot = session
+                .pending_ods_edits
+                .lock()
+                .map(|g| g.clone())
+                .unwrap_or_default();
+
+            let sheet_count = odf.sheets.len();
+            let sheet_names: Vec<String> = odf.sheets.iter().map(|s| s.name.clone()).collect();
+            let target_sheets: Vec<usize> = match req.scope {
+                gear_spreadsheet::SearchScope::Workbook => (0..sheet_count).collect(),
+                gear_spreadsheet::SearchScope::Sheet | gear_spreadsheet::SearchScope::Selection => {
+                    if req.sheet_index < sheet_count {
+                        vec![req.sheet_index]
+                    } else {
+                        Vec::new()
+                    }
+                }
+            };
+            let sel_bounds = if req.scope == gear_spreadsheet::SearchScope::Selection {
+                req.fixed_range
+            } else {
+                None
+            };
+
+            let mut matches = Vec::new();
+            let mut scanned_cells = 0usize;
+
+            for sheet_idx in target_sheets {
+                let sheet_name = sheet_names
+                    .get(sheet_idx)
+                    .cloned()
+                    .unwrap_or_else(|| format!("Sheet{}", sheet_idx + 1));
+                let (r0, r1, c0, c1) = sel_bounds.unwrap_or_else(|| {
+                    (
+                        0,
+                        session.max_populated_row(sheet_idx).max(1_048_575),
+                        0,
+                        session.max_populated_col(sheet_idx).max(16_383),
+                    )
+                });
+                let base_cells = odf.query_sheet_viewport(sheet_idx, r0, r1, c0, c1);
+                let mut merged: std::collections::BTreeMap<(u32, u32), (String, Option<String>)> =
+                    std::collections::BTreeMap::new();
+                for c in base_cells {
+                    let f_opt = c.typed.formula_expr().map(|expr| {
+                        if expr.starts_with('=') {
+                            expr.to_string()
+                        } else {
+                            format!("={expr}")
+                        }
+                    });
+                    let disp = c.typed.display_text();
+                    let text = if disp.is_empty() { c.raw_value } else { disp };
+                    merged.insert((c.row, c.col), (text, f_opt));
+                }
+                // Merge pending unsaved ODS edits on top!
+                for (&(s_idx, r, c), edit) in &pending_snapshot {
+                    if s_idx != sheet_idx || r < r0 || r > r1 || c < c0 || c > c1 {
+                        continue;
+                    }
+                    let f_opt = edit.formula.as_ref().map(|f| {
+                        if f.starts_with('=') {
+                            f.clone()
+                        } else {
+                            format!("={f}")
+                        }
+                    });
+                    let gv = edit.value.to_gear_cell_value(edit.formula.as_deref());
+                    if edit.value.is_blank() && f_opt.is_none() {
+                        merged.remove(&(r, c));
+                    } else {
+                        merged.insert((r, c), (gv.display_text(), f_opt));
+                    }
+                }
+                scanned_cells += merged.len();
+                for ((row, column), (display, f_opt)) in merged {
+                    let (candidate, match_kind) = match req.look_in {
+                        gear_spreadsheet::SearchLookIn::Formulas => match &f_opt {
+                            Some(f) => (f.clone(), gear_spreadsheet::SearchMatchKind::Formula),
+                            None => (display.clone(), gear_spreadsheet::SearchMatchKind::Value),
+                        },
+                        gear_spreadsheet::SearchLookIn::Values => {
+                            (display.clone(), gear_spreadsheet::SearchMatchKind::Value)
+                        }
+                        gear_spreadsheet::SearchLookIn::Comments => continue,
+                    };
+                    if candidate.is_empty() {
+                        continue;
+                    }
+                    if let Some(span) = gear_spreadsheet::match_text_span(&candidate, &req.query, opts) {
+                        matches.push(gear_spreadsheet::SearchMatch {
+                            sheet_index: sheet_idx,
+                            sheet_name: sheet_name.clone(),
+                            row,
+                            column,
+                            display_text: candidate,
+                            formula: f_opt,
+                            match_kind,
+                            original_match_span: span,
+                        });
+                    }
+                }
+            }
+
+            match req.direction {
+                gear_spreadsheet::SearchDirection::Rows => {
+                    matches.sort_by_key(|m| (m.sheet_index, m.row, m.column));
+                }
+                gear_spreadsheet::SearchDirection::Columns => {
+                    matches.sort_by_key(|m| (m.sheet_index, m.column, m.row));
+                }
+            }
+            let exact_total = matches.len();
+            gear_spreadsheet::SearchResult {
+                search_id: req.search_id,
+                revision: req.revision.clone(),
+                matches,
+                exact_total,
+                scanned_cells,
+                complete: true,
+                error: None,
+            }
+        }
+    }
+}
+
+/// Applies a single cell text replacement directly to `NativeWorkbookSession` (XLSX or ODS)
+/// so replacements outside the 512×64 UI viewport (e.g. `A700`, `A50000`, `BM100`, inactive `Sheet2`)
+/// are persisted to the authoritative workbook storage!
+#[cfg(not(target_family = "wasm"))]
+pub fn apply_native_cell_text_patch(
+    session: &NativeWorkbookSession,
+    sheet_idx: usize,
+    row: u32,
+    col: u32,
+    new_text: String,
+    is_formula: bool,
+) -> Result<(), String> {
+    match &session.backend {
+        NativeBackend::Xlsx(wb) => {
+            if wb.sheet_lifecycle(sheet_idx).map(|lc| !lc.is_materialized()).unwrap_or(true) {
+                wb.activate_sheet(sheet_idx)
+                    .map_err(|e| format!("Không thể nạp sheet {} để ghi thay thế: {e}", sheet_idx + 1))?;
+            }
+            let patch_val = if is_formula {
+                let expr = new_text.strip_prefix('=').unwrap_or(&new_text).to_string();
+                gear_spreadsheet::CellPatchValue::Formula {
+                    formula: expr,
+                    cached_value: None,
+                    cached_is_string: false,
+                }
+            } else if new_text.is_empty() {
+                gear_spreadsheet::CellPatchValue::Clear
+            } else {
+                gear_spreadsheet::CellPatchValue::InlineString(new_text)
+            };
+            wb.apply_cell_patch(
+                sheet_idx,
+                gear_spreadsheet::CellPatch {
+                    row,
+                    col,
+                    value: patch_val,
+                    style_override: None,
+                },
+            )
+            .map_err(|e| format!("Không thể ghi ô thay thế: {e}"))?;
+        }
+        NativeBackend::Ods(_) => {
+            let mut pending = session.pending_ods_edits.lock().unwrap();
+            let (val, formula) = if is_formula {
+                let expr = new_text.strip_prefix('=').unwrap_or(&new_text).to_string();
+                (gear_odf::OdfCellValue::Blank, Some(expr))
+            } else if new_text.is_empty() {
+                (gear_odf::OdfCellValue::Blank, None)
+            } else {
+                (gear_odf::OdfCellValue::Text(new_text.into()), None)
+            };
+            pending.insert(
+                (sheet_idx, row, col),
+                gear_odf::OdfCellEdit {
+                    sheet_index: sheet_idx,
+                    row,
+                    col,
+                    value: val,
+                    formula,
+                },
+            );
+        }
+    }
+    session.bump_edit_revision();
+    Ok(())
+}
+
 /// Sparse native Find across populated cells of `sheet_idx` (works identically for XLSX & ODS, §4).
 #[cfg(not(target_family = "wasm"))]
 pub fn find_in_native_sheet(
@@ -2395,14 +2624,16 @@ pub fn find_in_native_sheet(
     needle: &str,
     case_sensitive: bool,
 ) -> Vec<(u32, u32)> {
-    let max_r = session.max_populated_row(sheet_idx);
-    let max_c = session.max_populated_col(sheet_idx);
-    let cells = match &session.backend {
-        NativeBackend::Xlsx(wb) => wb.query_viewport(sheet_idx, 0, max_r, 0, max_c),
-        NativeBackend::Ods(odf_mu) => odf_mu
-            .lock()
-            .map(|o| o.query_sheet_viewport(sheet_idx, 0, max_r, 0, max_c))
-            .unwrap_or_default(),
+    let req = gear_spreadsheet::SearchRequest {
+        sheet_index: sheet_idx,
+        query: needle.to_string(),
+        match_case: case_sensitive,
+        scope: gear_spreadsheet::SearchScope::Sheet,
+        ..Default::default()
     };
-    gear_spreadsheet::find_matching_cells(&cells, needle, case_sensitive)
+    search_native_session(session, &req)
+        .matches
+        .into_iter()
+        .map(|m| (m.row, m.column))
+        .collect()
 }

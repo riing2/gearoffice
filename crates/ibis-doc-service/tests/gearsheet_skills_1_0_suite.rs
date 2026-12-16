@@ -303,7 +303,7 @@ fn p0_1_all_29_manifests_and_all_25_native_handlers_zero_provider_calls() {
         ("spreadsheet.formula_audit", json!({"range": "A1:D10"}), true),
         ("spreadsheet.format_cells", json!({"range": "A1:D1", "bold": true}), true),
         ("spreadsheet.merge_cells", json!({"range": "H1:I1", "unmerge": false}), true),
-        ("spreadsheet.clear_cells", json!({"range": "H1:I1"}), true),
+        ("spreadsheet.clear_cells", json!({"range": "H1:I1", "what": "contents"}), true),
         ("spreadsheet.autofit", json!({"range": "A1:C4"}), true),
         ("spreadsheet.row_column_structure", json!({"operation": "insert_rows", "at": 10, "count": 1}), true),
         ("spreadsheet.sheet_management", json!({"operation": "add", "new_name": "TongHop"}), true),

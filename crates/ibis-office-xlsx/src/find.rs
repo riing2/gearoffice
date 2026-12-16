@@ -35,8 +35,55 @@ pub(crate) struct FindOptions {
     pub(crate) by_columns: bool,
     /// Search in cell notes and threaded comments too (Excel's 検索対象: メモ・コメント).
     pub(crate) comments: bool,
-    /// Restrict Find/Replace to the active selection range on the current sheet.
+    /// Restrict Find/Replace to the snapshotted selection range on the current sheet.
     pub(crate) within_selection: bool,
+    /// Optional Vietnamese accent-insensitive matching (default `false`: never strips accents implicitly).
+    pub(crate) accent_insensitive: bool,
+}
+
+impl FindOptions {
+    pub(crate) fn to_match_options(self) -> gear_spreadsheet::MatchOptions {
+        gear_spreadsheet::MatchOptions {
+            match_case: self.match_case,
+            whole_cell: self.entire_cell,
+            wildcard: true,
+            accent_insensitive: self.accent_insensitive,
+            normalize_whitespace: true,
+        }
+    }
+}
+
+/// Exact planned cell/comment replacement stored in `PendingReplacePlan` (GearSheet 1.2 §5).
+#[derive(Clone, Debug)]
+pub(crate) struct PlannedCellReplacement {
+    pub(crate) slide: ibis_doc_model::SlideId,
+    pub(crate) sheet_index: usize,
+    pub(crate) row: u32,
+    pub(crate) column: u32,
+    pub(crate) after: String,
+    pub(crate) is_formula: bool,
+    pub(crate) is_comment: bool,
+}
+
+/// Revision-locked Replace All preview plan (invalidated on any edit, sheet switch, or query change).
+#[derive(Clone, Debug)]
+pub(crate) struct PendingReplacePlan {
+    pub(crate) plan_id: u64,
+    pub(crate) revision: String,
+    pub(crate) query: String,
+    pub(crate) replacement: String,
+    pub(crate) options: FindOptions,
+    pub(crate) sheet_slide: ibis_doc_model::SlideId,
+    pub(crate) edits: Vec<PlannedCellReplacement>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SearchCacheKey {
+    pub(crate) query: String,
+    pub(crate) options: FindOptions,
+    pub(crate) fixed_selection: Option<(u32, u32, u32, u32)>,
+    pub(crate) revision: String,
+    pub(crate) active_slide: ibis_doc_model::SlideId,
 }
 
 /// A matched cell from "Find All".
@@ -61,11 +108,19 @@ pub struct FindPanel {
     pub(crate) by_columns: bool,
     pub(crate) comments: bool,
     pub(crate) within_selection: bool,
+    pub(crate) accent_insensitive: bool,
+    /// Snapshotted selection range `(r1, r2, c1, c2)` captured when search opens or "Trong vùng chọn" is enabled
+    /// so jumping to a match NEVER narrows the search scope to a single cell (GearSheet 1.2 §4).
+    pub(crate) fixed_selection: Option<(u32, u32, u32, u32)>,
     pub(crate) results: Vec<FindMatch>,
+    /// Cached match list keyed by `(query, options, fixed_selection, revision)` so Next/Prev run in O(1).
+    pub(crate) cached_key: Option<SearchCacheKey>,
+    pub(crate) cached_matches: Vec<FindMatch>,
     /// Current 0-based page index for paginated Find All results (`FIND_RESULTS_PAGE_SIZE = 50`).
     pub(crate) results_page: usize,
-    /// Pre-counted Replace All preview (`Some(count)` awaits user confirmation before committing).
-    pub(crate) replace_preview_count: Option<usize>,
+    /// Exact revision-locked Replace All preview plan (GearSheet 1.2 §5).
+    pub(crate) pending_replace_plan: Option<PendingReplacePlan>,
+    pub(crate) next_plan_id: u64,
     /// Floating modeless overlay offset relative to top-right anchor.
     pub(crate) drag_offset: Point<Pixels>,
     /// Active drag state `(mouse_down_pos, initial_drag_offset)`.
@@ -75,153 +130,17 @@ pub struct FindPanel {
     pub(crate) _subscription: Subscription,
 }
 
-/// Excel wildcard matcher (`*` = any sequence, `?` = single char, `~*`/`~?`/`~~` = literal).
-fn excel_wildcard_match(text_chars: &[char], pat_chars: &[char]) -> bool {
-    let mut ti = 0usize;
-    let mut pi = 0usize;
-    let mut star_pi: Option<usize> = None;
-    let mut star_ti = 0usize;
-    while ti < text_chars.len() {
-        if pi < pat_chars.len() && pat_chars[pi] == '~' && pi + 1 < pat_chars.len() {
-            let lit = pat_chars[pi + 1];
-            if text_chars[ti] == lit {
-                ti += 1;
-                pi += 2;
-                continue;
-            }
-        } else if pi < pat_chars.len() && (pat_chars[pi] == '?' || pat_chars[pi] == text_chars[ti]) {
-            ti += 1;
-            pi += 1;
-            continue;
-        } else if pi < pat_chars.len() && pat_chars[pi] == '*' {
-            star_pi = Some(pi);
-            pi += 1;
-            star_ti = ti;
-            continue;
-        }
-        if let Some(sp) = star_pi {
-            pi = sp + 1;
-            star_ti += 1;
-            ti = star_ti;
-        } else {
-            return false;
-        }
-    }
-    while pi < pat_chars.len() && pat_chars[pi] == '*' {
-        pi += 1;
-    }
-    pi == pat_chars.len()
-}
-
-fn has_unescaped_wildcard(q: &str) -> bool {
-    q.contains('*') || q.contains('?') || q.contains("~*") || q.contains("~?") || q.contains("~~")
-}
-
-/// Check if `text` matches `query` under the given `options` (Unicode-safe + Excel wildcards).
+/// Check if `text` matches `query` under `options` via unified `GearSearchEngine` Vietnamese matcher
+/// (Unicode NFC, NBSP/whitespace normalization, optional accent-insensitive, Excel wildcards).
 pub(crate) fn is_match(text: &str, query: &str, options: FindOptions) -> bool {
-    if query.is_empty() {
-        return false;
-    }
-    let use_wild = has_unescaped_wildcard(query);
-    if use_wild {
-        let (t_norm, q_norm) = if options.match_case {
-            (text.to_string(), query.to_string())
-        } else {
-            (text.to_lowercase(), query.to_lowercase())
-        };
-        let t_chars: Vec<char> = t_norm.chars().collect();
-        let q_chars: Vec<char> = if options.entire_cell {
-            q_norm.chars().collect()
-        } else {
-            let mut v = Vec::with_capacity(q_norm.len() + 2);
-            v.push('*');
-            v.extend(q_norm.chars());
-            v.push('*');
-            v
-        };
-        return excel_wildcard_match(&t_chars, &q_chars);
-    }
-    if options.match_case {
-        if options.entire_cell {
-            text == query
-        } else {
-            text.contains(query)
-        }
-    } else if options.entire_cell {
-        text.eq_ignore_ascii_case(query) || text.to_lowercase() == query.to_lowercase()
-    } else {
-        text.to_lowercase().contains(&query.to_lowercase())
-    }
+    gear_spreadsheet::is_text_match(text, query, options.to_match_options())
 }
 
-/// Replace `query` in `text` with `with` according to `options` (100% Unicode-safe:
-/// NEVER slices `text` using byte offsets computed on `text.to_lowercase()`!).
+/// Safe UTF-8 span-mapped replacement via unified `GearSearchEngine` Vietnamese matcher.
 pub(crate) fn replace_text_with_options(text: &str, query: &str, with: &str, options: FindOptions) -> Option<String> {
-    if query.is_empty() {
-        return None;
-    }
-    if options.entire_cell {
-        if is_match(text, query, options) {
-            return Some(with.to_string());
-        }
-        return None;
-    }
-    if options.match_case {
-        if text.contains(query) {
-            return Some(text.replace(query, with));
-        }
-        return None;
-    }
-    // Unicode-safe case-insensitive replacement using per-character lowercase spans
-    // (safe even when a Unicode char expands in byte length during `.to_lowercase()`!).
-    let q_chars: Vec<char> = query.to_lowercase().chars().collect();
-    if q_chars.is_empty() {
-        return None;
-    }
-    let orig_chars: Vec<char> = text.chars().collect();
-    let lower_per_orig: Vec<Vec<char>> = orig_chars
-        .iter()
-        .map(|c| c.to_lowercase().collect())
-        .collect();
-    let mut flat_lower: Vec<char> = Vec::with_capacity(orig_chars.len());
-    let mut flat_to_orig: Vec<usize> = Vec::with_capacity(orig_chars.len());
-    for (orig_idx, low_seq) in lower_per_orig.iter().enumerate() {
-        for &lc in low_seq {
-            flat_lower.push(lc);
-            flat_to_orig.push(orig_idx);
-        }
-    }
-    if flat_lower.len() < q_chars.len() {
-        return None;
-    }
-    let mut out = String::with_capacity(text.len());
-    let mut matched_any = false;
-    let mut fi = 0usize;
-    let mut last_orig_emitted = 0usize;
-    while fi + q_chars.len() <= flat_lower.len() {
-        if flat_lower[fi..fi + q_chars.len()] == q_chars[..] {
-            let start_orig = flat_to_orig[fi];
-            let end_orig = flat_to_orig[fi + q_chars.len() - 1] + 1;
-            if start_orig >= last_orig_emitted {
-                for &ch in &orig_chars[last_orig_emitted..start_orig] {
-                    out.push(ch);
-                }
-                out.push_str(with);
-                last_orig_emitted = end_orig;
-                matched_any = true;
-                fi += q_chars.len();
-                continue;
-            }
-        }
-        fi += 1;
-    }
-    if !matched_any {
-        return None;
-    }
-    for &ch in &orig_chars[last_orig_emitted..] {
-        out.push(ch);
-    }
-    Some(out)
+    gear_spreadsheet::safe_replace_text(text, query, with, options.to_match_options())
+        .ok()
+        .flatten()
 }
 
 /// Replace `query` in `text` without regard to case (legacy default).
@@ -340,7 +259,7 @@ impl SlideEditor {
             InputEvent::Change => {
                 this.last_find_query = input.read(cx).value().to_string();
                 if let Some(f) = this.sheet_state_mut().and_then(|s| s.find.as_mut()) {
-                    f.replace_preview_count = None;
+                    f.pending_replace_plan = None;
                 }
             }
             InputEvent::PressEnter { shift, .. } => {
@@ -361,6 +280,7 @@ impl SlideEditor {
             q.focus(window, cx);
             q.select_all(window, cx);
         });
+        let initial_selection = self.capture_current_selection_bounds();
         if let Some(s) = self.sheet_state_mut() {
             s.find = Some(FindPanel {
                 query,
@@ -373,9 +293,14 @@ impl SlideEditor {
                 by_columns: false,
                 comments: false,
                 within_selection: false,
+                accent_insensitive: false,
+                fixed_selection: initial_selection,
                 results: Vec::new(),
+                cached_key: None,
+                cached_matches: Vec::new(),
                 results_page: 0,
-                replace_preview_count: None,
+                pending_replace_plan: None,
+                next_plan_id: 1,
                 drag_offset: point(px(0.), px(0.)),
                 drag_start: None,
                 status_note: None,
@@ -416,6 +341,7 @@ impl SlideEditor {
             by_columns: p.by_columns,
             comments: p.comments,
             within_selection: p.within_selection,
+            accent_insensitive: p.accent_insensitive,
         };
         if forward { self.find_next_cell_with_options(&query, options, cx) } else { self.find_prev_cell_with_options(&query, options, cx) }
     }
@@ -435,16 +361,235 @@ impl SlideEditor {
         self.sheet_find_step(forward, cx);
     }
 
-    fn find_selection_bounds(&self, options: FindOptions) -> Option<(u32, u32, u32, u32)> {
-        if !options.within_selection || options.search_workbook {
-            return None;
-        }
+    fn capture_current_selection_bounds(&self) -> Option<(u32, u32, u32, u32)> {
         let (c1, r1) = self.current_cell()?;
         let (c2, r2) = self
             .sheet_state()
             .and_then(|s| s.cell_ends.get(&self.current_slide).copied())
             .unwrap_or((c1, r1));
         Some((r1.min(r2), r1.max(r2), c1.min(c2), c1.max(c2)))
+    }
+
+    fn find_selection_bounds(&self, options: FindOptions) -> Option<(u32, u32, u32, u32)> {
+        if !options.within_selection || options.search_workbook {
+            return None;
+        }
+        // Use the snapshotted `fixed_selection` captured at search start so jumping to a match
+        // NEVER collapses the search scope down to a single cell (GearSheet 1.2 §4)!
+        if let Some(fixed) = self
+            .sheet_state()
+            .and_then(|s| s.find.as_ref())
+            .and_then(|f| f.fixed_selection)
+        {
+            return Some(fixed);
+        }
+        self.capture_current_selection_bounds()
+    }
+
+    /// Authoritative revision token covering both `Document` undo state and `NativeWorkbookSession` edits.
+    fn current_search_revision(&self) -> String {
+        #[cfg(not(target_family = "wasm"))]
+        let (wb_id, native_rev) = self
+            .native_session
+            .as_ref()
+            .map_or((0u64, 0u64), |s| (s.workbook_id, s.edit_revision()));
+        #[cfg(target_family = "wasm")]
+        let (wb_id, native_rev) = (0u64, 0u64);
+        format!(
+            "u{}-r{}-n{}-w{}",
+            self.document.undo_len(),
+            u8::from(self.document.can_redo()),
+            native_rev,
+            wb_id
+        )
+    }
+
+    /// Runs the unified `GearSearchEngine` across authoritative storage:
+    /// - Native XLSX (`GearWorkbook`) / Native ODS (`OdfWorkbook`): flushes pending UI viewport edits first,
+    ///   then searches ALL sparse rows/columns & inactive sheets (NEVER limited to 512×64 viewport!).
+    /// - Legacy: searches full authoritative `Sheet` model with the same Vietnamese NFC/NBSP/wildcard matcher.
+    /// - Caches results by `(query, options, fixed_selection, revision)` so Next/Prev step in O(1).
+    pub(crate) fn run_unified_search(
+        &mut self,
+        query: &str,
+        options: FindOptions,
+    ) -> Result<Vec<FindMatch>, String> {
+        if query.trim().is_empty() {
+            return Ok(Vec::new());
+        }
+        #[cfg(not(target_family = "wasm"))]
+        if self.native_session.is_some() {
+            self.flush_current_native_viewport()?;
+        }
+
+        let sel_bounds = self.find_selection_bounds(options);
+        let revision = self.current_search_revision();
+        let cache_key = SearchCacheKey {
+            query: query.to_string(),
+            options,
+            fixed_selection: sel_bounds,
+            revision: revision.clone(),
+            active_slide: self.current_slide,
+        };
+        if let Some(cached) = self
+            .sheet_state()
+            .and_then(|s| s.find.as_ref())
+            .filter(|f| f.cached_key.as_ref() == Some(&cache_key))
+            .map(|f| f.cached_matches.clone())
+        {
+            return Ok(cached);
+        }
+
+        let mut matches: Vec<FindMatch> = Vec::new();
+        let sheets = self.find_target_sheets(options.search_workbook);
+
+        #[cfg(not(target_family = "wasm"))]
+        if let Some(session) = self.native_session.clone() {
+            let active_sheet_idx = self
+                .presentation()
+                .slide_index(self.current_slide)
+                .unwrap_or(0);
+            let req = gear_spreadsheet::SearchRequest {
+                workbook_id: format!("wb-{}", session.workbook_id),
+                sheet_index: active_sheet_idx,
+                sheet_id: sheets
+                    .first()
+                    .map(|(_, n)| n.clone())
+                    .unwrap_or_default(),
+                revision: revision.clone(),
+                search_id: 1,
+                query: query.to_string(),
+                scope: if options.search_workbook {
+                    gear_spreadsheet::SearchScope::Workbook
+                } else if sel_bounds.is_some() {
+                    gear_spreadsheet::SearchScope::Selection
+                } else {
+                    gear_spreadsheet::SearchScope::Sheet
+                },
+                fixed_range: sel_bounds,
+                look_in: if options.formulas {
+                    gear_spreadsheet::SearchLookIn::Formulas
+                } else {
+                    gear_spreadsheet::SearchLookIn::Values
+                },
+                match_case: options.match_case,
+                whole_cell: options.entire_cell,
+                wildcard: true,
+                direction: if options.by_columns {
+                    gear_spreadsheet::SearchDirection::Columns
+                } else {
+                    gear_spreadsheet::SearchDirection::Rows
+                },
+                accent_insensitive: options.accent_insensitive,
+                normalize_whitespace: true,
+            };
+            let res = crate::shell::native_sheet::search_native_session(&session, &req);
+            if let Some(err) = res.error {
+                return Err(err);
+            }
+            if !res.complete {
+                return Err("Tìm kiếm chưa hoàn tất toàn bộ bảng tính.".to_string());
+            }
+            let slides = &self.presentation().slides;
+            for m in res.matches {
+                let slide_id = slides
+                    .get(m.sheet_index)
+                    .map(|s| s.id)
+                    .unwrap_or(self.current_slide);
+                let cell_ref = ibis_doc_model::cell_name(m.column, m.row);
+                let reference = if options.search_workbook && !m.sheet_name.is_empty() {
+                    format!("{}!{cell_ref}", ibis_calc::formula::quote_sheet(&m.sheet_name))
+                } else {
+                    cell_ref
+                };
+                matches.push(FindMatch {
+                    slide: slide_id,
+                    row: m.row,
+                    column: m.column,
+                    reference,
+                    text: m.display_text,
+                    formula: m.formula,
+                });
+            }
+            // Merge comments matches if requested
+            if options.comments {
+                let mut existing: std::collections::HashSet<(ibis_doc_model::SlideId, u32, u32)> =
+                    matches.iter().map(|m| (m.slide, m.row, m.column)).collect();
+                for (slide_id, sheet_name) in &sheets {
+                    let Some(slide) = self.presentation().slide(*slide_id) else { continue };
+                    let Some(sheet) = ibis_doc_model::sheet_calc::sheet_of_slide(slide) else { continue };
+                    for note in &sheet.comments {
+                        if let Some((r1, r2, c1, c2)) = sel_bounds
+                            && (note.row < r1 || note.row > r2 || note.column < c1 || note.column > c2)
+                        {
+                            continue;
+                        }
+                        if is_match(&note.text, query, options)
+                            && existing.insert((*slide_id, note.row, note.column))
+                        {
+                            let cell_ref = ibis_doc_model::cell_name(note.column, note.row);
+                            let reference = if options.search_workbook && !sheet_name.is_empty() {
+                                format!("{}!{cell_ref}", ibis_calc::formula::quote_sheet(sheet_name))
+                            } else {
+                                cell_ref
+                            };
+                            matches.push(FindMatch {
+                                slide: *slide_id,
+                                row: note.row,
+                                column: note.column,
+                                reference,
+                                text: note.text.clone(),
+                                formula: None,
+                            });
+                        }
+                    }
+                }
+            }
+            if let Some(f) = self.sheet_state_mut().and_then(|s| s.find.as_mut()) {
+                f.cached_key = Some(cache_key);
+                f.cached_matches = matches.clone();
+            }
+            return Ok(matches);
+        }
+
+        // Legacy authoritative Sheet model path (uses exact same Vietnamese matcher!)
+        let pos_key = |r: u32, c: u32| if options.by_columns { (c, r) } else { (r, c) };
+        for (slide_id, sheet_name) in &sheets {
+            let Some(slide) = self.presentation().slide(*slide_id) else { continue };
+            let Some(sheet) = ibis_doc_model::sheet_calc::sheet_of_slide(slide) else { continue };
+            let mut sheet_matches = Vec::new();
+            for (r, c) in sheet_candidate_coords(sheet, options.comments) {
+                if let Some((r1, r2, c1, c2)) = sel_bounds
+                    && (r < r1 || r > r2 || c < c1 || c > c2)
+                {
+                    continue;
+                }
+                if let Some((text, formula)) = match_cell_in_sheet(sheet, r, c, query, options) {
+                    let cell_ref = ibis_doc_model::cell_name(c, r);
+                    let reference = if options.search_workbook && !sheet_name.is_empty() {
+                        format!("{}!{cell_ref}", ibis_calc::formula::quote_sheet(sheet_name))
+                    } else {
+                        cell_ref
+                    };
+                    sheet_matches.push(FindMatch {
+                        slide: *slide_id,
+                        row: r,
+                        column: c,
+                        reference,
+                        text,
+                        formula,
+                    });
+                }
+            }
+            sheet_matches.sort_by_key(|m| pos_key(m.row, m.column));
+            matches.extend(sheet_matches);
+        }
+
+        if let Some(f) = self.sheet_state_mut().and_then(|s| s.find.as_mut()) {
+            f.cached_key = Some(cache_key);
+            f.cached_matches = matches.clone();
+        }
+        Ok(matches)
     }
 
     fn find_target_sheets(&self, search_workbook: bool) -> Vec<(ibis_doc_model::SlideId, String)> {
@@ -485,62 +630,58 @@ impl SlideEditor {
         cx: &mut Context<Self>,
     ) -> bool {
         self.commit_cell_edit(cx);
-        if query.is_empty() {
+        if query.trim().is_empty() {
             return false;
         }
-        let sheets = self.find_target_sheets(options.search_workbook);
-        if sheets.is_empty() {
-            return false;
-        }
-        let pos_key = |r: u32, c: u32| if options.by_columns { (c, r) } else { (r, c) };
-        let cur_slide = self.current_slide;
-        let cur_sheet_idx = sheets.iter().position(|(id, _)| *id == cur_slide).unwrap_or(0);
-        let (cur_col, cur_row) = self.current_cell().unwrap_or((0, 0));
-        let cur_key = (cur_sheet_idx, pos_key(cur_row, cur_col));
-
-        let sel_bounds = self.find_selection_bounds(options);
-        let mut hits: Vec<((usize, (u32, u32)), ibis_doc_model::SlideId, u32, u32)> = Vec::new();
-        for (sheet_idx, (slide_id, _)) in sheets.iter().enumerate() {
-            let Some(slide) = self.presentation().slide(*slide_id) else { continue };
-            let Some(sheet) = ibis_doc_model::sheet_calc::sheet_of_slide(slide) else { continue };
-            for (r, c) in sheet_candidate_coords(sheet, options.comments) {
-                if let Some((r1, r2, c1, c2)) = sel_bounds
-                    && (r < r1 || r > r2 || c < c1 || c > c2)
-                {
-                    continue;
+        let matches = match self.run_unified_search(query, options) {
+            Ok(m) => m,
+            Err(err) => {
+                // NEVER falsely report "Không tìm thấy" when the search backend errored!
+                self.status = Some(format!("Lỗi tìm kiếm: {err}").into());
+                if let Some(f) = self.sheet_state_mut().and_then(|s| s.find.as_mut()) {
+                    f.status_note = Some(format!("Lỗi tìm kiếm: {err}"));
                 }
-                if match_cell_in_sheet(sheet, r, c, query, options).is_some() {
-                    hits.push(((sheet_idx, pos_key(r, c)), *slide_id, r, c));
-                }
+                cx.notify();
+                return false;
             }
+        };
+        if matches.is_empty() {
+            self.status = Some(crate::shell::i18n::format("_xlsx.cannot-find-query", &[("query", &query)]).into());
+            cx.notify();
+            return false;
         }
-        hits.sort_by_key(|h| h.0);
+
+        let sheets = self.find_target_sheets(options.search_workbook);
+        let pos_key = |r: u32, c: u32| if options.by_columns { (c, r) } else { (r, c) };
+        let sheet_order = |slide: ibis_doc_model::SlideId| {
+            sheets.iter().position(|(id, _)| *id == slide).unwrap_or(0)
+        };
+        let cur_slide = self.current_slide;
+        let (cur_col, cur_row) = self.current_cell().unwrap_or((0, 0));
+        let cur_key = (sheet_order(cur_slide), pos_key(cur_row, cur_col));
 
         let chosen = if forward {
-            hits.iter()
-                .find(|(k, _, _, _)| *k > cur_key)
-                .or_else(|| hits.first())
-                .copied()
+            matches
+                .iter()
+                .find(|m| (sheet_order(m.slide), pos_key(m.row, m.column)) > cur_key)
+                .or_else(|| matches.first())
+                .cloned()
         } else {
-            hits.iter()
+            matches
+                .iter()
                 .rev()
-                .find(|(k, _, _, _)| *k < cur_key)
-                .or_else(|| hits.last())
-                .copied()
+                .find(|m| (sheet_order(m.slide), pos_key(m.row, m.column)) < cur_key)
+                .or_else(|| matches.last())
+                .cloned()
         };
 
-        match chosen {
-            Some((_, slide, row, column)) => {
-                self.jump_to_sheet_cell(slide, row, column, cx);
-                self.status = None;
-                cx.notify();
-                true
-            }
-            None => {
-                self.status = Some(crate::shell::i18n::format("_xlsx.cannot-find-query", &[("query", &query)]).into());
-                cx.notify();
-                false
-            }
+        if let Some(m) = chosen {
+            self.jump_to_sheet_cell(m.slide, m.row, m.column, cx);
+            self.status = None;
+            cx.notify();
+            true
+        } else {
+            false
         }
     }
 
@@ -562,47 +703,25 @@ impl SlideEditor {
     /// Find all cells matching `query` under `options`, updating results list and selecting first match.
     pub(crate) fn find_all_cells(&mut self, query: &str, options: FindOptions, cx: &mut Context<Self>) -> Vec<FindMatch> {
         self.commit_cell_edit(cx);
-        if query.is_empty() {
+        if query.trim().is_empty() {
             if let Some(p) = self.sheet_state_mut().and_then(|s| s.find.as_mut()) {
                 p.results.clear();
+                p.results_page = 0;
             }
             cx.notify();
             return Vec::new();
         }
-        let sheets = self.find_target_sheets(options.search_workbook);
-        let sel_bounds = self.find_selection_bounds(options);
-        let pos_key = |r: u32, c: u32| if options.by_columns { (c, r) } else { (r, c) };
-        let mut matches = Vec::new();
-        for (slide_id, sheet_name) in &sheets {
-            let Some(slide) = self.presentation().slide(*slide_id) else { continue };
-            let Some(sheet) = ibis_doc_model::sheet_calc::sheet_of_slide(slide) else { continue };
-            let mut sheet_matches = Vec::new();
-            for (r, c) in sheet_candidate_coords(sheet, options.comments) {
-                if let Some((r1, r2, c1, c2)) = sel_bounds
-                    && (r < r1 || r > r2 || c < c1 || c > c2)
-                {
-                    continue;
+        let matches = match self.run_unified_search(query, options) {
+            Ok(m) => m,
+            Err(err) => {
+                self.status = Some(format!("Lỗi tìm kiếm: {err}").into());
+                if let Some(p) = self.sheet_state_mut().and_then(|s| s.find.as_mut()) {
+                    p.status_note = Some(format!("Lỗi tìm kiếm: {err}"));
                 }
-                if let Some((text, formula)) = match_cell_in_sheet(sheet, r, c, query, options) {
-                    let cell_ref = ibis_doc_model::cell_name(c, r);
-                    let reference = if options.search_workbook && !sheet_name.is_empty() {
-                        format!("{}!{cell_ref}", ibis_calc::formula::quote_sheet(sheet_name))
-                    } else {
-                        cell_ref
-                    };
-                    sheet_matches.push(FindMatch {
-                        slide: *slide_id,
-                        row: r,
-                        column: c,
-                        reference,
-                        text,
-                        formula,
-                    });
-                }
+                cx.notify();
+                return Vec::new();
             }
-            sheet_matches.sort_by_key(|m| pos_key(m.row, m.column));
-            matches.extend(sheet_matches);
-        }
+        };
 
         if matches.is_empty() {
             self.status = Some(crate::shell::i18n::format("_xlsx.cannot-find-query", &[("query", &query)]).into());
@@ -661,124 +780,201 @@ impl SlideEditor {
         self.replace_one_with_options(query, with, FindOptions { formulas, ..Default::default() }, cx);
     }
 
-    /// Pre-count how many cells/comments would be replaced by Replace All without mutating the workbook.
-    pub(crate) fn preview_replace_all_count(&self, query: &str, with: &str, options: FindOptions) -> usize {
-        if query.is_empty() {
-            return 0;
-        }
-        let sheets = self.find_target_sheets(options.search_workbook);
-        let sel_bounds = self.find_selection_bounds(options);
-        let mut count = 0usize;
-        for (slide, _) in sheets {
-            let Some(sl) = self.presentation().slide(slide) else { continue };
-            let Some(sheet) = ibis_doc_model::sheet_calc::sheet_of_slide(sl) else { continue };
-            for c in sheet.cells.iter() {
-                if let Some((r1, r2, c1, c2)) = sel_bounds
-                    && (c.row < r1 || c.row > r2 || c.column < c1 || c.column > c2)
+    /// Builds an exact, revision-locked `PendingReplacePlan` (GearSheet 1.2 §5):
+    /// - Uses the exact same `GearSearchEngine` as Find (covering off-viewport cells & inactive sheets).
+    /// - Validates replace safety via `safe_replace_text` (rejects ambiguous partial wildcard / accent-insensitive replace).
+    /// - Skips protected sheets and hidden formulas.
+    pub(crate) fn build_replace_all_plan(
+        &mut self,
+        query: &str,
+        with: &str,
+        options: FindOptions,
+        cx: &mut Context<Self>,
+    ) -> Result<PendingReplacePlan, String> {
+        self.commit_cell_edit(cx);
+        let match_opts = options.to_match_options();
+        // Pre-validate replace safety on query/options (e.g. partial wildcard or accent-insensitive rejected immediately!)
+        let _ = gear_spreadsheet::safe_replace_text("__probe__", query, with, match_opts)?;
+        let matches = self.run_unified_search(query, options)?;
+        let revision = self.current_search_revision();
+        let mut edits = Vec::new();
+
+        for m in matches {
+            let sheet_idx = self.presentation().slide_index(m.slide).unwrap_or(0);
+            if let Some(sl) = self.presentation().slide(m.slide)
+                && let Some(sheet) = ibis_doc_model::sheet_calc::sheet_of_slide(sl)
+            {
+                if sheet.protection.is_some() {
+                    continue;
+                }
+                if let Some(c) = sheet.cell(m.row, m.column)
+                    && sheet.formula_is_hidden(c)
                 {
                     continue;
                 }
-                if replacement_in_sheet(sheet, c.row, c.column, query, with, options).is_some() {
-                    count += 1;
-                }
             }
-            if options.comments {
-                for note in &sheet.comments {
-                    if let Some((r1, r2, c1, c2)) = sel_bounds
-                        && (note.row < r1 || note.row > r2 || note.column < c1 || note.column > c2)
-                    {
-                        continue;
-                    }
-                    if replace_text_with_options(&note.text, query, with, options).is_some() {
-                        count += 1;
-                    }
+            let is_formula = m.formula.is_some() && options.formulas;
+            if m.formula.is_some() && !options.formulas {
+                continue;
+            }
+            let target_str = if is_formula {
+                m.formula.as_deref().unwrap_or(&m.text)
+            } else {
+                &m.text
+            };
+            if let Some(after) = gear_spreadsheet::safe_replace_text(target_str, query, with, match_opts)? {
+                if after != target_str {
+                    edits.push(PlannedCellReplacement {
+                        slide: m.slide,
+                        sheet_index: sheet_idx,
+                        row: m.row,
+                        column: m.column,
+                        after,
+                        is_formula,
+                        is_comment: false,
+                    });
                 }
             }
         }
-        count
+
+        let plan_id = self
+            .sheet_state_mut()
+            .and_then(|s| s.find.as_mut())
+            .map(|f| {
+                f.next_plan_id += 1;
+                f.next_plan_id
+            })
+            .unwrap_or(1);
+
+        Ok(PendingReplacePlan {
+            plan_id,
+            revision,
+            query: query.to_string(),
+            replacement: with.to_string(),
+            options,
+            sheet_slide: self.current_slide,
+            edits,
+        })
+    }
+
+    /// Commits a previously previewed `PendingReplacePlan` ONLY if workbook revision, active sheet,
+    /// query, replacement, and options still match (GearSheet 1.2 §5). Never re-scans with new data!
+    pub(crate) fn apply_pending_replace_plan(
+        &mut self,
+        plan: PendingReplacePlan,
+        cur_query: &str,
+        cur_replacement: &str,
+        cur_options: FindOptions,
+        cx: &mut Context<Self>,
+    ) -> Result<usize, String> {
+        self.commit_cell_edit(cx);
+        let live_rev = self.current_search_revision();
+        if live_rev != plan.revision {
+            return Err("Dữ liệu bảng tính đã thay đổi sau khi xem trước. Đã hủy kế hoạch thay thế — vui lòng xem trước lại.".to_string());
+        }
+        if self.current_slide != plan.sheet_slide {
+            return Err("Sheet đang mở đã thay đổi sau khi xem trước. Đã hủy kế hoạch thay thế.".to_string());
+        }
+        if cur_query != plan.query || cur_replacement != plan.replacement || cur_options != plan.options {
+            return Err("Từ khóa hoặc tùy chọn tìm kiếm đã thay đổi sau khi xem trước. Đã hủy kế hoạch thay thế.".to_string());
+        }
+        if plan.edits.is_empty() {
+            return Ok(0);
+        }
+
+        // Group Presentation edits by slide for 1 atomic Undo transaction, AND patch NativeWorkbookSession!
+        let mut by_slide: std::collections::BTreeMap<ibis_doc_model::SlideId, Vec<CellEdit>> =
+            std::collections::BTreeMap::new();
+        for e in &plan.edits {
+            if e.is_comment {
+                continue;
+            }
+            let input = if e.is_formula {
+                CellInput::Formula(e.after.strip_prefix('=').unwrap_or(&e.after).to_string())
+            } else {
+                CellInput::Value(CellValue::Text(e.after.clone()))
+            };
+            // Only push to Presentation if that cell is in the projected viewport (or legacy workbook)
+            #[cfg(not(target_family = "wasm"))]
+            let in_viewport = self.native_session.as_ref().map_or(true, |sess| {
+                sess.projected_window(e.sheet_index)
+                    .is_some_and(|(r0, r1, c0, c1)| e.row >= r0 && e.row <= r1 && e.column >= c0 && e.column <= c1)
+            });
+            #[cfg(target_family = "wasm")]
+            let in_viewport = true;
+
+            if in_viewport {
+                by_slide.entry(e.slide).or_default().push(CellEdit {
+                    row: e.row,
+                    column: e.column,
+                    input,
+                });
+            }
+        }
+
+        let commands: Vec<Command> = by_slide
+            .into_iter()
+            .map(|(slide, edits)| Command::Sheet(SheetCommand::SetCells { sheet: slide, edits }))
+            .collect();
+        if !commands.is_empty() {
+            self.document
+                .execute(commands)
+                .map_err(|err| format!("Không thể thay thế: {err}"))?;
+        }
+
+        // Persist EVERY approved edit (including off-viewport A700/A50000/BM100 & inactive Sheet2!) to NativeWorkbookSession!
+        #[cfg(not(target_family = "wasm"))]
+        if let Some(session) = self.native_session.clone() {
+            for e in &plan.edits {
+                if !e.is_comment {
+                    crate::shell::native_sheet::apply_native_cell_text_patch(
+                        &session,
+                        e.sheet_index,
+                        e.row,
+                        e.column,
+                        e.after.clone(),
+                        e.is_formula,
+                    )?;
+                }
+            }
+        }
+
+        let committed = plan.edits.len();
+        self.status = Some(crate::shell::i18n::format("_xlsx.replaced-n-occurrence-s", &[("n", &committed)]).into());
+        if let Some(p) = self.sheet_state_mut().and_then(|s| s.find.as_mut()) {
+            p.results.clear();
+            p.cached_key = None;
+            p.cached_matches.clear();
+            p.results_page = 0;
+            p.pending_replace_plan = None;
+        }
+        cx.notify();
+        Ok(committed)
     }
 
     /// Replace in every matching cell of the sheet (or workbook when `options.search_workbook` is set) in one atomic step.
-    /// Reports ONLY the actual committed count (`0` if `document.execute` fails or sheet is protected).
     pub(crate) fn replace_all_cells_with_options(&mut self, query: &str, with: &str, options: FindOptions, cx: &mut Context<Self>) -> usize {
-        self.commit_cell_edit(cx);
-        let sheets = self.find_target_sheets(options.search_workbook);
-        let sel_bounds = self.find_selection_bounds(options);
-        let mut commands = Vec::new();
-        let mut planned_replaced = 0usize;
-
-        for (slide, _) in sheets {
-            let Some(sl) = self.presentation().slide(slide) else { continue };
-            let Some(sheet) = ibis_doc_model::sheet_calc::sheet_of_slide(sl) else { continue };
-            let positions: Vec<(u32, u32)> = sheet
-                .cells
-                .iter()
-                .filter(|c| {
-                    sel_bounds.map_or(true, |(r1, r2, c1, c2)| {
-                        c.row >= r1 && c.row <= r2 && c.column >= c1 && c.column <= c2
-                    })
-                })
-                .map(|c| (c.row, c.column))
-                .collect();
-            let edits: Vec<CellEdit> = positions
-                .into_iter()
-                .filter_map(|(r, c)| replacement_in_sheet(sheet, r, c, query, with, options))
-                .collect();
-            if !edits.is_empty() {
-                planned_replaced += edits.len();
-                commands.push(Command::Sheet(SheetCommand::SetCells { sheet: slide, edits }));
-            }
-            if options.comments {
-                let notes = sheet.comments.clone();
-                for note in notes {
-                    if let Some((r1, r2, c1, c2)) = sel_bounds
-                        && (note.row < r1 || note.row > r2 || note.column < c1 || note.column > c2)
-                    {
-                        continue;
-                    }
-                    if let Some(new_text) = replace_text_with_options(&note.text, query, with, options) {
-                        planned_replaced += 1;
-                        commands.push(Command::Sheet(SheetCommand::SetComment {
-                            sheet: slide,
-                            row: note.row,
-                            column: note.column,
-                            comment: Some(ibis_doc_model::SheetComment {
-                                text: new_text,
-                                runs: Vec::new(),
-                                ..note
-                            }),
-                        }));
-                    }
-                }
-            }
-        }
-
-        let committed_replaced = if commands.is_empty() {
-            0
-        } else {
-            match self.document.execute(commands) {
-                Ok(_) => planned_replaced,
+        match self.build_replace_all_plan(query, with, options, cx) {
+            Ok(plan) => match self.apply_pending_replace_plan(plan, query, with, options, cx) {
+                Ok(n) => n,
                 Err(err) => {
-                    log::warn!("replace all rejected: {err}");
-                    self.status = Some(format!("Không thể thay thế: {err}").into());
+                    self.status = Some(err.clone().into());
                     if let Some(p) = self.sheet_state_mut().and_then(|s| s.find.as_mut()) {
-                        p.replace_preview_count = None;
-                        p.status_note = Some(format!("Không thể thay thế: {err}"));
+                        p.status_note = Some(err);
                     }
                     cx.notify();
-                    return 0;
+                    0
                 }
+            },
+            Err(err) => {
+                self.status = Some(err.clone().into());
+                if let Some(p) = self.sheet_state_mut().and_then(|s| s.find.as_mut()) {
+                    p.status_note = Some(err);
+                }
+                cx.notify();
+                0
             }
-        };
-        self.status = Some(crate::shell::i18n::format("_xlsx.replaced-n-occurrence-s", &[("n", &committed_replaced)]).into());
-        // Also refresh find all results if panel is open
-        if let Some(p) = self.sheet_state_mut().and_then(|s| s.find.as_mut()) {
-            p.results.clear();
-            p.results_page = 0;
-            p.replace_preview_count = None;
         }
-        cx.notify();
-        committed_replaced
     }
 
     /// Legacy replace_all_cells.
@@ -786,8 +982,13 @@ impl SlideEditor {
         self.replace_all_cells_with_options(query, with, FindOptions { formulas, ..Default::default() }, cx)
     }
 
-    /// Jump to a specific sheet and cell in the workbook.
+    /// Jump to a specific sheet and cell in the workbook — activates inactive sheets & materializes
+    /// the bounded native viewport around `(row, column)` while preserving all pending edits (GearSheet 1.2 §4).
     pub(crate) fn jump_to_sheet_cell(&mut self, slide: ibis_doc_model::SlideId, row: u32, column: u32, cx: &mut Context<Self>) {
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.ensure_native_viewport_for_cell(slide, row, column, cx);
+        }
         self.set_current_slide(slide);
         self.selection = None;
         let s = self.wb_mut();
@@ -829,6 +1030,7 @@ impl SlideEditor {
                 by_columns: p.by_columns,
                 comments: p.comments,
                 within_selection: p.within_selection,
+                accent_insensitive: p.accent_insensitive,
             });
             (q, r, opts)
         };
@@ -983,9 +1185,10 @@ impl SlideEditor {
         let by_columns = p.by_columns;
         let comments = p.comments;
         let within_selection = p.within_selection;
+        let accent_insensitive = p.accent_insensitive;
         let results = p.results.clone();
         let results_page = p.results_page;
-        let replace_preview_count = p.replace_preview_count;
+        let replace_preview_count = p.pending_replace_plan.as_ref().map(|pl| pl.edits.len());
         let drag_offset = p.drag_offset;
         let status_note = p.status_note.clone();
 
@@ -1021,6 +1224,7 @@ impl SlideEditor {
                 by_columns: p.by_columns,
                 comments: p.comments,
                 within_selection: p.within_selection,
+                accent_insensitive: p.accent_insensitive,
             });
             (q, r, opts)
         };
@@ -1146,14 +1350,27 @@ impl SlideEditor {
                     .child(crate::shell::chrome::checkbox_button("ov-find-comments", "Ghi chú", comments, false, cx.listener(move |this, _, _, cx| {
                         if let Some(p) = this.sheet_state_mut().and_then(|s| s.find.as_mut()) {
                             p.comments = !comments;
-                            p.replace_preview_count = None;
+                            p.pending_replace_plan = None;
                         }
                         cx.notify();
                     })))
                     .child(crate::shell::chrome::checkbox_button("ov-find-sel", "Trong vùng chọn", within_selection, false, cx.listener(move |this, _, _, cx| {
+                        let snap = if !within_selection {
+                            this.capture_current_selection_bounds()
+                        } else {
+                            None
+                        };
                         if let Some(p) = this.sheet_state_mut().and_then(|s| s.find.as_mut()) {
                             p.within_selection = !within_selection;
-                            p.replace_preview_count = None;
+                            p.fixed_selection = snap;
+                            p.pending_replace_plan = None;
+                        }
+                        cx.notify();
+                    })))
+                    .child(crate::shell::chrome::checkbox_button("ov-find-accent", "Bỏ qua dấu", accent_insensitive, false, cx.listener(move |this, _, _, cx| {
+                        if let Some(p) = this.sheet_state_mut().and_then(|s| s.find.as_mut()) {
+                            p.accent_insensitive = !accent_insensitive;
+                            p.pending_replace_plan = None;
                         }
                         cx.notify();
                     }))),
@@ -1203,32 +1420,45 @@ impl SlideEditor {
                             "Thay tất cả".to_string()
                         }).on_click(cx.listener(move |this, _, _, cx| {
                             let (q, r, opts) = get_values(this, cx);
-                            let already_previewed = this
-                                .sheet_state()
-                                .and_then(|s| s.find.as_ref())
-                                .and_then(|f| f.replace_preview_count);
-                            if already_previewed.is_none() {
-                                let planned = this.preview_replace_all_count(&q, &r, opts);
-                                if let Some(f) = this.sheet_state_mut().and_then(|s| s.find.as_mut()) {
-                                    if planned == 0 {
-                                        f.status_note = Some("Không có ô nào khớp để thay thế · GearEngine".into());
-                                    } else {
-                                        f.replace_preview_count = Some(planned);
-                                        f.status_note = Some(format!(
-                                            "Xem trước: sẽ thay thế {planned} ô (1 bước Ctrl+Z). Bấm lại để xác nhận."
-                                        ));
+                            let pending = this
+                                .sheet_state_mut()
+                                .and_then(|s| s.find.as_mut())
+                                .and_then(|f| f.pending_replace_plan.take());
+                            if let Some(plan) = pending {
+                                match this.apply_pending_replace_plan(plan, &q, &r, opts, cx) {
+                                    Ok(replaced) => {
+                                        if let Some(f) = this.sheet_state_mut().and_then(|s| s.find.as_mut()) {
+                                            f.status_note = Some(format!("Đã thay thế thực tế {replaced} ô · GearEngine · 0 token"));
+                                        }
+                                    }
+                                    Err(err) => {
+                                        if let Some(f) = this.sheet_state_mut().and_then(|s| s.find.as_mut()) {
+                                            f.status_note = Some(err);
+                                        }
                                     }
                                 }
                                 cx.notify();
                                 return;
                             }
-                            let replaced = this.replace_all_cells_with_options(&q, &r, opts, cx);
-                            if let Some(f) = this.sheet_state_mut().and_then(|s| s.find.as_mut()) {
-                                f.replace_preview_count = None;
-                                if replaced > 0 {
-                                    f.status_note = Some(format!("Đã thay thế thực tế {replaced} ô · GearEngine · 0 token"));
-                                } else if f.status_note.is_none() {
-                                    f.status_note = Some("0 ô được thay thế · GearEngine".into());
+                            match this.build_replace_all_plan(&q, &r, opts, cx) {
+                                Ok(plan) => {
+                                    let planned = plan.edits.len();
+                                    if let Some(f) = this.sheet_state_mut().and_then(|s| s.find.as_mut()) {
+                                        if planned == 0 {
+                                            f.status_note = Some("Không có ô nào khớp để thay thế · GearEngine".into());
+                                        } else {
+                                            f.status_note = Some(format!(
+                                                "Xem trước (Plan #{}): sẽ thay thế {planned} ô (1 bước Ctrl+Z). Bấm lại để xác nhận.",
+                                                plan.plan_id
+                                            ));
+                                            f.pending_replace_plan = Some(plan);
+                                        }
+                                    }
+                                }
+                                Err(err) => {
+                                    if let Some(f) = this.sheet_state_mut().and_then(|s| s.find.as_mut()) {
+                                        f.status_note = Some(err);
+                                    }
                                 }
                             }
                             cx.notify();

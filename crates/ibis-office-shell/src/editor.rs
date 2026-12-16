@@ -3124,6 +3124,95 @@ impl SlideEditor {
         }
     }
 
+    /// Flushes any pending UI edits in the currently projected native viewport into `NativeWorkbookSession`
+    /// so sparse search (`Ctrl+F` / `Find All` / `Replace`) sees unsaved edits immediately and viewport
+    /// jumps NEVER drop unsaved modifications (GearSheet 1.2 §2 & §4).
+    #[cfg(not(target_family = "wasm"))]
+    pub fn flush_current_native_viewport(&mut self) -> Result<(), String> {
+        let Some(session) = self.native_session.clone() else {
+            return Ok(());
+        };
+        let Some(sheet_idx) = self.presentation().slide_index(self.current_slide) else {
+            return Ok(());
+        };
+        if let Some(slide) = self.document.presentation().slide(self.current_slide)
+            && let Some(cur_sheet) = slide.shapes.iter().find_map(|sh| {
+                if let ibis_doc_model::ShapeKind::Sheet(s) = &sh.kind {
+                    Some(s)
+                } else {
+                    None
+                }
+            })
+        {
+            crate::native_sheet::flush_viewport_edits_into_native_session(&session, sheet_idx, cur_sheet)?;
+        }
+        Ok(())
+    }
+
+    /// Materializes the bounded `512 × 64` native viewport window containing `(target_row, target_col)`
+    /// on `target_slide` (even for inactive sheets like `Sheet2` or distant cells like `A700`, `A50000`, `BM100`)
+    /// after flushing outgoing edits first so ZERO unsaved edits are lost (GearSheet 1.2 §4).
+    #[cfg(not(target_family = "wasm"))]
+    pub fn ensure_native_viewport_for_cell(
+        &mut self,
+        target_slide: ibis_doc_model::SlideId,
+        target_row: u32,
+        target_col: u32,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(session) = self.native_session.clone() else {
+            return false;
+        };
+        let Some(target_sheet_idx) = self.presentation().slide_index(target_slide) else {
+            return false;
+        };
+        // Flush any unsaved edits from the current sheet before jumping/re-projecting.
+        if let Err(err) = self.flush_current_native_viewport() {
+            self.set_status(format!("Không thể lưu tạm chỉnh sửa trước khi chuyển vùng: {err}"), cx);
+            return false;
+        }
+        let already_in_window = session
+            .projected_window(target_sheet_idx)
+            .is_some_and(|(r0, r1, c0, c1)| {
+                target_row >= r0 && target_row <= r1 && target_col >= c0 && target_col <= c1
+            });
+        if already_in_window {
+            return false;
+        }
+        let max_pop_row = session.max_populated_row(target_sheet_idx).max(target_row);
+        let max_pop_col = session.max_populated_col(target_sheet_idx).max(target_col);
+        let win_rows = crate::native_sheet::NATIVE_VIEWPORT_WINDOW_ROWS;
+        let win_cols = crate::native_sheet::NATIVE_VIEWPORT_WINDOW_COLS;
+        let r0 = target_row.saturating_sub(win_rows / 4);
+        let r1 = r0.saturating_add(win_rows - 1).min(max_pop_row.max(target_row));
+        let c0 = target_col.saturating_sub(win_cols / 4);
+        let c1 = c0.saturating_add(win_cols - 1).min(max_pop_col.max(target_col));
+
+        match crate::native_sheet::refresh_native_viewport_window(&session, target_sheet_idx, r0, r1, c0, c1) {
+            Ok(Some((new_sheet, applied_win))) => {
+                if let Some(slide) = self.document.presentation_mut().slide_mut(target_slide) {
+                    crate::native_sheet::apply_materialized_sheet_to_slide(new_sheet, slide);
+                    session.record_projected_window(
+                        target_sheet_idx,
+                        applied_win.0,
+                        applied_win.1,
+                        applied_win.2,
+                        applied_win.3,
+                    );
+                    session.mark_sheet_projected(target_sheet_idx, session.edit_revision());
+                    cx.notify();
+                    return true;
+                }
+                false
+            }
+            Ok(None) => false,
+            Err(err) => {
+                self.set_status(format!("Không thể nạp vùng dữ liệu ô đích: {err}"), cx);
+                false
+            }
+        }
+    }
+
     /// The message box button the keyboard is on (0 is the first button).
     pub fn message_box_focus(&self) -> usize { self.msgbox.focus() }
     pub fn close_save_confirm_dialog(&mut self, cx: &mut Context<Self>) {

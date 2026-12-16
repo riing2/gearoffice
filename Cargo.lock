@@ -4557,6 +4557,7 @@ dependencies = [
  "gear-ai-spreadsheet",
  "gear-ai-transport",
  "gear-ai-writer",
+ "gear-spreadsheet",
  "ibis-calc",
  "ibis-doc-model",
  "ibis-formats",
@@ -4931,6 +4932,7 @@ version = "0.8.0"
 name = "ibis-office-xlsx"
 version = "0.8.0"
 dependencies = [
+ "gear-spreadsheet",
  "gpui-kit",
  "ibis-calc",
  "ibis-doc-model",

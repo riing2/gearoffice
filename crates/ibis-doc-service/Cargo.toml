@@ -12,6 +12,7 @@ gear-ai-transport.workspace = true
 gear-ai-writer.workspace = true
 gear-ai-spreadsheet.workspace = true
 gear-ai-router.workspace = true
+gear-spreadsheet.workspace = true
 ibis-doc-model.workspace = true
 ibis-formats.workspace = true
 ibis-odf.workspace = true

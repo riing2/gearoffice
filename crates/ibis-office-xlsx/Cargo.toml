@@ -11,6 +11,7 @@ ibis-calc.workspace = true
 ibis-office-base.workspace = true
 ibis-office-render.workspace = true
 ibis-office-shell.workspace = true
+gear-spreadsheet.workspace = true
 # `#[editor_ext]`: the methods this crate writes for the editor become extension traits (tasks/doc/crate-split-plan.md, 10).
 ibis-office-macros.workspace = true
 ibis-doc-model.workspace = true

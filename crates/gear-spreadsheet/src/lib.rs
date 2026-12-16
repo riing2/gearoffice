@@ -19,6 +19,7 @@ pub mod numfmt;
 pub mod patch;
 pub mod pivot;
 pub mod runtime;
+pub mod search;
 pub mod storage;
 pub mod styles;
 pub mod theme;
@@ -46,6 +47,11 @@ pub use native_grid::{GridSelection, NativeSpreadsheetGridState, VisibleGridRang
 pub use pivot::{PivotAggregation, PivotResultGrid, PivotResultRow, PivotTableSpec, compute_pivot_table};
 pub use patch::{PatchStats, format_a1_ref, parse_a1_ref, patch_worksheet_xml_streaming};
 pub use runtime::{NativeWorkbookRuntime, RuntimeSheetMeta, ViewportSlice, WorkbookFormatKind};
+pub use search::{
+    MatchOptions, SearchDirection, SearchLookIn, SearchMatch, SearchMatchKind, SearchRequest,
+    SearchResult, SearchScope, has_excel_wildcard, is_text_match, match_text_span,
+    normalize_nfc_with_spans, safe_replace_text,
+};
 pub use storage::{IndexedCellStore, OverlayCell, RowChunk};
 pub use styles::{
     AlignmentSpec, BorderSideSpec, BorderSpec, CellXf, ColorRef, FillSpec, FontSpec,

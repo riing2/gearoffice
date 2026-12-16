@@ -517,6 +517,14 @@ pub fn route_spreadsheet_command(
                 open_native_dialog: NativeSheetDialog::Replace,
             };
         };
+        let Some((query_val, repl_val)) = extract_replace_pair(prompt) else {
+            return SheetRouteDecision::NativeNeedsInput {
+                skill_id: "spreadsheet.replace".into(),
+                missing_fields: vec!["query".into(), "replacement".into()],
+                prompt_vi: "Vui lòng nêu rõ chuỗi cần tìm và chuỗi thay thế (ví dụ: Thay thế \"An\" thành \"Bình\" trong A1:D100) hoặc nhấn Ctrl+H.".into(),
+                open_native_dialog: NativeSheetDialog::Replace,
+            };
+        };
         let cmd = NativeSheetCommand {
             skill_id: "spreadsheet.replace".into(),
             handler_id: "spreadsheet.replace".into(),
@@ -526,12 +534,18 @@ pub fn route_spreadsheet_command(
             read_only: false,
             args: serde_json::json!({
                 "range": range,
-                "raw_instruction": prompt
+                "query": query_val,
+                "replacement": repl_val,
+                "match_case": norm.contains("phan biet hoa thuong"),
+                "whole_cell": norm.contains("khop toan o") || norm.contains("toan bo o"),
+                "accent_insensitive": norm.contains("khong dau") || norm.contains("bo qua dau")
             }),
         };
         return SheetRouteDecision::NativePreview {
             skill_id: "spreadsheet.replace".into(),
-            summary_vi: format!("Xem trước thay thế hàng loạt trong phạm vi {range}."),
+            summary_vi: format!(
+                "Xem trước thay thế \"{query_val}\" → \"{repl_val}\" trong phạm vi {range}."
+            ),
             command: cmd,
         };
     }
@@ -551,6 +565,14 @@ pub fn route_spreadsheet_command(
                 open_native_dialog: NativeSheetDialog::Find,
             };
         }
+        let Some(query_val) = extract_find_query(prompt) else {
+            return SheetRouteDecision::NativeNeedsInput {
+                skill_id: "spreadsheet.find".into(),
+                missing_fields: vec!["query".into()],
+                prompt_vi: "Vui lòng nhập từ khóa cần tìm (hoặc nhấn Ctrl+F).".into(),
+                open_native_dialog: NativeSheetDialog::Find,
+            };
+        };
         return SheetRouteDecision::NativeReady(NativeSheetCommand {
             skill_id: "spreadsheet.find".into(),
             handler_id: "spreadsheet.find".into(),
@@ -559,9 +581,12 @@ pub fn route_spreadsheet_command(
             revision: ctx.revision.clone(),
             read_only: true,
             args: serde_json::json!({
+                "query": query_val,
                 "range": effective_range,
                 "search_workbook": norm.contains("toan workbook"),
-                "raw_instruction": prompt
+                "match_case": norm.contains("phan biet hoa thuong"),
+                "whole_cell": norm.contains("khop toan o") || norm.contains("toan bo o"),
+                "accent_insensitive": norm.contains("khong dau") || norm.contains("bo qua dau")
             }),
         });
     }
@@ -615,6 +640,25 @@ pub fn route_spreadsheet_command(
                     }),
                 });
             }
+            let mut agg_args = serde_json::Map::new();
+            agg_args.insert("function".into(), serde_json::json!(func));
+            agg_args.insert("range".into(), serde_json::json!(src_range));
+            if func == "COUNTIF" || func == "SUMIF" {
+                let Some(crit) = extract_criteria_arg(prompt) else {
+                    return SheetRouteDecision::NativeNeedsInput {
+                        skill_id: "spreadsheet.aggregate".into(),
+                        missing_fields: vec!["criteria".into()],
+                        prompt_vi: format!(
+                            "Hàm {func} cần điều kiện lọc (ví dụ: \"Hoàn thành\" hoặc \">100\"). Vui lòng bổ sung điều kiện."
+                        ),
+                        open_native_dialog: NativeSheetDialog::None,
+                    };
+                };
+                agg_args.insert("criteria".into(), serde_json::json!(crit));
+                if func == "SUMIF" && ranges.len() >= 2 {
+                    agg_args.insert("sum_range".into(), serde_json::json!(ranges[1]));
+                }
+            }
             return SheetRouteDecision::NativeReady(NativeSheetCommand {
                 skill_id: "spreadsheet.aggregate".into(),
                 handler_id: "spreadsheet.aggregate".into(),
@@ -622,10 +666,7 @@ pub fn route_spreadsheet_command(
                 sheet_id,
                 revision: ctx.revision.clone(),
                 read_only: true,
-                args: serde_json::json!({
-                    "function": func,
-                    "range": src_range
-                }),
+                args: serde_json::Value::Object(agg_args),
             });
         }
     }
@@ -757,8 +798,8 @@ pub fn route_spreadsheet_command(
                 "source_range": ranges[0],
                 "target_range": ranges[1],
                 "operation": if norm.contains("di chuyen") || norm.contains("move") { "move" } else { "copy" },
-                "values_only": norm.contains("chi gia tri") || norm.contains("values only"),
-                "skip_non_empty": norm.contains("khong ghi de")
+                "mode": if norm.contains("chi gia tri") || norm.contains("values only") { "values" } else { "all" },
+                "overwrite": if norm.contains("khong ghi de") { "reject_non_empty" } else { "allow" }
             }),
         });
     }
@@ -788,8 +829,9 @@ pub fn route_spreadsheet_command(
         };
     }
 
-    // 18. CLEAR CELLS ("Xóa nội dung A2:A100" -> NativePreview)
-    if norm.contains("xoa noi dung") || norm.contains("xoa dinh dang") || norm.contains("clear ") {
+    // 18. CLEAR CELLS ("Xóa nội dung A2:A100" / "Xóa định dạng A2:A100" -> NativePreview)
+    // P0 FIX (GearSheet 1.2 §6): Emit canonical `what` = "formats" | "contents" | "all" matching dispatcher!
+    if norm.contains("xoa noi dung") || norm.contains("xoa dinh dang") || norm.contains("xoa toan bo") || norm.contains("clear ") {
         let Some(range) = effective_range else {
             return SheetRouteDecision::NativeNeedsInput {
                 skill_id: "spreadsheet.clear_cells".into(),
@@ -798,9 +840,21 @@ pub fn route_spreadsheet_command(
                 open_native_dialog: NativeSheetDialog::None,
             };
         };
+        let what = if norm.contains("dinh dang") || norm.contains("clear format") {
+            "formats"
+        } else if norm.contains("xoa toan bo") || norm.contains("clear all") {
+            "all"
+        } else {
+            "contents"
+        };
+        let label_vi = match what {
+            "formats" => "xóa định dạng (giữ nguyên dữ liệu/công thức)",
+            "all" => "xóa toàn bộ nội dung và định dạng",
+            _ => "xóa nội dung (giữ nguyên định dạng)",
+        };
         return SheetRouteDecision::NativePreview {
             skill_id: "spreadsheet.clear_cells".into(),
-            summary_vi: format!("Xem trước xóa nội dung trong phạm vi {range}."),
+            summary_vi: format!("Xem trước {label_vi} trong phạm vi {range}."),
             command: NativeSheetCommand {
                 skill_id: "spreadsheet.clear_cells".into(),
                 handler_id: "spreadsheet.clear_cells".into(),
@@ -810,13 +864,14 @@ pub fn route_spreadsheet_command(
                 read_only: false,
                 args: serde_json::json!({
                     "range": range,
-                    "clear_mode": if norm.contains("dinh dang") { "formats" } else { "contents" }
+                    "what": what
                 }),
             },
         };
     }
 
     // 19. FORMATTING ("In đậm A1:D1", "AutoFit", "Wrap text", "Căn giữa A1:D1")
+    // GearSheet 1.2 §6: Style patch ONLY includes attributes explicitly requested!
     if norm.contains("in dam") || norm.contains("in nghieng") || norm.contains("autofit") || norm.contains("wrap text") || norm.contains("can giua") || norm.contains("ke vien") {
         let Some(range) = effective_range else {
             return SheetRouteDecision::NativeNeedsInput {
@@ -826,6 +881,34 @@ pub fn route_spreadsheet_command(
                 open_native_dialog: NativeSheetDialog::None,
             };
         };
+        let mut fmt_args = serde_json::Map::new();
+        fmt_args.insert("range".into(), serde_json::json!(range));
+        if norm.contains("in dam") {
+            fmt_args.insert("bold".into(), serde_json::json!(true));
+        }
+        if norm.contains("in nghieng") {
+            fmt_args.insert("italic".into(), serde_json::json!(true));
+        }
+        if norm.contains("wrap text") {
+            fmt_args.insert("wrap_text".into(), serde_json::json!(true));
+        }
+        if norm.contains("can giua") {
+            fmt_args.insert("horizontal_alignment".into(), serde_json::json!("center"));
+        }
+        if norm.contains("ke vien") {
+            fmt_args.insert("all_borders".into(), serde_json::json!(true));
+        }
+        if norm.contains("autofit") && fmt_args.len() == 1 {
+            return SheetRouteDecision::NativeReady(NativeSheetCommand {
+                skill_id: "spreadsheet.autofit".into(),
+                handler_id: "spreadsheet.autofit".into(),
+                workbook_id: ctx.workbook_id.clone(),
+                sheet_id,
+                revision: ctx.revision.clone(),
+                read_only: false,
+                args: serde_json::json!({ "range": range }),
+            });
+        }
         return SheetRouteDecision::NativeReady(NativeSheetCommand {
             skill_id: "spreadsheet.format_cells".into(),
             handler_id: "spreadsheet.format_cells".into(),
@@ -833,15 +916,7 @@ pub fn route_spreadsheet_command(
             sheet_id,
             revision: ctx.revision.clone(),
             read_only: false,
-            args: serde_json::json!({
-                "range": range,
-                "bold": norm.contains("in dam"),
-                "italic": norm.contains("in nghieng"),
-                "wrap": norm.contains("wrap text"),
-                "autofit": norm.contains("autofit"),
-                "center": norm.contains("can giua"),
-                "all_borders": norm.contains("ke vien")
-            }),
+            args: serde_json::Value::Object(fmt_args),
         });
     }
 
@@ -900,6 +975,127 @@ pub fn route_spreadsheet_command(
         skill_id: "spreadsheet.ai.data_analysis".into(),
         reason_vi: "Yêu cầu cần AI phân tích ngữ nghĩa hoặc lập kế hoạch nhiều bước.".into(),
     }
+}
+
+fn extract_quoted_literals(prompt: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let chars: Vec<char> = prompt.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        let open = chars[i];
+        if open == '"' || open == '\'' || open == '“' {
+            let close = if open == '“' { '”' } else { open };
+            let mut j = i + 1;
+            let mut buf = String::new();
+            while j < chars.len() && chars[j] != close {
+                buf.push(chars[j]);
+                j += 1;
+            }
+            if j < chars.len() && !buf.trim().is_empty() {
+                out.push(buf.trim().to_string());
+                i = j + 1;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
+/// Extracts the actual search query from Vietnamese/English Find prompts
+/// (e.g. `"Tìm Giao Thủy trên sheet hiện tại"` -> `"Giao Thủy"`, `"Tìm \"Nguyễn Văn Bình\" trong A1:D100"` -> `"Nguyễn Văn Bình"`).
+fn extract_find_query(prompt: &str) -> Option<String> {
+    let quoted = extract_quoted_literals(prompt);
+    if let Some(q) = quoted.into_iter().next() {
+        return Some(q);
+    }
+    let trimmed = prompt.trim();
+    let mut body = trimmed;
+    for prefix in [
+        "Tìm kiếm ", "tìm kiếm ", "Tìm ô chứa ", "tìm ô chứa ",
+        "Tìm từ ", "tìm từ ", "Tìm chữ ", "tìm chữ ", "Tìm ", "tìm ",
+        "Find ", "find ",
+    ] {
+        if let Some(rest) = body.strip_prefix(prefix) {
+            body = rest.trim();
+            break;
+        }
+    }
+    // Strip trailing scope phrases ("trên sheet hiện tại", "trong A1:D100", "toàn workbook", etc.)
+    let norm_body = fold_vietnamese_ascii(body);
+    let stop_markers = [
+        " tren sheet", " trong sheet", " trong vung", " trong pham vi", " trong ",
+        " toan workbook", " toan bo sheet", " sheet hien tai", " khong dau", " bo qua dau",
+    ];
+    let mut cut_chars = body.chars().count();
+    for m in stop_markers {
+        if let Some(byte_pos) = norm_body.find(m) {
+            let char_pos = norm_body[..byte_pos].chars().count();
+            cut_chars = cut_chars.min(char_pos);
+        }
+    }
+    let extracted: String = body.chars().take(cut_chars).collect();
+    let cleaned = extracted.trim().trim_matches(|c| c == '"' || c == '\'' || c == '?' || c == '.');
+    (!cleaned.is_empty()).then(|| cleaned.to_string())
+}
+
+/// Extracts `(query, replacement)` from Vietnamese/English Replace prompts
+/// (e.g. `"Tìm và thay thế An thành Bình trong A1:D100"` -> `("An", "Bình")`).
+fn extract_replace_pair(prompt: &str) -> Option<(String, String)> {
+    let quoted = extract_quoted_literals(prompt);
+    if quoted.len() >= 2 {
+        return Some((quoted[0].clone(), quoted[1].clone()));
+    }
+    let mut body = prompt.trim();
+    for prefix in [
+        "Tìm và thay thế ", "tìm và thay thế ", "Thay thế ", "thay thế ",
+        "Replace ", "replace ",
+    ] {
+        if let Some(rest) = body.strip_prefix(prefix) {
+            body = rest.trim();
+            break;
+        }
+    }
+    // Split on " thành " / " bằng " / " -> " / " with " / " to "
+    for sep in [" thành ", " bằng ", " sang ", " -> ", " → ", " with ", " to "] {
+        if let Some((lhs, rhs)) = body.split_once(sep) {
+            let q = lhs.trim().trim_matches(|c| c == '"' || c == '\'');
+            let mut r_part = rhs.trim();
+            let norm_r = fold_vietnamese_ascii(r_part);
+            for stop in [" trong ", " tren ", " tai ", " pham vi ", " o "] {
+                if let Some(bp) = norm_r.find(stop) {
+                    let cp = norm_r[..bp].chars().count();
+                    let cut: String = r_part.chars().take(cp).collect();
+                    let cleaned = cut.trim().trim_matches(|c| c == '"' || c == '\'' || c == '.');
+                    if !q.is_empty() && !cleaned.is_empty() {
+                        return Some((q.to_string(), cleaned.to_string()));
+                    }
+                }
+            }
+            r_part = r_part.trim_matches(|c| c == '"' || c == '\'' || c == '.');
+            if !q.is_empty() && !r_part.is_empty() {
+                return Some((q.to_string(), r_part.to_string()));
+            }
+        }
+    }
+    None
+}
+
+/// Extracts criteria for `COUNTIF` / `SUMIF` (quoted literal or comparison token like `>100`, `=A`, `>=50`).
+fn extract_criteria_arg(prompt: &str) -> Option<String> {
+    let quoted = extract_quoted_literals(prompt);
+    if let Some(q) = quoted.into_iter().next() {
+        return Some(q);
+    }
+    for tok in prompt.split_whitespace() {
+        let t = tok.trim_matches(|c| c == ',' || c == ';' || c == '?');
+        if (t.starts_with(">=") || t.starts_with("<=") || t.starts_with("<>") || t.starts_with('>') || t.starts_with('<'))
+            && t.len() >= 2
+        {
+            return Some(t.to_string());
+        }
+    }
+    None
 }
 
 #[cfg(test)]

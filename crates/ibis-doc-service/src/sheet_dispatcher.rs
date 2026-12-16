@@ -606,10 +606,49 @@ impl SheetCommandDispatcher {
                 if query.is_empty() {
                     return Err("Thiếu từ khóa `query` để tìm kiếm.".into());
                 }
-                let res = service
-                    .call("xlsx_find_text", &json!({ "document_id": doc_id, "sheet": cmd.sheet_id, "query": query }))
-                    .map_err(|e| format!("Lỗi tìm kiếm: {e}"))?;
-                let count = res.get("matches").and_then(Value::as_array).map_or(0, Vec::len);
+                let match_opts = gear_spreadsheet::MatchOptions {
+                    match_case: cmd.args.get("match_case").and_then(Value::as_bool).unwrap_or(false),
+                    whole_cell: cmd.args.get("whole_cell").and_then(Value::as_bool).unwrap_or(false),
+                    wildcard: cmd.args.get("wildcard").and_then(Value::as_bool).unwrap_or(true),
+                    accent_insensitive: cmd.args.get("accent_insensitive").and_then(Value::as_bool).unwrap_or(false),
+                    normalize_whitespace: true,
+                };
+                let search_wb = cmd.args.get("search_workbook").and_then(Value::as_bool).unwrap_or(false);
+                let bounds = cmd.args.get("range").and_then(Value::as_str).and_then(parse_a1_range);
+                let open = service.open_document(doc_id).map_err(|e| format!("{e}"))?;
+                let pres = open.document.presentation();
+                let mut hits = Vec::new();
+                let mut scanned = 0usize;
+                for slide in &pres.slides {
+                    let sname = slide.name.clone().unwrap_or_else(|| format!("sheet-{}", slide.id.0));
+                    if !search_wb && sname != cmd.sheet_id && format!("sheet-{}", slide.id.0) != cmd.sheet_id {
+                        continue;
+                    }
+                    let Some(sheet) = slide.shapes.iter().find_map(|sh| match &sh.kind {
+                        ibis_doc_model::ShapeKind::Sheet(s) => Some(s.as_ref()),
+                        _ => None,
+                    }) else {
+                        continue;
+                    };
+                    for c in &sheet.cells {
+                        if let Some(ref b) = bounds
+                            && (c.row < b.first_row || c.row > b.last_row || c.column < b.first_col || c.column > b.last_col)
+                        {
+                            continue;
+                        }
+                        scanned += 1;
+                        if !c.text.is_empty() && gear_spreadsheet::is_text_match(&c.text, query, match_opts) {
+                            hits.push(json!({
+                                "sheet": sname,
+                                "cell": format!("{}{}", col_to_letters(c.column), c.row + 1),
+                                "row": c.row,
+                                "column": c.column,
+                                "text": c.text
+                            }));
+                        }
+                    }
+                }
+                let count = hits.len();
                 Ok(NativeDispatchResult {
                     status: "ok",
                     skill_id: cmd.skill_id.clone(),
@@ -619,25 +658,79 @@ impl SheetCommandDispatcher {
                     after_revision: before_rev,
                     modified: false,
                     provider_calls: 0,
-                    summary_vi: format!("Tìm thấy {count} ô khớp `{query}` trên `{}`.\nGearEngine · 0 token", cmd.sheet_id),
+                    summary_vi: format!(
+                        "Tìm thấy {count} ô khớp `{query}` (đã quét {scanned} ô).\nGearEngine · 0 token"
+                    ),
                     badge_vi: "GearEngine · 0 token",
-                    metrics: res,
+                    metrics: json!({
+                        "exact_total": count,
+                        "scanned_cells": scanned,
+                        "complete": true,
+                        "matches": hits,
+                        "provider_calls": 0
+                    }),
                 })
             }
             "spreadsheet.replace" => {
                 Self::ensure_writable(service, doc_id, &cmd.sheet_id)?;
                 let find_q = cmd.args.get("query").and_then(Value::as_str).ok_or_else(|| "Thiếu `query` cần thay thế.".to_string())?;
                 let repl = cmd.args.get("replacement").and_then(Value::as_str).ok_or_else(|| "Thiếu `replacement` thay thế.".to_string())?;
-                let res = service
-                    .call("xlsx_replace_text", &json!({
-                        "document_id": doc_id,
-                        "sheet": cmd.sheet_id,
-                        "find": find_q,
-                        "replace": repl,
-                    }))
-                    .map_err(|e| format!("Lỗi thay thế: {e}"))?;
+                let match_opts = gear_spreadsheet::MatchOptions {
+                    match_case: cmd.args.get("match_case").and_then(Value::as_bool).unwrap_or(false),
+                    whole_cell: cmd.args.get("whole_cell").and_then(Value::as_bool).unwrap_or(false),
+                    wildcard: cmd.args.get("wildcard").and_then(Value::as_bool).unwrap_or(true),
+                    accent_insensitive: cmd.args.get("accent_insensitive").and_then(Value::as_bool).unwrap_or(false),
+                    normalize_whitespace: true,
+                };
+                let _ = gear_spreadsheet::safe_replace_text("__probe__", find_q, repl, match_opts)?;
+                let bounds = match cmd.args.get("range").and_then(Value::as_str) {
+                    Some(r_str) => Some(
+                        parse_a1_range(r_str)
+                            .ok_or_else(|| format!("Phạm vi `{r_str}` không hợp lệ cho thay thế."))?,
+                    ),
+                    None => None,
+                };
+                let sheet = find_sheet_ref(service, doc_id, &cmd.sheet_id)?;
+                if sheet.protection.is_some() {
+                    return Err(format!("Sheet `{}` đang được bảo vệ (protected), không thể thay thế.", cmd.sheet_id));
+                }
+                let mut edits = Vec::new();
+                for c in &sheet.cells {
+                    if let Some(ref b) = bounds
+                        && (c.row < b.first_row || c.row > b.last_row || c.column < b.first_col || c.column > b.last_col)
+                    {
+                        continue;
+                    }
+                    if sheet.formula_is_hidden(c) || c.formula.is_some() {
+                        continue;
+                    }
+                    if let CellValue::Text(ref t) = c.value
+                        && let Some(after) = gear_spreadsheet::safe_replace_text(t, find_q, repl, match_opts)?
+                        && after != *t
+                    {
+                        edits.push(ibis_doc_model::sheet_command::CellEdit {
+                            row: c.row,
+                            column: c.column,
+                            input: ibis_doc_model::sheet_command::CellInput::Value(CellValue::Text(after)),
+                        });
+                    }
+                }
+                let changed = edits.len() as u64;
+                if changed > 0 {
+                    let open = service.open_document(doc_id).map_err(|e| format!("{e}"))?;
+                    let slide_id = open
+                        .document
+                        .presentation()
+                        .slides
+                        .iter()
+                        .find(|s| s.name.as_deref() == Some(cmd.sheet_id.as_str()) || format!("sheet-{}", s.id.0) == cmd.sheet_id)
+                        .map(|s| s.id)
+                        .ok_or_else(|| "Không tìm thấy sheet.".to_string())?;
+                    open.document
+                        .execute(vec![Command::Sheet(SheetCommand::SetCells { sheet: slide_id, edits })])
+                        .map_err(|e| format!("Lỗi thay thế: {e}"))?;
+                }
                 let after_rev = service.document_state(doc_id).unwrap_or_default();
-                let changed = res.get("replaced").and_then(Value::as_u64).unwrap_or(0);
                 Ok(NativeDispatchResult {
                     status: if changed == 0 { "no_change" } else { "ok" },
                     skill_id: cmd.skill_id.clone(),
@@ -649,21 +742,33 @@ impl SheetCommandDispatcher {
                     provider_calls: 0,
                     summary_vi: format!("Đã thay thế `{find_q}` → `{repl}` ({changed} ô).\nGearEngine · 0 token"),
                     badge_vi: "GearEngine · 0 token",
-                    metrics: res,
+                    metrics: json!({ "replaced": changed, "provider_calls": 0 }),
                 })
             }
             "spreadsheet.sort" => {
                 Self::ensure_writable(service, doc_id, &cmd.sheet_id)?;
                 let range = cmd.args.get("range").and_then(Value::as_str).ok_or_else(|| "Thiếu `range` để sắp xếp.".to_string())?;
-                let col = cmd.args.get("key_columns").and_then(Value::as_array).and_then(|a| a.first()).and_then(Value::as_str).ok_or_else(|| "Thiếu cột sắp xếp.".to_string())?;
+                let cols: Vec<&str> = cmd
+                    .args
+                    .get("key_columns")
+                    .and_then(Value::as_array)
+                    .map(|a| a.iter().filter_map(Value::as_str).collect())
+                    .unwrap_or_default();
+                if cols.is_empty() {
+                    return Err("Thiếu cột sắp xếp.".to_string());
+                }
                 let desc = cmd.args.get("descending").and_then(Value::as_bool).unwrap_or(false);
                 let has_header = cmd.args.get("has_header").and_then(Value::as_bool).unwrap_or(true);
+                let keys: Vec<Value> = cols
+                    .iter()
+                    .map(|&c| json!({ "column": c, "order": if desc { "descending" } else { "ascending" } }))
+                    .collect();
                 let res = service
                     .call("xlsx_sort_range", &json!({
                         "document_id": doc_id,
                         "sheet": cmd.sheet_id,
                         "range": range,
-                        "keys": [{ "column": col, "order": if desc { "descending" } else { "ascending" } }],
+                        "keys": keys,
                         "has_header": has_header
                     }))
                     .map_err(|e| format!("Lỗi sắp xếp: {e}"))?;
@@ -677,7 +782,7 @@ impl SheetCommandDispatcher {
                     after_revision: after_rev,
                     modified: true,
                     provider_calls: 0,
-                    summary_vi: format!("Đã sắp xếp {range} theo cột {col} ({}).\nGearEngine · 0 token", if desc { "giảm dần" } else { "tăng dần" }),
+                    summary_vi: format!("Đã sắp xếp {range} theo cột {} ({}).\nGearEngine · 0 token", cols.join(", "), if desc { "giảm dần" } else { "tăng dần" }),
                     badge_vi: "GearEngine · 0 token",
                     metrics: res,
                 })
@@ -1182,9 +1287,30 @@ impl SheetCommandDispatcher {
             "spreadsheet.clear_cells" => {
                 Self::ensure_writable(service, doc_id, &cmd.sheet_id)?;
                 let range = cmd.args.get("range").and_then(Value::as_str).ok_or_else(|| "Thiếu `range` cần xóa.".to_string())?;
-                let what = cmd.args.get("what").and_then(Value::as_str).unwrap_or("contents");
-                let res = service.call("xlsx_clear_cells", &json!({ "document_id": doc_id, "sheet": cmd.sheet_id, "range": range, "what": what })).map_err(|e| format!("Lỗi xóa ô: {e}"))?;
+                // P0 FIX (GearSheet 1.2 §6): NEVER default to destructive `"contents"` when `what`/`clear_mode` is missing or invalid!
+                let raw_what = cmd
+                    .args
+                    .get("what")
+                    .or_else(|| cmd.args.get("clear_mode"))
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| "Thiếu tham số `what` (contents|formats|all) — từ chối tự mặc định xóa dữ liệu.".to_string())?;
+                let what = match raw_what {
+                    "contents" | "formats" | "all" => raw_what,
+                    other => {
+                        return Err(format!(
+                            "Giá trị `what = {other}` không hợp lệ (chỉ chấp nhận contents | formats | all)."
+                        ));
+                    }
+                };
+                let res = service
+                    .call("xlsx_clear_cells", &json!({ "document_id": doc_id, "sheet": cmd.sheet_id, "range": range, "what": what }))
+                    .map_err(|e| format!("Lỗi xóa ô: {e}"))?;
                 let after_rev = service.document_state(doc_id).unwrap_or_default();
+                let label_vi = match what {
+                    "formats" => "định dạng (giữ nguyên dữ liệu/công thức)",
+                    "all" => "toàn bộ nội dung và định dạng",
+                    _ => "nội dung (giữ nguyên định dạng)",
+                };
                 Ok(NativeDispatchResult {
                     status: "ok",
                     skill_id: cmd.skill_id.clone(),
@@ -1194,7 +1320,7 @@ impl SheetCommandDispatcher {
                     after_revision: after_rev,
                     modified: true,
                     provider_calls: 0,
-                    summary_vi: format!("Đã xóa nội dung phạm vi {range}.\nGearEngine · 0 token"),
+                    summary_vi: format!("Đã xóa {label_vi} trong phạm vi {range}.\nGearEngine · 0 token"),
                     badge_vi: "GearEngine · 0 token",
                     metrics: res,
                 })
@@ -1338,6 +1464,27 @@ impl SheetCommandDispatcher {
                 })
             }
             "spreadsheet.validate_data" => {
+                // Honest capability check (GearSheet 1.2 §6): if caller asks to write/create validation rules,
+                // report `unsupported` rather than falsely claiming success after read-only listing!
+                if cmd.args.get("rule_type").is_some()
+                    || cmd.args.get("values").is_some()
+                    || cmd.args.get("formula1").is_some()
+                    || cmd.args.get("action").and_then(Value::as_str) == Some("set")
+                {
+                    return Ok(NativeDispatchResult {
+                        status: "unsupported",
+                        skill_id: cmd.skill_id.clone(),
+                        workbook_id: cmd.workbook_id.clone(),
+                        sheet_id: cmd.sheet_id.clone(),
+                        before_revision: before_rev.clone(),
+                        after_revision: before_rev,
+                        modified: false,
+                        provider_calls: 0,
+                        summary_vi: "Tạo/ghi quy tắc Data Validation mới chưa hỗ trợ qua native dispatcher (hiện chỉ hỗ trợ liệt kê/kiểm tra quy tắc hiện có).\nGearEngine · 0 token".to_string(),
+                        badge_vi: "GearEngine · Chưa hỗ trợ",
+                        metrics: json!({ "supported": false, "provider_calls": 0 }),
+                    });
+                }
                 let res = service
                     .call("xlsx_list_validations", &json!({ "document_id": doc_id, "sheet": cmd.sheet_id }))
                     .map_err(|e| format!("Lỗi đọc ràng buộc dữ liệu: {e}"))?;
