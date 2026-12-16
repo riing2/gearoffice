@@ -160,12 +160,12 @@ impl WriterIntelligenceEngine {
             gear_ai_writer::WriterIntent::Chat | gear_ai_writer::WriterIntent::Question
         );
         let confirmed_commit = gear_ai_writer::is_commit_confirmation(user_prompt);
-        // Draft-First Policy: when creating a new document/article, draft & discuss inside the chat
-        // FIRST and ONLY unlock Word write tools once the user explicitly confirms ("chốt" / "xuất Word").
-        let awaiting_user_confirm =
-            resolved_skill.intent == gear_ai_writer::WriterIntent::Create && !confirmed_commit;
-        let read_only_turn =
-            ctx.read_only || (!confirmed_commit && (is_chat_or_question || awaiting_user_confirm));
+        // Direct Engine Render Policy:
+        // - Chat/Question turns stay strictly read-only (all write tools locked).
+        // - Create/Edit/Format turns immediately unlock `docx_create_structured_document` so GearAI
+        //   composes, validates, and renders directly onto the Word page via GearEngine without
+        //   dumping a full draft wall into chat or forcing extra confirmation!
+        let read_only_turn = ctx.read_only || (!confirmed_commit && is_chat_or_question);
         let scope = if confirmed_commit && is_chat_or_question {
             WriterOperationScope::CreateDocument
         } else {
@@ -233,15 +233,11 @@ impl WriterIntelligenceEngine {
                 "\n\n[KHÓA GHI TÀI LIỆU — CHẾ ĐỘ TRÒ CHUYỆN/HỎI ĐÁP]\n\
                  Người dùng đang chào hỏi, tư vấn hoặc hỏi đáp. Tuyệt đối KHÔNG sửa hay ghi nội dung vào tài liệu Word; chỉ trả lời tự nhiên trong khung chat.",
             );
-        } else if awaiting_user_confirm {
+        } else if resolved_skill.intent == gear_ai_writer::WriterIntent::Create || confirmed_commit {
             system_prompt.push_str(
-                "\n\n[CHẾ ĐỘ THẢO LUẬN & CHỐT BẢN THẢO — CHƯA XUẤT RA WORD]\n\
-                 Người dùng chưa chốt để xuất ra trang Word. Hãy soạn bản thảo đầy đủ, rõ ràng, đúng bố cục của skill hiện tại NGAY TRONG KHUNG CHAT để người dùng đọc, góp ý hoặc bổ sung dữ kiện. TUYỆT ĐỐI KHÔNG ghi hay xuất ra Word ở bước này. Cuối câu trả lời, hỏi ngắn gọn: \"Bạn xem bản thảo này ổn chưa — cần chỉnh gì bảo mình, khi nào ưng ý thì nhắn **chốt** (hoặc bấm **Chốt & xuất Word**) để mình đưa lên trang Word nhé.\"",
-            );
-        } else if confirmed_commit {
-            system_prompt.push_str(
-                "\n\n[NGƯỜI DÙNG ĐÃ CHỐT BẢN THẢO — XUẤT VÀO WORD 1 LẦN DUY NHẤT]\n\
-                 Người dùng đã xác nhận chốt nội dung. Hãy gọi `docx_create_structured_document` ĐÚNG 1 LẦN với đầy đủ nội dung đã thống nhất trong hội thoại (đúng schema `news_draft` nếu là tin bài, hoặc `blocks` chuẩn NĐ30 nếu là văn bản hành chính) để dựng hoàn chỉnh lên trang Word.",
+                "\n\n[SOẠN VÀ DỰNG TRỰC TIẾP LÊN TRANG WORD QUA ENGINE — KHÔNG DUMP BẢN THẢO DÀI VÀO CHAT]\n\
+                 Người dùng yêu cầu soạn/tạo văn bản. Hãy suy nghĩ hoàn chỉnh, kiểm định thể thức và GỌI THẲNG `docx_create_structured_document` ĐÚNG 1 LẦN (đúng schema `news_draft` nếu là tin bài, hoặc `blocks` chuẩn NĐ30 nếu là tờ trình/công văn/quyết định/báo cáo/đơn...) để engine tự định dạng và dựng trực tiếp ra trang Word.\n\
+                 TUYỆT ĐỐI KHÔNG in lại toàn bộ nội dung văn bản dài dòng vào khung chat và KHÔNG bắt người dùng xác nhận/chốt trước khi xuất Word. Sau khi engine dựng xong, chỉ trả lời ngắn gọn tự nhiên trong 1–2 câu (ví dụ: \"Mình đã soạn và trình bày xong Tờ trình lên trang Word theo đúng thể thức rồi nhé — bạn xem thử, cần chỉnh đoạn nào cứ bảo mình!\").",
             );
         }
         let budget = resolved_tier.context_budget_chars(cfg.context_budget_chars);

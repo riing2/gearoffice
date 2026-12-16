@@ -48,8 +48,8 @@ fn news_skill_isolation_excludes_nd30_and_legal_packs() {
     let ctx = sample_writer_ctx(true);
     let policy = PermissionPolicy::default();
 
-    // Step 1: Initial draft request (NOT yet confirmed with "chốt") -> Draft-First mode!
-    // Must stay read-only in chat (ZERO Word write tools) AND exclude NĐ30/Legal packs.
+    // Step 1: Direct Engine Render on CREATE — unlocks Word write tools immediately while
+    // strictly isolating News skill from NĐ30/Legal packs!
     let draft_turn = engine.prepare_turn(
         &ctx,
         "Viết tin hội nghị tổng kết công tác năm 2026 của UBND xã Giao Thủy, sáng 15/12, 120 đại biểu dự.",
@@ -58,8 +58,8 @@ fn news_skill_isolation_excludes_nd30_and_legal_packs() {
     assert_eq!(draft_turn.active_packs, vec![WriterPromptPack::Core]);
     assert!(!draft_turn.include_legal, "News skill must NOT pull legal/NĐ30 tools");
     assert!(
-        draft_turn.read_only_turn,
-        "Initial create request must stay Draft-First in chat until user confirms ('chốt')"
+        !draft_turn.read_only_turn,
+        "Create request must render directly to Word via engine without forcing chat draft confirmation"
     );
     assert!(
         !draft_turn.system_prompt.contains("Nghị định 30/2020/NĐ-CP"),

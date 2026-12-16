@@ -8378,15 +8378,14 @@ fn composer(ai: &AiPanel, kind: Kind, window: &Window, cx: &mut Context<SlideEdi
             };
             let ghost_hover: Hsla = gpui::rgba(if is_dark { 0xFFFFFF_14 } else { 0x0F172A_0D }).into();
 
-            // Zone 3: Standalone Apple Optical Liquid Glass Composer (unified across all 4 apps)
+            // Inset Apple Liquid Glass Composer inside the unified single-block AI container
             v_flex()
                 .w_full()
-                .rounded(px(20.))
+                .rounded(px(16.))
                 .bg(composer_bg)
                 .border_style(glass_style)
                 .border_1()
                 .border_color(composer_border)
-                .shadow(composer_shadow)
                 .px(px(12.))
                 .pt(px(9.))
                 .pb(px(8.))

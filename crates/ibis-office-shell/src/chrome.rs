@@ -3098,21 +3098,17 @@ impl SlideEditor {
             .into();
             let emblem_rim: Hsla = gpui::rgba(if is_dark { 0xFFFFFF_2E } else { 0xFFFFFF_F2 }).into();
 
-            // Zone 1: Floating Apple Liquid Glass Header
+            // Section 1: Header inside the unified single-block Apple Liquid Glass AI container
             let header_zone = h_flex()
                 .w_full()
                 .h(px(46.))
                 .flex_shrink_0()
-                .pl(px(12.))
-                .pr(px(8.))
+                .pl(px(14.))
+                .pr(px(10.))
                 .items_center()
                 .justify_between()
-                .rounded(px(18.))
-                .bg(ai_glass_bg)
-                .border_style(glass_style)
-                .border_1()
-                .border_color(ai_glass_rim)
-                .shadow(ai_glass_shadow.clone())
+                .border_b_1()
+                .border_color(tokens.borders.hairline)
                 .child(
                     h_flex()
                         .items_center()
@@ -3179,17 +3175,11 @@ impl SlideEditor {
                         .child(title_button("sidebar-close", "close", "_shell.close", Some(close), &editor)),
                 );
 
-            // Zone 2: Floating Apple Liquid Glass Content Surface
+            // Section 2: Scrollable chat content inside the unified container
             let content_zone = v_flex()
                 .w_full()
                 .flex_1()
                 .min_h_0()
-                .rounded(px(20.))
-                .bg(ai_glass_bg)
-                .border_style(glass_style)
-                .border_1()
-                .border_color(ai_glass_rim)
-                .shadow(ai_glass_shadow)
                 .overflow_hidden()
                 .children(header.map(panel::panel_header_host))
                 .child(panel::panel_contents(
@@ -3202,18 +3192,33 @@ impl SlideEditor {
                     PANEL_FILL.with(|f| f.replace(false)),
                 ));
 
-            // Transparent 3-zone vertical stack (Header · Content · Composer)
+            // Unified 1-block Apple Optical Liquid Glass sidebar with 3 clean internal sections (Header · Content · Composer)
             v_flex()
                 .relative()
                 .w(px(sidebar_width))
                 .h_full()
                 .flex_shrink_0()
-                .gap(px(8.))
+                .rounded(px(20.))
+                .bg(ai_glass_bg)
+                .border_style(glass_style)
+                .border_1()
+                .border_color(ai_glass_rim)
+                .shadow(ai_glass_shadow)
+                .overflow_hidden()
                 .child(header_zone)
                 .child(content_zone)
                 .when_some(pinned, |d, p| {
-                    // Zone 3: Floating Apple Liquid Glass Composer (styled directly in ai_panel::composer)
-                    d.child(div().id("sidebar-pinned").w_full().flex_none().child(p))
+                    // Section 3: Bottom composer area inside the unified container
+                    d.child(
+                        div()
+                            .id("sidebar-pinned")
+                            .w_full()
+                            .flex_none()
+                            .border_t_1()
+                            .border_color(tokens.borders.hairline)
+                            .p(px(10.))
+                            .child(p),
+                    )
                 })
                 .child(sidebar_width_handle(drag_editor, self.splitter_mark(), cx))
                 .when(pane_blocked, |d| d.child(div().absolute().inset_0().occlude()
