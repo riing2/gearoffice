@@ -278,31 +278,90 @@ impl SlideEditor {
     pub(crate) fn xlsx_pdf_job(&self) -> Result<crate::shell::format::PdfJob, String> {
         let print_what = self.wb().print_what;
         let current_idx = self.presentation().slide_index(self.current_slide).unwrap_or(0);
-        let (bytes, slides, _args): (Vec<u8>, Option<Vec<usize>>, Option<Vec<String>>) = match print_what {
-            crate::PrintWhat::ActiveSheet => {
-                let b = self.current_bytes()?;
-                (b, Some(vec![current_idx + 1]), None)
-            }
-            crate::PrintWhat::EntireWorkbook => {
-                let b = self.current_bytes()?;
-                (b, None, None)
-            }
-            crate::PrintWhat::Selection => {
-                let range = self.selected_range().or_else(|| self.current_cell().map(|(c, r)| ibis_doc_model::CellRange { first_row: r, first_column: c, last_row: r, last_column: c }));
-                let mut p = self.presentation().clone();
-                if let Some(r) = range {
-                    if let Some(slide) = p.slide_mut(self.current_slide) {
-                        for shape in &mut slide.shapes {
-                            if let ibis_doc_model::ShapeKind::Sheet(sheet) = &mut shape.kind {
-                                let sheet = std::sync::Arc::make_mut(sheet);
-                                sheet.print_area = Some(r);
+        let apply_print_overrides = |raw_bytes: Vec<u8>, selection_range: Option<ibis_doc_model::CellRange>| -> Result<Vec<u8>, String> {
+            // For native workbooks (GearSpreadsheet/GearODF), `raw_bytes` already contains all
+            // real sheets, cells, formulas, and styles. Apply any print setup edits made in the
+            // Print / Page Setup dialog (orientation, paper size, scale, fit-to-page, selection)
+            // onto the exported copy before `--export pdf` renders it.
+            let Ok(mut opened) = ibis_formats::open(raw_bytes.clone()) else {
+                return Ok(raw_bytes);
+            };
+            let ui_pres = self.presentation();
+            let mut touched = false;
+            for (idx, dst_slide) in opened.presentation.slides.iter_mut().enumerate() {
+                let ui_sheet = ui_pres.slides.get(idx).and_then(|s| {
+                    s.shapes.iter().find_map(|sh| match &sh.kind {
+                        ibis_doc_model::ShapeKind::Sheet(sheet) => Some(sheet),
+                        _ => None,
+                    })
+                });
+                if let Some(src_sheet) = ui_sheet {
+                    for shape in &mut dst_slide.shapes {
+                        if let ibis_doc_model::ShapeKind::Sheet(dst_sheet) = &mut shape.kind {
+                            let dst_sheet = std::sync::Arc::make_mut(dst_sheet);
+                            if dst_sheet.print != src_sheet.print {
+                                dst_sheet.print = src_sheet.print.clone();
+                                touched = true;
+                            }
+                            if idx == current_idx {
+                                if let Some(r) = selection_range {
+                                    dst_sheet.print_area = Some(r);
+                                    touched = true;
+                                } else if dst_sheet.print_area != src_sheet.print_area {
+                                    dst_sheet.print_area = src_sheet.print_area;
+                                    touched = true;
+                                }
+                            } else if dst_sheet.print_area != src_sheet.print_area {
+                                dst_sheet.print_area = src_sheet.print_area;
+                                touched = true;
                             }
                         }
                     }
                 }
-                let source = self.source.clone().ok_or(crate::shell::i18n::text("_shell.this-file-cannot-be-saved-yet").to_string())?;
-                let b = source.save(&p, ibis_formats::SaveOptions::default()).map_err(|e| e.to_string())?;
+            }
+            if !touched {
+                return Ok(raw_bytes);
+            }
+            opened
+                .source
+                .save(&opened.presentation, ibis_formats::SaveOptions::default())
+                .map_err(|e| e.to_string())
+        };
+
+        let is_native = self.native_session.is_some();
+        let (bytes, slides, _args): (Vec<u8>, Option<Vec<usize>>, Option<Vec<String>>) = match print_what {
+            crate::PrintWhat::ActiveSheet => {
+                let b = self.current_bytes()?;
+                let b = if is_native { apply_print_overrides(b, None)? } else { b };
                 (b, Some(vec![current_idx + 1]), None)
+            }
+            crate::PrintWhat::EntireWorkbook => {
+                let b = self.current_bytes()?;
+                let b = if is_native { apply_print_overrides(b, None)? } else { b };
+                (b, None, None)
+            }
+            crate::PrintWhat::Selection => {
+                let range = self.selected_range().or_else(|| self.current_cell().map(|(c, r)| ibis_doc_model::CellRange { first_row: r, first_column: c, last_row: r, last_column: c }));
+                if is_native {
+                    let b = self.current_bytes()?;
+                    let b = apply_print_overrides(b, range)?;
+                    (b, Some(vec![current_idx + 1]), None)
+                } else {
+                    let mut p = self.presentation().clone();
+                    if let Some(r) = range {
+                        if let Some(slide) = p.slide_mut(self.current_slide) {
+                            for shape in &mut slide.shapes {
+                                if let ibis_doc_model::ShapeKind::Sheet(sheet) = &mut shape.kind {
+                                    let sheet = std::sync::Arc::make_mut(sheet);
+                                    sheet.print_area = Some(r);
+                                }
+                            }
+                        }
+                    }
+                    let source = self.source.clone().ok_or(crate::shell::i18n::text("_shell.this-file-cannot-be-saved-yet").to_string())?;
+                    let b = source.save(&p, ibis_formats::SaveOptions::default()).map_err(|e| e.to_string())?;
+                    (b, Some(vec![current_idx + 1]), None)
+                }
             }
         };
         Ok(crate::shell::format::PdfJob { bytes, slides, format: "pdf", args: None })

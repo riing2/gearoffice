@@ -389,7 +389,29 @@ impl SlideEditor {
         if key.key=="enter" && !key.modifiers.alt && self.dialog_enter(if cfg!(target_os="macos"){key.modifiers.platform}else{key.modifiers.control},key.modifiers.shift,window,cx) {window.prevent_default();cx.stop_propagation();return;}
         // Up and Down choose among the options of the insert or delete cells dialog.
         if matches!(key.key.as_str(),"up"|"down") && !key.modifiers.platform && !key.modifiers.control && !key.modifiers.alt && !key.modifiers.shift && with_format!(self, dialog_arrow_step(self, if key.key=="down"{1}else{-1}, cx)) {cx.stop_propagation();return;}
-        if !self.dialog_is_modal() { return; }
+        if !self.dialog_is_modal() {
+            // Direct Ctrl+P (Cmd+P on macOS) dispatch across Word, Excel, PowerPoint, and PDF
+            // regardless of focused child input (document body, cell editor, GearAI composer, toolbar).
+            // Preserves PowerPoint Slideshow's Ctrl+P pen tool (`!self.show_running()`).
+            let primary = if cfg!(target_os = "macos") {
+                key.modifiers.platform && !key.modifiers.control
+            } else {
+                key.modifiers.control && !key.modifiers.platform
+            };
+            if self.has_document
+                && !self.show_running()
+                && primary
+                && !key.modifiers.alt
+                && !key.modifiers.shift
+                && key.key.eq_ignore_ascii_case("p")
+            {
+                self.print(window, cx);
+                window.prevent_default();
+                cx.stop_propagation();
+                return;
+            }
+            return;
+        }
         if self.save_confirm_dialog_open {
             if key.key == "escape" { self.close_save_confirm_dialog(cx); }
             cx.stop_propagation();

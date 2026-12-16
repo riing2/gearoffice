@@ -2039,6 +2039,73 @@ pub fn save_native_ods_session(
     Ok(())
 }
 
+/// Serializes the active native workbook session (`.xlsx`/`.xlsm` or `.ods`) into a complete,
+/// non-destructive byte buffer suitable for Print (`Ctrl+P`), PDF export, PNG/HTML export,
+/// or temporary copy — WITHOUT altering source binding, `saved_revision`, or dirty state.
+#[cfg(not(target_family = "wasm"))]
+pub fn export_native_session_bytes(
+    session: &NativeWorkbookSession,
+    presentation: &Presentation,
+) -> Result<Vec<u8>, String> {
+    static EXPORT_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let seq = EXPORT_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    match &session.backend {
+        NativeBackend::Xlsx(wb) => {
+            sync_and_recalc_native_session(session, presentation)?;
+            let tmp_path = std::env::temp_dir().join(format!(
+                "gearoffice-native-export-{}-{seq}.xlsx",
+                std::process::id()
+            ));
+            let save_res = wb.save_lossless_with_mode(&tmp_path, gear_spreadsheet::SaveMode::ExportCopy);
+            if let Err(err) = save_res {
+                let _ = std::fs::remove_file(&tmp_path);
+                return Err(err.to_string());
+            }
+            let bytes = std::fs::read(&tmp_path).map_err(|e| e.to_string());
+            let _ = std::fs::remove_file(&tmp_path);
+            bytes
+        }
+        NativeBackend::Ods(odf_mu) => {
+            for (sheet_idx, slide) in presentation.slides.iter().enumerate() {
+                if !session.is_sheet_projected(sheet_idx, 1) {
+                    continue;
+                }
+                if let Some(sheet) = slide.shapes.iter().find_map(|sh| {
+                    if let ShapeKind::Sheet(s) = &sh.kind {
+                        Some(s)
+                    } else {
+                        None
+                    }
+                }) {
+                    flush_viewport_edits_into_native_session(session, sheet_idx, sheet)?;
+                }
+            }
+            let edits: Vec<gear_odf::OdfCellEdit> = session
+                .pending_ods_edits
+                .lock()
+                .map_err(|_| "ODS pending edits lock poisoned".to_string())?
+                .values()
+                .cloned()
+                .collect();
+            let src_path = {
+                let odf = odf_mu.lock().map_err(|_| "ODS lock poisoned".to_string())?;
+                odf.source_path.clone()
+            };
+            let tmp_path = std::env::temp_dir().join(format!(
+                "gearoffice-native-export-{}-{seq}.ods",
+                std::process::id()
+            ));
+            if let Err(err) = gear_odf::patch_ods_cells_transactional(&src_path, &tmp_path, &edits, None) {
+                let _ = std::fs::remove_file(&tmp_path);
+                return Err(err.to_string());
+            }
+            let bytes = std::fs::read(&tmp_path).map_err(|e| e.to_string());
+            let _ = std::fs::remove_file(&tmp_path);
+            bytes
+        }
+    }
+}
+
 /// Background worker: activates `sheet_idx` off the UI thread and returns `(Sheet, load_generation)`.
 #[cfg(not(target_family = "wasm"))]
 pub fn materialize_native_sheet_background(
@@ -2636,4 +2703,108 @@ pub fn find_in_native_sheet(
         .into_iter()
         .map(|m| (m.row, m.column))
         .collect()
+}
+
+#[cfg(all(test, not(target_family = "wasm")))]
+mod print_export_tests {
+    use super::*;
+
+    #[test]
+    fn export_native_session_bytes_preserves_cells_and_unsaved_edits() {
+        // Build a real synthetic XLSX workbook on disk with known cells.
+        let blank = ibis_formats::blank_file(ibis_formats::Kind::Workbook).expect("blank xlsx");
+        let opened = ibis_formats::open(blank).expect("open blank");
+        let mut pres = opened.presentation;
+        if let Some(slide) = pres.slides.first_mut() {
+            for shape in &mut slide.shapes {
+                if let ShapeKind::Sheet(sheet) = &mut shape.kind {
+                    let s = Arc::make_mut(sheet);
+                    if s.styles.is_empty() {
+                        s.styles.push(ibis_doc_model::CellStyle::default());
+                    }
+                    s.cells.push(SheetCell {
+                        row: 0,
+                        column: 0,
+                        value: ibis_doc_model::CellValue::Text("Bao cao doanh thu".into()),
+                        text: "Bao cao doanh thu".into(),
+                        kind: ibis_doc_model::CellKind::Text,
+                        style: 0,
+                        formula: None,
+                        runs: None,
+                        phonetic: None,
+                    });
+                    s.cells.push(SheetCell {
+                        row: 1,
+                        column: 0,
+                        value: ibis_doc_model::CellValue::Number(12345.0),
+                        text: "12345".into(),
+                        kind: ibis_doc_model::CellKind::Number,
+                        style: 0,
+                        formula: None,
+                        runs: None,
+                        phonetic: None,
+                    });
+                }
+            }
+        }
+        let disk_bytes = opened
+            .source
+            .save(&pres, ibis_formats::SaveOptions::default())
+            .expect("save synthetic xlsx");
+        let tmp_src = std::env::temp_dir().join(format!(
+            "gearoffice-print-test-{}.xlsx",
+            std::process::id()
+        ));
+        std::fs::write(&tmp_src, &disk_bytes).expect("write tmp xlsx");
+
+        let loaded = try_open_native_xlsx(&tmp_src)
+            .expect("native xlsx candidate")
+            .expect("native xlsx open ok");
+        let session = loaded.native_session.expect("native session active");
+        let mut ui_pres = loaded.presentation;
+
+        // Simulate an unsaved edit in cell B1 (row 0, col 1) on the UI viewport.
+        if let Some(slide) = ui_pres.slides.first_mut() {
+            for shape in &mut slide.shapes {
+                if let ShapeKind::Sheet(sheet) = &mut shape.kind {
+                    let s = Arc::make_mut(sheet);
+                    if s.styles.is_empty() {
+                        s.styles.push(ibis_doc_model::CellStyle::default());
+                    }
+                    s.cells.push(SheetCell {
+                        row: 0,
+                        column: 1,
+                        value: ibis_doc_model::CellValue::Text("Chua luu".into()),
+                        text: "Chua luu".into(),
+                        kind: ibis_doc_model::CellKind::Text,
+                        style: 0,
+                        formula: None,
+                        runs: None,
+                        phonetic: None,
+                    });
+                }
+            }
+        }
+
+        let exported_bytes = export_native_session_bytes(&session, &ui_pres)
+            .expect("export_native_session_bytes should succeed");
+        let reopened = ibis_formats::open(exported_bytes).expect("reopen exported xlsx");
+        let exported_sheet = reopened.presentation.slides[0]
+            .shapes
+            .iter()
+            .find_map(|sh| match &sh.kind {
+                ShapeKind::Sheet(s) => Some(s),
+                _ => None,
+            })
+            .expect("sheet in exported xlsx");
+
+        let a1 = exported_sheet.cells.iter().find(|c| c.row == 0 && c.column == 0);
+        let a2 = exported_sheet.cells.iter().find(|c| c.row == 1 && c.column == 0);
+        let b1 = exported_sheet.cells.iter().find(|c| c.row == 0 && c.column == 1);
+        assert_eq!(a1.map(|c| c.text.as_str()), Some("Bao cao doanh thu"));
+        assert_eq!(a2.map(|c| c.text.as_str()), Some("12345"));
+        assert_eq!(b1.map(|c| c.text.as_str()), Some("Chua luu"));
+
+        let _ = std::fs::remove_file(&tmp_src);
+    }
 }

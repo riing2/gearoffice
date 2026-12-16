@@ -203,6 +203,14 @@ impl SlideEditor {
         if let Some(why) = crate::format::with_format!(self, save_refused(self)) {
             return Err(why);
         }
+        #[cfg(not(target_family = "wasm"))]
+        if let Some(session) = self.native_session.as_ref() {
+            if self.protection_password.is_none() {
+                let pres = self.presentation_for_save();
+                let bytes = crate::native_sheet::export_native_session_bytes(session, &pres)?;
+                return Ok(self.without_signatures(bytes, false).0);
+            }
+        }
         let source = self.source.clone().ok_or(crate::i18n::text("_shell.this-file-cannot-be-saved-yet").to_string())?;
         let bytes = source.save(&self.presentation_for_save(), ibis_formats::SaveOptions::default()).map_err(|e| e.to_string())?;
         Ok(self.without_signatures(bytes, false).0)
@@ -977,6 +985,15 @@ impl SlideEditor {
         // A host that gave no printPdf (or switched `features.print` off) has no printing (the menu item is disabled too).
         if !crate::host::print_allowed() {
             return;
+        }
+        // If GearAI sidebar is visible or closing, immediately yield it so format print panels
+        // (Word `doc_print_panel`, Excel `xlsx_print_panel`, PowerPoint `print_panel`) are never
+        // shadowed behind `self.ai_panel()` in `render_sidebar()`.
+        if let Some(ai) = self.ai.as_mut() {
+            if ai.visible || ai.closing {
+                ai.visible = false;
+                ai.closing = false;
+            }
         }
         // Each format asks what to print in its own way (a presentation: 印刷の設定; a document and a workbook: their print panels).
         if with_format!(self, open_print_panel(self, window, cx)) {
