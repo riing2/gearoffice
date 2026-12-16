@@ -313,6 +313,18 @@ pub enum SheetCommand {
     /// move up in their order and the range's last rows are left empty.
     /// Only the range's own columns move (Excel's データ > 重複の削除).
     RemoveDuplicates { sheet: SlideId, range: CellRange, columns: Vec<u32>, header: bool },
+    /// Deterministic plan-based duplicate removal (GearSheet Skills 1.1 P0.2):
+    /// Applies the exact pre-validated `row_movement` (`(from_row, to_row)`) and `remove_rows`
+    /// computed by `scan_duplicates()` — preserving full `SheetCell` metadata (style, rich runs,
+    /// phonetic, shifted formulas, comments, threads, hyperlinks) and leaving untouched/hidden
+    /// rows and columns outside `range` 100% intact in one atomic Undo step.
+    ApplyDedupePlan {
+        sheet: SlideId,
+        range: CellRange,
+        row_movement: Vec<(u32, u32)>,
+        remove_rows: Vec<u32>,
+        header: bool,
+    },
     /// テーブル: `table` put at `index` of the sheet's tables (past the end:
     /// a new one), or the one there taken off (`None`: 範囲に変換, its
     /// formats staying); `cells` put with it (headings, the formats of its
@@ -982,6 +994,7 @@ fn apply_command(presentation: &mut Presentation, command: SheetCommand) -> Resu
         SheetCommand::Sort { sheet: slide, range, keys, header } => sort_rows(presentation, slide, range, keys.into_iter().map(|(c, a)| (c, SortBy::Value(a))).collect(), header, false),
         SheetCommand::SortByKeys { sheet: slide, range, keys, header, match_case } => sort_rows(presentation, slide, range, keys, header, match_case),
         SheetCommand::RemoveDuplicates { sheet: slide, range, columns, header } => remove_duplicates(presentation, slide, range, columns, header),
+        SheetCommand::ApplyDedupePlan { sheet: slide, range, row_movement, remove_rows, header } => apply_dedupe_plan_cmd(presentation, slide, range, row_movement, remove_rows, header),
         SheetCommand::SetTable { sheet: slide, index, table, cells } => set_table(presentation, slide, index, table, cells),
         SheetCommand::ReplaceSheet { sheet: slide, replacement: sheet } => replace_sheet(presentation, slide, *sheet),
         SheetCommand::SetTableFilter { sheet: slide, index, filter } => set_table_filter(presentation, slide, index, filter),
@@ -2422,6 +2435,125 @@ fn remove_duplicates(presentation: &mut Presentation, slide: SlideId, range: Cel
     }
     invalidate_calc_index(presentation);
     recalculate_cells(presentation, &changed)?;
+    Ok(inverse)
+}
+
+fn apply_dedupe_plan_cmd(
+    presentation: &mut Presentation,
+    slide: SlideId,
+    range: CellRange,
+    row_movement: Vec<(u32, u32)>,
+    remove_rows: Vec<u32>,
+    header: bool,
+) -> Result<Command, EditError> {
+    let first = range.first_row + u32::from(header);
+    if first > range.last_row {
+        return Err(EditError::IndexOutOfRange);
+    }
+    let inverse = snapshot(presentation);
+    let index = workbook_index(presentation, slide)?;
+    let mut touched_rows: std::collections::HashSet<u32> = std::collections::HashSet::new();
+    let mut move_map: std::collections::HashMap<u32, u32> = std::collections::HashMap::new();
+    for &(from, to) in &row_movement {
+        if !(first..=range.last_row).contains(&from) || !(first..=range.last_row).contains(&to) {
+            return Err(EditError::IndexOutOfRange);
+        }
+        touched_rows.insert(from);
+        touched_rows.insert(to);
+        move_map.insert(from, to);
+    }
+    for &r in &remove_rows {
+        if !(first..=range.last_row).contains(&r) {
+            return Err(EditError::IndexOutOfRange);
+        }
+        touched_rows.insert(r);
+    }
+    let mut has_any_formula = false;
+    {
+        let sheet = sheet_mut(presentation, slide)?;
+        let in_scope = |row: u32, col: u32| {
+            touched_rows.contains(&row) && (range.first_column..=range.last_column).contains(&col)
+        };
+        // O(N) single-pass cell remap + O(N log N) sort (avoids O(N^2) Vec::remove/insert on 100k+ rows!).
+        let old_cells: Vec<SheetCell> = std::mem::take(&mut *sheet.cells);
+        let mut new_cells: Vec<SheetCell> = Vec::with_capacity(old_cells.len());
+        for mut c in old_cells {
+            if c.formula.is_some() {
+                has_any_formula = true;
+            }
+            if !in_scope(c.row, c.column) {
+                new_cells.push(c);
+                continue;
+            }
+            if let Some(&to) = move_map.get(&c.row) {
+                let delta = to as i64 - c.row as i64;
+                if delta != 0 {
+                    if let Some(f) = c.formula.as_ref() {
+                        c.formula = Some(ibis_calc::formula::shift(f, delta, 0));
+                    }
+                    c.row = to;
+                }
+                new_cells.push(c);
+            }
+            // Otherwise the cell belongs to a removed row (or overwritten empty slot) and is dropped.
+        }
+        new_cells.sort_unstable_by_key(|c| (c.row, c.column));
+        sheet.cells = new_cells.into();
+        // Shift comments, threaded comments, and hyperlinks on moved rows; drop those on removed rows!
+        sheet.comments.retain_mut(|cm| {
+            if !in_scope(cm.row, cm.column) {
+                return true;
+            }
+            if let Some(&to) = move_map.get(&cm.row) {
+                cm.row = to;
+                true
+            } else {
+                false
+            }
+        });
+        sheet.threads.retain_mut(|th| {
+            if !in_scope(th.row, th.column) {
+                return true;
+            }
+            if let Some(&to) = move_map.get(&th.row) {
+                th.row = to;
+                true
+            } else {
+                false
+            }
+        });
+        sheet.hyperlinks.retain_mut(|lk| {
+            if lk.range.first_row != lk.range.last_row
+                || !in_scope(lk.range.first_row, lk.range.first_column)
+            {
+                return true;
+            }
+            if let Some(&to) = move_map.get(&lk.range.first_row) {
+                lk.range.first_row = to;
+                lk.range.last_row = to;
+                true
+            } else {
+                false
+            }
+        });
+    }
+    invalidate_calc_index(presentation);
+    if has_any_formula
+        || presentation.slides.iter().any(|sl| {
+            sl.shapes.iter().any(|sh| match &sh.kind {
+                ShapeKind::Sheet(s) => s.cells.iter().any(|c| c.formula.is_some()),
+                _ => false,
+            })
+        })
+    {
+        let mut changed: Vec<(usize, u32, u32)> = Vec::new();
+        for &row in &touched_rows {
+            for column in range.first_column..=range.last_column {
+                changed.push((index, row, column));
+            }
+        }
+        recalculate_cells(presentation, &changed)?;
+    }
     Ok(inverse)
 }
 

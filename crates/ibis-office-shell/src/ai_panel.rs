@@ -261,8 +261,9 @@ pub struct AiPanel {
     pub composer_skill_menu_open: bool,
     /// GearSheet Skills 1.0 execution mode chip (`Auto | GearEngine | AI`).
     pub sheet_exec_mode: gear_ai_spreadsheet::SheetExecutionMode,
-    /// Pending destructive Spreadsheet native preview bound to `(doc_id, summary_vi, command)`.
-    pub pending_sheet_preview: Option<(String, String, gear_ai_spreadsheet::NativeSheetCommand)>,
+    /// Pending destructive Spreadsheet native preview bound to authoritative
+    /// `(workbook_id, sheet_id, revision, turn_id, plan_id, dedupe_plan)` (GearSheet Skills 1.1 P0.3).
+    pub pending_sheet_preview: Option<PendingSheetPreview>,
     /// Pure render-layer Word reveal animation counter (NEVER mutates `FlowDocument`!).
     pub word_reveal_seq: u64,
     /// Authoritative modular `gear-ai-ui` ChatStore (stable TurnId/MessageId/StepId + incremental Markdown).
@@ -290,6 +291,21 @@ impl AiPanel {
                 .and_then(|msgs| msgs.get_mut(idx))
         }
     }
+}
+
+#[derive(Clone, Debug)]
+pub struct PendingSheetPreview {
+    pub workbook_id: String,
+    pub sheet_id: String,
+    /// Authoritative content + undo/redo revision digest captured at preview creation time.
+    pub revision: String,
+    pub turn_id: gear_ai_ui::TurnId,
+    pub plan_id: String,
+    pub summary_vi: String,
+    pub command: gear_ai_spreadsheet::NativeSheetCommand,
+    /// For `spreadsheet.remove_duplicates`, holds the EXACT verified `DedupeScanResult`
+    /// so Confirm commits the exact duplicate row IDs & movement map without re-scanning.
+    pub dedupe_plan: Option<ibis_doc_service::sheet_dispatcher::DedupeScanResult>,
 }
 
 #[derive(Clone, Debug)]
@@ -1113,15 +1129,131 @@ impl SlideEditor {
     /// Executes a batch of validated Agent tool calls directly on the live `SlideEditor` document
     /// in memory (`ibis-doc-service`), runs Postcondition Verification against the live Document Model,
     /// and refreshes the GPUI view immediately after execution.
+    /// Authoritative read-only status from the live document (never trusted from command payload).
+    fn live_workbook_read_only(&self) -> bool {
+        self.is_modify_locked()
+            || self.is_jtd_read_only()
+            || self.document.is_read_only()
+            || self.kind() == Kind::Pdf
+    }
+
+    /// Authoritative active sheet name for the currently open workbook (never falls back to hardcoded `"Sheet1"`).
+    fn live_active_sheet_name(&self) -> Option<String> {
+        if self.kind() != Kind::Workbook {
+            return None;
+        }
+        self.presentation()
+            .slides
+            .iter()
+            .enumerate()
+            .find(|(_, s)| s.id == self.current_slide)
+            .and_then(|(idx, s)| {
+                s.name.clone().or_else(|| {
+                    self.presentation()
+                        .workbook
+                        .as_deref()
+                        .and_then(|wb| wb.sheets.get(idx))
+                        .map(|ws| ws.name.clone())
+                })
+            })
+    }
+
+    /// Computes a deterministic authoritative revision digest over the live workbook state
+    /// (`closed`, `undo_len`, `redo_len`, `current_slide`, sheet names, cell values/formulas/styles,
+    /// hidden rows, merges, comments, hyperlinks). Changes on ANY edit, undo, redo, or sheet switch.
+    fn live_workbook_revision_digest(&self) -> String {
+        const FNV_OFFSET: u64 = 0xcbf29ce484222325;
+        const FNV_PRIME: u64 = 0x100000001b3;
+        let mut h = FNV_OFFSET;
+        let mix_u64 = |h: &mut u64, v: u64| {
+            for b in v.to_le_bytes() {
+                *h ^= b as u64;
+                *h = h.wrapping_mul(FNV_PRIME);
+            }
+        };
+        let mix_str = |h: &mut u64, s: &str| {
+            mix_u64(h, s.len() as u64);
+            for b in s.as_bytes() {
+                *h ^= *b as u64;
+                *h = h.wrapping_mul(FNV_PRIME);
+            }
+        };
+        mix_u64(&mut h, self.closed as u64);
+        mix_u64(&mut h, self.document.undo_len() as u64);
+        mix_u64(&mut h, self.document.can_redo() as u64);
+        mix_u64(&mut h, self.current_slide.0 as u64);
+        let pres = self.presentation();
+        mix_u64(&mut h, pres.slides.len() as u64);
+        for slide in &pres.slides {
+            mix_str(&mut h, slide.name.as_deref().unwrap_or(""));
+            for shape in &slide.shapes {
+                if let ibis_doc_model::ShapeKind::Sheet(sheet) = &shape.kind {
+                    mix_u64(&mut h, sheet.cells.len() as u64);
+                    mix_u64(&mut h, sheet.hidden_rows.len() as u64);
+                    mix_u64(&mut h, sheet.merges.len() as u64);
+                    mix_u64(&mut h, sheet.comments.len() as u64);
+                    mix_u64(&mut h, sheet.hyperlinks.len() as u64);
+                    for cell in &sheet.cells {
+                        mix_u64(&mut h, ((cell.row as u64) << 32) | (cell.column as u64));
+                        mix_str(&mut h, &cell.text);
+                        if let Some(f) = &cell.formula {
+                            mix_str(&mut h, f);
+                        }
+                        mix_u64(&mut h, cell.style as u64);
+                    }
+                }
+            }
+        }
+        format!("wb-{}-{:016x}", self.closed, h)
+    }
+
     /// Executes a validated [`gear_ai_spreadsheet::NativeSheetCommand`] directly in Rust via
     /// [`ibis_doc_service::sheet_dispatcher::SheetCommandDispatcher`] — 0 API calls, 0 tokens,
     /// 1 atomic Undo step, works 100% offline without login/API key!
+    ///
+    /// P0.3 Transaction & Preview Integrity:
+    /// - Enforces strict `expected_workbook_id`, `expected_sheet_id`, and `expected_revision` digest
+    ///   (NEVER overwrites stale revisions!).
+    /// - Enforces authoritative read-only status from the live workbook.
+    /// - When `dedupe_plan` is supplied (from Preview), commits the exact verified `DedupePlan`
+    ///   without re-scanning.
+    #[allow(clippy::too_many_arguments)]
     fn ai_execute_native_sheet_command(
         &mut self,
         cmd: &gear_ai_spreadsheet::NativeSheetCommand,
+        expected_workbook_id: Option<&str>,
+        expected_sheet_id: Option<&str>,
+        expected_revision: Option<&str>,
+        dedupe_plan: Option<&ibis_doc_service::sheet_dispatcher::DedupeScanResult>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<ibis_doc_service::sheet_dispatcher::NativeDispatchResult, String> {
+        let current_wb_id = format!("live-{}", self.closed);
+        if let Some(exp_wb) = expected_workbook_id
+            && exp_wb != current_wb_id
+        {
+            return Err(
+                "Bảng tính đang mở đã thay đổi sau khi tạo xem trước. Đã hủy thực thi để bảo toàn dữ liệu."
+                    .to_string(),
+            );
+        }
+        if let Some(exp_sheet) = expected_sheet_id
+            && self.live_active_sheet_name().as_deref() != Some(exp_sheet)
+        {
+            return Err(format!(
+                "Sheet đang mở đã thay đổi (xem trước gắn với '{exp_sheet}'). Vui lòng quét lại trước khi xác nhận."
+            ));
+        }
+        if let Some(exp_rev) = expected_revision {
+            let live_digest = self.live_workbook_revision_digest();
+            if exp_rev != live_digest {
+                return Err(
+                    "Dữ liệu bảng tính đã thay đổi (sửa ô / Undo / Redo) sau khi tạo xem trước. Vui lòng quét lại trước khi xác nhận."
+                        .to_string(),
+                );
+            }
+        }
+        let read_only = self.live_workbook_read_only();
         let live_source = if let Some(src) = self.source.as_deref() {
             src.clone()
         } else {
@@ -1135,19 +1267,27 @@ impl SlideEditor {
             &mut self.document,
             ibis_doc_model::Document::new(ibis_doc_model::Presentation::default()),
         );
-        let mut service = ibis_doc_service::Service::new(&[], cmd.read_only, ibis_doc_service::Limits::default());
+        let mut service = ibis_doc_service::Service::new(&[], read_only, ibis_doc_service::Limits::default());
         let doc_id = service.attach_live_document(Kind::Workbook, live_doc, live_source, self.path.clone());
+        let service_rev = service.document_state(&doc_id).unwrap_or_default();
         let mut exec_cmd = cmd.clone();
-        if let Some(live_rev) = service.document_state(&doc_id) {
-            if exec_cmd.revision.starts_with("undo-") {
-                exec_cmd.revision = live_rev;
-            }
-        }
-        let result = ibis_doc_service::sheet_dispatcher::SheetCommandDispatcher::dispatch(
-            &mut service,
-            &doc_id,
-            &exec_cmd,
-        );
+        exec_cmd.read_only = read_only;
+        exec_cmd.revision = service_rev.clone();
+        let result = if let Some(plan) = dedupe_plan {
+            let mut bound_plan = plan.clone();
+            bound_plan.spec.revision = service_rev.clone();
+            ibis_doc_service::sheet_dispatcher::apply_dedupe_plan(
+                &mut service,
+                &doc_id,
+                &bound_plan,
+            )
+        } else {
+            ibis_doc_service::sheet_dispatcher::SheetCommandDispatcher::dispatch(
+                &mut service,
+                &doc_id,
+                &exec_cmd,
+            )
+        };
         if let Some((returned_doc, returned_source, _, _)) = service.detach_live_document(&doc_id) {
             self.document = returned_doc;
             if self.source.is_some() {
@@ -1378,6 +1518,216 @@ impl SlideEditor {
         }
 
         let expected_generation = self.closed;
+
+        // GearSheet Skills 1.1 — Native-First Command Engine (P0.1 + P0.3):
+        // Runs BEFORE building any AI prompt, serializing AI context, or checking API keys/login!
+        // Deterministic spreadsheet commands execute 100% locally in Rust (0 API calls, 0 tokens).
+        if action == AiAction::Ask && routed_engine == EngineKind::Spreadsheet {
+            let sheet_mode = self
+                .ai
+                .as_ref()
+                .map(|a| a.sheet_exec_mode)
+                .unwrap_or_default();
+            let local_only = self
+                .ai
+                .as_ref()
+                .is_some_and(|a| a.privacy_mode == PrivacyMode::LocalOnly);
+            let live_wb_id = format!("live-{}", self.closed);
+            let live_sheet = self.live_active_sheet_name();
+            let live_rev = self.live_workbook_revision_digest();
+            let live_read_only = self.live_workbook_read_only();
+            let (_, selected_range) =
+                with_format!(self, active_selection_summary(self)).unwrap_or((None, None));
+            let routing_ctx = gear_ai_spreadsheet::SheetRoutingContext {
+                workbook_id: live_wb_id.clone(),
+                sheet_id: live_sheet.clone(),
+                sheet_name: live_sheet.clone(),
+                revision: live_rev.clone(),
+                confirmed_selection_range: selected_range,
+                read_only: live_read_only,
+                local_only,
+            };
+            let decision = gear_ai_spreadsheet::route_spreadsheet_command(&prompt, &routing_ctx, sheet_mode);
+            let push_local_turn = |this: &mut Self, user_txt: String, reply_txt: String, badge: &'static str, can_undo: bool, window: &mut Window, cx: &mut Context<Self>| {
+                if let Some(ai) = this.ai.as_mut() {
+                    if ai.active_document_id != live_wb_id {
+                        let old_id = std::mem::replace(&mut ai.active_document_id, live_wb_id.clone());
+                        let old_msgs = std::mem::take(&mut ai.messages);
+                        if !old_msgs.is_empty() {
+                            ai.document_conversations.insert(old_id, old_msgs);
+                        }
+                        ai.messages = ai.document_conversations.remove(&live_wb_id).unwrap_or_default();
+                        ai.pending_sheet_preview = None;
+                    }
+                    ai.messages.push(AiMessage {
+                        from_user: true,
+                        text: user_txt,
+                        revealed_chars: usize::MAX,
+                        revealing: false,
+                        note: None,
+                        error: false,
+                        streaming: false,
+                        pending_command: None,
+                        edit_preview: None,
+                        executed_actions: Vec::new(),
+                        citations: Vec::new(),
+                        warnings: Vec::new(),
+                        can_undo_turn: false,
+                        undone: false,
+                        process_expanded: false,
+                        citations_expanded: false,
+                        total_duration_ms: 0,
+                        has_autofixable_legal: false,
+                        status_badge: None,
+                        pdf_citations: Vec::new(),
+                        pdf_export_tsv: None,
+                    });
+                    ai.messages.push(AiMessage {
+                        from_user: false,
+                        text: reply_txt,
+                        revealed_chars: usize::MAX,
+                        revealing: false,
+                        note: None,
+                        error: false,
+                        streaming: false,
+                        pending_command: None,
+                        edit_preview: None,
+                        executed_actions: Vec::new(),
+                        citations: Vec::new(),
+                        warnings: Vec::new(),
+                        can_undo_turn: can_undo,
+                        undone: false,
+                        process_expanded: false,
+                        citations_expanded: false,
+                        total_duration_ms: 0,
+                        has_autofixable_legal: false,
+                        status_badge: Some(badge.into()),
+                        pdf_citations: Vec::new(),
+                        pdf_export_tsv: None,
+                    });
+                    ai.input.update(cx, |i, cx| i.set_value("", window, cx));
+                }
+                this.ai_scroll_to_bottom(cx);
+                cx.notify();
+            };
+
+            match decision {
+                gear_ai_spreadsheet::SheetRouteDecision::Chat => {
+                    let reply = "Chào bạn! Mình là GearEngine (xử lý cục bộ, 0 token). Bạn cần tìm/xóa dòng trùng, sắp xếp, tính tổng, chuyển kiểu text giữ số 0 đầu hay phân tích bảng tính? Cứ nhắn rõ yêu cầu nhé.".to_string();
+                    push_local_turn(self, prompt.clone(), reply, "GearEngine · 0 token", false, window, cx);
+                    return;
+                }
+                gear_ai_spreadsheet::SheetRouteDecision::NativeNeedsInput { prompt_vi, .. } => {
+                    push_local_turn(self, prompt.clone(), prompt_vi, "GearEngine · 0 token", false, window, cx);
+                    return;
+                }
+                gear_ai_spreadsheet::SheetRouteDecision::Unsupported { reason_vi } => {
+                    push_local_turn(self, prompt.clone(), reason_vi, "GearEngine · 0 token", false, window, cx);
+                    return;
+                }
+                gear_ai_spreadsheet::SheetRouteDecision::NativePreview { summary_vi, command, .. } => {
+                    let mut detail = summary_vi;
+                    let mut dedupe_plan: Option<ibis_doc_service::sheet_dispatcher::DedupeScanResult> = None;
+                    if command.skill_id == "spreadsheet.remove_duplicates" {
+                        match ibis_doc_service::sheet_dispatcher::dedupe_spec_from_command(&command) {
+                            Ok(spec) => {
+                                if let Some(sheet) = self
+                                    .presentation()
+                                    .slides
+                                    .iter()
+                                    .find(|s| s.name.as_deref() == Some(spec.sheet_id.as_str()))
+                                    .and_then(|s| {
+                                        s.shapes.iter().find_map(|sh| match &sh.kind {
+                                            ibis_doc_model::ShapeKind::Sheet(sh) => Some(sh.as_ref()),
+                                            _ => None,
+                                        })
+                                    })
+                                {
+                                    match ibis_doc_service::sheet_dispatcher::scan_duplicates(sheet, &spec, true) {
+                                        Ok(scan) => {
+                                            if scan.duplicate_rows.is_empty() {
+                                                let no_dup = format!(
+                                                    "Đã quét {} bản ghi trên phạm vi {}: không có dòng trùng lặp (0 thay đổi).",
+                                                    scan.scanned_rows, spec.range_a1
+                                                );
+                                                push_local_turn(self, prompt.clone(), no_dup, "GearEngine · 0 token", false, window, cx);
+                                                return;
+                                            }
+                                            detail = format!(
+                                                "Xem trước xóa trùng ({} bản ghi đã quét): phát hiện {} dòng trùng, giữ lại {} bản ghi.\nPhạm vi {} · Bấm \"Xác nhận thực thi\" ở trên để áp dụng (1 bước Ctrl+Z, 0 token).",
+                                                scan.scanned_rows,
+                                                scan.duplicate_rows.len(),
+                                                scan.kept_rows.len(),
+                                                spec.range_a1
+                                            );
+                                            dedupe_plan = Some(scan);
+                                        }
+                                        Err(err) => {
+                                            push_local_turn(self, prompt.clone(), err, "GearEngine · 0 token", false, window, cx);
+                                            return;
+                                        }
+                                    }
+                                }
+                            }
+                            Err(err) => {
+                                push_local_turn(self, prompt.clone(), err, "GearEngine · 0 token", false, window, cx);
+                                return;
+                            }
+                        }
+                    }
+                    let turn_id = gear_ai_ui::TurnId::next();
+                    let plan_id = format!("plan-{}", turn_id.0);
+                    let sheet_id_bound = if !command.sheet_id.is_empty() {
+                        command.sheet_id.clone()
+                    } else {
+                        live_sheet.clone().unwrap_or_default()
+                    };
+                    if let Some(ai) = self.ai.as_mut() {
+                        ai.pending_sheet_preview = Some(PendingSheetPreview {
+                            workbook_id: live_wb_id.clone(),
+                            sheet_id: sheet_id_bound,
+                            revision: live_rev.clone(),
+                            turn_id,
+                            plan_id,
+                            summary_vi: detail.clone(),
+                            command,
+                            dedupe_plan,
+                        });
+                    }
+                    push_local_turn(self, prompt.clone(), detail, "GearEngine · Xem trước", false, window, cx);
+                    return;
+                }
+                gear_ai_spreadsheet::SheetRouteDecision::NativeReady(cmd) => {
+                    match self.ai_execute_native_sheet_command(
+                        &cmd,
+                        Some(&live_wb_id),
+                        live_sheet.as_deref(),
+                        Some(&live_rev),
+                        None,
+                        window,
+                        cx,
+                    ) {
+                        Ok(res) => {
+                            push_local_turn(self, prompt.clone(), res.summary_vi, res.badge_vi, res.modified, window, cx);
+                            return;
+                        }
+                        Err(err) => {
+                            // Never silently escalate a failed native command to AI!
+                            push_local_turn(self, prompt.clone(), err, "GearEngine · 0 token", false, window, cx);
+                            return;
+                        }
+                    }
+                }
+                gear_ai_spreadsheet::SheetRouteDecision::NeedsAI { reason_vi, .. } => {
+                    if sheet_mode == gear_ai_spreadsheet::SheetExecutionMode::GearEngine || local_only {
+                        push_local_turn(self, prompt.clone(), reason_vi, "GearEngine · Local", false, window, cx);
+                        return;
+                    }
+                    // Continue below into AI reasoning pipeline (if authenticated).
+                }
+            }
+        }
+
         let (mut doc_ctx, raw_legacy_system_context, label) = self.ai_capture_document_context(&prompt, window, cx);
         // GearAI Native 2.1 (§7, §8): Enforce secret redaction & document prompt-injection fencing
         // on every outbound AI turn before constructing the model request!
@@ -1393,7 +1743,6 @@ impl SlideEditor {
         // completely independent engines (separate prompts, contexts, tool schemas, memories & tiers).
         let mut writer_scope_opt: Option<WriterOperationScope> = None;
         let mut sheet_task_opt: Option<SpreadsheetTaskKind> = None;
-        let mut fast_path_candidate: Option<ToolCallRequest> = None;
 
         let (mut base_system_context, action_protocol, native_tools_schema, adaptive_max_steps) = match routed_engine {
             EngineKind::Writer => {
@@ -1445,7 +1794,6 @@ impl SlideEditor {
                 let sheet_engine = GearAiRouter::global().spreadsheet();
                 let prepared = sheet_engine.prepare_turn(&sheet_ctx, &prompt, &policy_default);
                 sheet_task_opt = Some(prepared.task_kind);
-                fast_path_candidate = prepared.fast_path_request;
                 let max_steps = prepared.resolved_tier.max_steps_for(sheet_engine.config().max_iterations);
                 (
                     prepared.system_prompt,
@@ -1471,338 +1819,6 @@ impl SlideEditor {
             }
         };
 
-        // GearSheet Skills 1.0 — Native-First Command Engine (0 API calls, 0 tokens, works offline!).
-        // Runs BEFORE any provider/auth check so deterministic spreadsheet tasks never call Gemini/DeepSeek.
-        if action == AiAction::Ask && routed_engine == EngineKind::Spreadsheet {
-            let sheet_mode = self
-                .ai
-                .as_ref()
-                .map(|a| a.sheet_exec_mode)
-                .unwrap_or_default();
-            let local_only = self
-                .ai
-                .as_ref()
-                .is_some_and(|a| a.privacy_mode == PrivacyMode::LocalOnly);
-            let routing_ctx = gear_ai_spreadsheet::SheetRoutingContext {
-                workbook_id: doc_ctx.document_id.clone(),
-                sheet_id: doc_ctx.active_sheet.clone(),
-                sheet_name: doc_ctx.active_sheet.clone(),
-                revision: doc_ctx.revision.clone(),
-                confirmed_selection_range: doc_ctx.selected_range.clone(),
-                read_only: doc_ctx.read_only,
-                local_only,
-            };
-            let decision = gear_ai_spreadsheet::route_spreadsheet_command(&prompt, &routing_ctx, sheet_mode);
-            let push_local_turn = |this: &mut Self, user_txt: String, reply_txt: String, badge: &'static str, can_undo: bool, cx: &mut Context<Self>| {
-                if let Some(ai) = this.ai.as_mut() {
-                    ai.messages.push(AiMessage {
-                        from_user: true,
-                        text: user_txt,
-                        revealed_chars: usize::MAX,
-                        revealing: false,
-                        note: None,
-                        error: false,
-                        streaming: false,
-                        pending_command: None,
-                        edit_preview: None,
-                        executed_actions: Vec::new(),
-                        citations: Vec::new(),
-                        warnings: Vec::new(),
-                        can_undo_turn: false,
-                        undone: false,
-                        process_expanded: false,
-                        citations_expanded: false,
-                        total_duration_ms: 0,
-                        has_autofixable_legal: false,
-                        status_badge: None,
-                        pdf_citations: Vec::new(),
-                        pdf_export_tsv: None,
-                    });
-                    ai.messages.push(AiMessage {
-                        from_user: false,
-                        text: reply_txt,
-                        revealed_chars: usize::MAX,
-                        revealing: false,
-                        note: None,
-                        error: false,
-                        streaming: false,
-                        pending_command: None,
-                        edit_preview: None,
-                        executed_actions: Vec::new(),
-                        citations: Vec::new(),
-                        warnings: Vec::new(),
-                        can_undo_turn: can_undo,
-                        undone: false,
-                        process_expanded: false,
-                        citations_expanded: false,
-                        total_duration_ms: 0,
-                        has_autofixable_legal: false,
-                        status_badge: Some(badge.into()),
-                        pdf_citations: Vec::new(),
-                        pdf_export_tsv: None,
-                    });
-                }
-                this.ai_scroll_to_bottom(cx);
-                cx.notify();
-            };
-
-            match decision {
-                gear_ai_spreadsheet::SheetRouteDecision::Chat => {
-                    let reply = "Chào bạn! Mình là GearEngine (xử lý cục bộ, 0 token). Bạn cần tìm/xóa dòng trùng, sắp xếp, tính tổng, chuyển kiểu text giữ số 0 đầu hay phân tích bảng tính? Cứ nhắn rõ yêu cầu nhé.".to_string();
-                    push_local_turn(self, prompt.clone(), reply, "GearEngine · 0 token", false, cx);
-                    return;
-                }
-                gear_ai_spreadsheet::SheetRouteDecision::NativeNeedsInput { prompt_vi, .. } => {
-                    push_local_turn(self, prompt.clone(), prompt_vi, "GearEngine · 0 token", false, cx);
-                    return;
-                }
-                gear_ai_spreadsheet::SheetRouteDecision::Unsupported { reason_vi } => {
-                    push_local_turn(self, prompt.clone(), reason_vi, "GearEngine · 0 token", false, cx);
-                    return;
-                }
-                gear_ai_spreadsheet::SheetRouteDecision::NativePreview { summary_vi, command, .. } => {
-                    let mut detail = summary_vi;
-                    if command.skill_id == "spreadsheet.remove_duplicates" {
-                        if let Ok(spec) = ibis_doc_service::sheet_dispatcher::dedupe_spec_from_command(&command)
-                            && let Some(sheet) = self.presentation().slides.iter().find(|s| s.name.as_deref() == Some(spec.sheet_id.as_str())).and_then(|s| {
-                                s.shapes.iter().find_map(|sh| match &sh.kind {
-                                    ibis_doc_model::ShapeKind::Sheet(sh) => Some(sh.as_ref()),
-                                    _ => None,
-                                })
-                            })
-                        {
-                            match ibis_doc_service::sheet_dispatcher::scan_duplicates(sheet, &spec, true) {
-                                Ok(scan) => {
-                                    detail = format!(
-                                        "Xem trước xóa trùng ({} bản ghi đã quét): phát hiện {} dòng trùng, giữ lại {} bản ghi.\nPhạm vi {} · Bấm \"Xác nhận thực thi\" ở trên để áp dụng (1 bước Ctrl+Z, 0 token).",
-                                        scan.scanned_rows,
-                                        scan.duplicate_rows.len(),
-                                        scan.kept_rows.len(),
-                                        spec.range_a1
-                                    );
-                                }
-                                Err(err) => {
-                                    push_local_turn(self, prompt.clone(), err, "GearEngine · 0 token", false, cx);
-                                    return;
-                                }
-                            }
-                        }
-                    }
-                    if let Some(ai) = self.ai.as_mut() {
-                        ai.pending_sheet_preview = Some((doc_ctx.document_id.clone(), detail.clone(), command));
-                    }
-                    push_local_turn(self, prompt.clone(), detail, "GearEngine · Xem trước", false, cx);
-                    return;
-                }
-                gear_ai_spreadsheet::SheetRouteDecision::NativeReady(cmd) => {
-                    match self.ai_execute_native_sheet_command(&cmd, window, cx) {
-                        Ok(res) => {
-                            push_local_turn(self, prompt.clone(), res.summary_vi, res.badge_vi, res.modified, cx);
-                            return;
-                        }
-                        Err(err) => {
-                            // Never silently escalate a failed native command to AI!
-                            push_local_turn(self, prompt.clone(), err, "GearEngine · 0 token", false, cx);
-                            return;
-                        }
-                    }
-                }
-                gear_ai_spreadsheet::SheetRouteDecision::NeedsAI { reason_vi, .. } => {
-                    if sheet_mode == gear_ai_spreadsheet::SheetExecutionMode::GearEngine || local_only {
-                        push_local_turn(self, prompt.clone(), reason_vi, "GearEngine · Local", false, cx);
-                        return;
-                    }
-                    // Continue below into AI reasoning pipeline (if authenticated).
-                }
-            }
-        }
-
-        // Fast Path Execution for unambiguous bulk Spreadsheet operations (§18):
-        // Executes directly via GearEngine in 1 atomic Rust transaction (0 API round-trips, works in Local-Only too!).
-        if action == AiAction::Ask && routed_engine == EngineKind::Spreadsheet && !doc_ctx.read_only {
-            let fast_opt = fast_path_candidate.or_else(|| {
-                let prior_prompt = self.ai.as_ref().and_then(|ai| {
-                    if ai.active_document_id == doc_ctx.document_id {
-                        ai.messages
-                            .iter()
-                            .rev()
-                            .find(|m| m.from_user && !agent::is_continuation_followup(&m.text))
-                            .map(|m| m.text.clone())
-                    } else {
-                        None
-                    }
-                });
-                agent::try_resolve_spreadsheet_fast_path(&prompt, &doc_ctx, prior_prompt.as_deref())
-            });
-            if let Some(fast_req) = fast_opt {
-                let started = Instant::now();
-                let mut tx_mark: Option<ibis_doc_model::GestureMark> = None;
-                let batch_res = self.ai_execute_tool_batch(
-                    expected_generation,
-                    kind,
-                    &doc_ctx,
-                    &[fast_req],
-                    1,
-                    Some(&prompt),
-                    None,
-                    &mut tx_mark,
-                    window,
-                    cx,
-                );
-                if let Ok((records, postcond)) = batch_res
-                    && let Some(rec) = records.into_iter().next()
-                {
-                    let postcond_ok = postcond.as_ref().map_or(true, |r| r.passed);
-                    if rec.status == ExecutionStatus::Succeeded && postcond_ok {
-                        if let Some(mark) = tx_mark.take() {
-                            self.document.commit_gesture(mark);
-                        }
-                        let elapsed_ms = started.elapsed().as_millis() as u64;
-                        let modified = rec.result.get("modified_cells").and_then(|v| v.as_u64()).unwrap_or(0);
-                        let processed = rec.result.get("processed_cells").and_then(|v| v.as_u64()).unwrap_or(0);
-                        let skipped = rec.result.get("skipped_cells").and_then(|v| v.as_u64()).unwrap_or(0);
-                        let src_rng = rec.result.get("source_range").and_then(|v| v.as_str()).unwrap_or("");
-                        let dst_rng = rec
-                            .result
-                            .get("target_range")
-                            .or_else(|| rec.result.get("range"))
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("");
-                        let dst_sheet = rec
-                            .result
-                            .get("target_sheet")
-                            .or_else(|| rec.result.get("sheet"))
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("Sheet1");
-                        let as_text = rec.result.get("convert_to_text").and_then(|v| v.as_bool()) == Some(true)
-                            || rec.result.get("target_type").and_then(|v| v.as_str()) == Some("text");
-                        let text_note = if as_text {
-                            " Đã xác minh lưu đúng kiểu **Text** (giữ nguyên số 0 ở đầu, không chuyển dạng khoa học)."
-                        } else {
-                            ""
-                        };
-                        let reply_text = if modified == 0 && processed > 0 {
-                            format!(
-                                "Dữ liệu tại `{dst_sheet}!{dst_rng}` đã khớp sẵn ({processed} ô được kiểm tra, 0 ô cần thay đổi).{text_note}"
-                            )
-                        } else if !src_rng.is_empty() {
-                            format!(
-                                "Đã thực hiện trên `{dst_sheet}`: `{src_rng}` → `{dst_rng}` (**{modified}** ô cập nhật / {processed} ô xử lý{}).{text_note} Hoàn tất trong **{}** (có thể Hoàn tác bằng Ctrl+Z).",
-                                if skipped > 0 { format!(", bỏ qua {skipped} ô") } else { String::new() },
-                                format_elapsed_vi(elapsed_ms),
-                            )
-                        } else {
-                            format!(
-                                "Đã cập nhật `{dst_sheet}!{dst_rng}` (**{modified}** ô cập nhật / {processed} ô xử lý).{text_note} Hoàn tất trong **{}** (có thể Hoàn tác bằng Ctrl+Z).",
-                                format_elapsed_vi(elapsed_ms),
-                            )
-                        };
-                        let can_undo = modified > 0 && self.document.can_undo();
-                        if let Some(ai) = self.ai.as_mut() {
-                            if ai.active_document_id != doc_ctx.document_id {
-                                let old_id = std::mem::replace(&mut ai.active_document_id, doc_ctx.document_id.clone());
-                                let old_msgs = std::mem::take(&mut ai.messages);
-                                if !old_msgs.is_empty() {
-                                    ai.document_conversations.insert(old_id, old_msgs);
-                                }
-                                ai.messages = ai.document_conversations.remove(&doc_ctx.document_id).unwrap_or_default();
-                            }
-                            ai.conversation_memory.bind_document(&doc_ctx.document_id);
-                            ai.messages.push(AiMessage {
-                                from_user: true,
-                                text: prompt.clone(),
-                                revealed_chars: usize::MAX,
-                                revealing: false,
-                                note: (!label.is_empty()).then_some(label),
-                                error: false,
-                                streaming: false,
-                                pending_command: None,
-                                edit_preview: None,
-                                executed_actions: Vec::new(),
-                                citations: Vec::new(),
-                                warnings: Vec::new(),
-                                can_undo_turn: false,
-                                undone: false,
-                                process_expanded: false,
-                                citations_expanded: false,
-                                total_duration_ms: 0,
-                                has_autofixable_legal: false,
-                                status_badge: None,
-                                pdf_citations: Vec::new(),
-                                pdf_export_tsv: None,
-                            });
-                            ai.messages.push(AiMessage {
-                                from_user: false,
-                                text: reply_text.clone(),
-                                revealed_chars: usize::MAX,
-                                revealing: false,
-                                note: Some("Thực thi trực tiếp bằng GearEngine (Fast Path)".into()),
-                                error: false,
-                                streaming: false,
-                                pending_command: None,
-                                edit_preview: None,
-                                executed_actions: vec![AiExecutedAction {
-                                    tool: rec.tool.clone(),
-                                    friendly_name: rec.friendly_name.clone(),
-                                    summary: rec.summary.clone(),
-                                    succeeded: true,
-                                    is_edit: true,
-                                    duration_ms: rec.duration_ms,
-                                    scope: rec.affected.range.clone(),
-                                }],
-                                citations: Vec::new(),
-                                warnings: rec.warnings.clone(),
-                                can_undo_turn: can_undo,
-                                undone: false,
-                                process_expanded: false,
-                                citations_expanded: false,
-                                total_duration_ms: elapsed_ms,
-                                has_autofixable_legal: false,
-                                status_badge: Some("Hoàn thành".into()),
-                                pdf_citations: Vec::new(),
-                                pdf_export_tsv: None,
-                            });
-                            let range_vec: Vec<String> = rec.affected.range.into_iter().collect();
-                            ai.conversation_memory.record_turn_raw(
-                                &doc_ctx.document_id,
-                                &prompt,
-                                turn_mode,
-                                vec![rec.tool.clone()],
-                                vec![rec.summary.clone()],
-                                range_vec.clone(),
-                                modified > 0,
-                                &reply_text,
-                            );
-                            if let Ok(mut smem) = GearAiRouter::global().spreadsheet().memory().write() {
-                                smem.record_turn(
-                                    &doc_ctx.document_id,
-                                    doc_ctx.active_sheet.as_deref().unwrap_or("Sheet1"),
-                                    &prompt,
-                                    sheet_task_opt.unwrap_or(SpreadsheetTaskKind::BulkRangeOperation),
-                                    vec![rec.tool],
-                                    vec![rec.summary],
-                                    range_vec,
-                                    modified > 0,
-                                    true,
-                                    &reply_text,
-                                );
-                            }
-                            ai.input.update(cx, |i, cx| i.set_value("", window, cx));
-                        }
-                        self.ai_scroll_to_bottom(cx);
-                        cx.notify();
-                        return;
-                    } else if let Some(mark) = tx_mark.take() {
-                        // Roll back any partial change and fall through to DeepSeek for complex handling.
-                        self.document.rollback_gesture(mark);
-                        with_format!(self, view_from_model(self));
-                    }
-                } else if let Some(mark) = tx_mark.take() {
-                    self.document.rollback_gesture(mark);
-                    with_format!(self, view_from_model(self));
-                }
-            }
-        }
         // Inject grounded on-device PDF Intelligence RAG context when sending PDF queries to DeepSeek.
         if let Some(ref pdf_ans) = pdf_precomputed_answer {
             base_system_context = pdf_ans.grounded_rag_context.clone();
@@ -4235,6 +4251,7 @@ impl SlideEditor {
             ai.messages.clear();
             ai.queued_messages.clear();
             ai.writer_pending_replace = None;
+            ai.pending_sheet_preview = None;
             ai.user_scrolled_up = false;
             ai.has_unread_below = false;
             let active_doc = ai.active_document_id.clone();
@@ -6491,9 +6508,11 @@ fn chat_body(ai: &AiPanel, kind: Kind, tier: &str, _plan: Option<&str>, _server_
             );
         }
     } else if kind == Kind::Workbook {
-        if let Some((prev_doc_id, summary_vi, cmd)) = ai.pending_sheet_preview.clone()
-            && prev_doc_id == ai.active_document_id
+        if let Some(preview) = ai.pending_sheet_preview.clone()
+            && preview.workbook_id == ai.active_document_id
         {
+            let summary_vi = preview.summary_vi.clone();
+            let expected_plan_id = preview.plan_id.clone();
             body = body.child(
                 v_flex()
                     .w_full()
@@ -6532,10 +6551,28 @@ fn chat_body(ai: &AiPanel, kind: Kind, tier: &str, _plan: Option<&str>, _server_
                                     .text_color(gpui::white())
                                     .hover(|s| s.opacity(0.9))
                                     .on_click(cx.listener(move |this, _, window, cx| {
-                                        if let Some(a) = this.ai.as_mut() {
-                                            a.pending_sheet_preview = None;
+                                        // Atomic take guards against double-submit.
+                                        let Some(pending) = this
+                                            .ai
+                                            .as_mut()
+                                            .and_then(|a| a.pending_sheet_preview.take())
+                                        else {
+                                            return;
+                                        };
+                                        if pending.plan_id != expected_plan_id {
+                                            return;
                                         }
-                                        let outcome = this.ai_execute_native_sheet_command(&cmd, window, cx);
+                                        let sheet_opt = (!pending.sheet_id.is_empty())
+                                            .then_some(pending.sheet_id.as_str());
+                                        let outcome = this.ai_execute_native_sheet_command(
+                                            &pending.command,
+                                            Some(pending.workbook_id.as_str()),
+                                            sheet_opt,
+                                            Some(pending.revision.as_str()),
+                                            pending.dedupe_plan.as_ref(),
+                                            window,
+                                            cx,
+                                        );
                                         if let Some(a) = this.ai.as_mut() {
                                             let (text, can_undo, badge) = match outcome {
                                                 Ok(res) => (res.summary_vi, res.modified, res.badge_vi),

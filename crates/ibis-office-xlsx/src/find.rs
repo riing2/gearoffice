@@ -35,6 +35,8 @@ pub(crate) struct FindOptions {
     pub(crate) by_columns: bool,
     /// Search in cell notes and threaded comments too (Excel's 検索対象: メモ・コメント).
     pub(crate) comments: bool,
+    /// Restrict Find/Replace to the active selection range on the current sheet.
+    pub(crate) within_selection: bool,
 }
 
 /// A matched cell from "Find All".
@@ -58,7 +60,12 @@ pub struct FindPanel {
     pub(crate) search_workbook: bool,
     pub(crate) by_columns: bool,
     pub(crate) comments: bool,
+    pub(crate) within_selection: bool,
     pub(crate) results: Vec<FindMatch>,
+    /// Current 0-based page index for paginated Find All results (`FIND_RESULTS_PAGE_SIZE = 50`).
+    pub(crate) results_page: usize,
+    /// Pre-counted Replace All preview (`Some(count)` awaits user confirmation before committing).
+    pub(crate) replace_preview_count: Option<usize>,
     /// Floating modeless overlay offset relative to top-right anchor.
     pub(crate) drag_offset: Point<Pixels>,
     /// Active drag state `(mouse_down_pos, initial_drag_offset)`.
@@ -330,7 +337,12 @@ impl SlideEditor {
         let replacement = cx.new(|cx| InputState::new(window, cx).placeholder(crate::shell::i18n::text("_xlsx.replace-with")));
         // Enter is Next, Shift+Enter is Previous.
         let subscription = cx.subscribe_in(&query, window, |this, input, event: &InputEvent, window, cx| match event {
-            InputEvent::Change => this.last_find_query = input.read(cx).value().to_string(),
+            InputEvent::Change => {
+                this.last_find_query = input.read(cx).value().to_string();
+                if let Some(f) = this.sheet_state_mut().and_then(|s| s.find.as_mut()) {
+                    f.replace_preview_count = None;
+                }
+            }
             InputEvent::PressEnter { shift, .. } => {
                 let found = this.sheet_find_step(!*shift, cx);
                 if let Some(f) = this.sheet_state_mut().and_then(|s| s.find.as_mut()) {
@@ -360,7 +372,10 @@ impl SlideEditor {
                 search_workbook: false,
                 by_columns: false,
                 comments: false,
+                within_selection: false,
                 results: Vec::new(),
+                results_page: 0,
+                replace_preview_count: None,
                 drag_offset: point(px(0.), px(0.)),
                 drag_start: None,
                 status_note: None,
@@ -400,6 +415,7 @@ impl SlideEditor {
             search_workbook: p.search_workbook,
             by_columns: p.by_columns,
             comments: p.comments,
+            within_selection: p.within_selection,
         };
         if forward { self.find_next_cell_with_options(&query, options, cx) } else { self.find_prev_cell_with_options(&query, options, cx) }
     }
@@ -417,6 +433,18 @@ impl SlideEditor {
             }
         }
         self.sheet_find_step(forward, cx);
+    }
+
+    fn find_selection_bounds(&self, options: FindOptions) -> Option<(u32, u32, u32, u32)> {
+        if !options.within_selection || options.search_workbook {
+            return None;
+        }
+        let (c1, r1) = self.current_cell()?;
+        let (c2, r2) = self
+            .sheet_state()
+            .and_then(|s| s.cell_ends.get(&self.current_slide).copied())
+            .unwrap_or((c1, r1));
+        Some((r1.min(r2), r1.max(r2), c1.min(c2), c1.max(c2)))
     }
 
     fn find_target_sheets(&self, search_workbook: bool) -> Vec<(ibis_doc_model::SlideId, String)> {
@@ -470,11 +498,17 @@ impl SlideEditor {
         let (cur_col, cur_row) = self.current_cell().unwrap_or((0, 0));
         let cur_key = (cur_sheet_idx, pos_key(cur_row, cur_col));
 
+        let sel_bounds = self.find_selection_bounds(options);
         let mut hits: Vec<((usize, (u32, u32)), ibis_doc_model::SlideId, u32, u32)> = Vec::new();
         for (sheet_idx, (slide_id, _)) in sheets.iter().enumerate() {
             let Some(slide) = self.presentation().slide(*slide_id) else { continue };
             let Some(sheet) = ibis_doc_model::sheet_calc::sheet_of_slide(slide) else { continue };
             for (r, c) in sheet_candidate_coords(sheet, options.comments) {
+                if let Some((r1, r2, c1, c2)) = sel_bounds
+                    && (r < r1 || r > r2 || c < c1 || c > c2)
+                {
+                    continue;
+                }
                 if match_cell_in_sheet(sheet, r, c, query, options).is_some() {
                     hits.push(((sheet_idx, pos_key(r, c)), *slide_id, r, c));
                 }
@@ -536,6 +570,7 @@ impl SlideEditor {
             return Vec::new();
         }
         let sheets = self.find_target_sheets(options.search_workbook);
+        let sel_bounds = self.find_selection_bounds(options);
         let pos_key = |r: u32, c: u32| if options.by_columns { (c, r) } else { (r, c) };
         let mut matches = Vec::new();
         for (slide_id, sheet_name) in &sheets {
@@ -543,6 +578,11 @@ impl SlideEditor {
             let Some(sheet) = ibis_doc_model::sheet_calc::sheet_of_slide(slide) else { continue };
             let mut sheet_matches = Vec::new();
             for (r, c) in sheet_candidate_coords(sheet, options.comments) {
+                if let Some((r1, r2, c1, c2)) = sel_bounds
+                    && (r < r1 || r > r2 || c < c1 || c > c2)
+                {
+                    continue;
+                }
                 if let Some((text, formula)) = match_cell_in_sheet(sheet, r, c, query, options) {
                     let cell_ref = ibis_doc_model::cell_name(c, r);
                     let reference = if options.search_workbook && !sheet_name.is_empty() {
@@ -575,6 +615,7 @@ impl SlideEditor {
 
         if let Some(p) = self.sheet_state_mut().and_then(|s| s.find.as_mut()) {
             p.results = matches.clone();
+            p.results_page = 0;
         }
         cx.notify();
         matches
@@ -620,30 +661,83 @@ impl SlideEditor {
         self.replace_one_with_options(query, with, FindOptions { formulas, ..Default::default() }, cx);
     }
 
+    /// Pre-count how many cells/comments would be replaced by Replace All without mutating the workbook.
+    pub(crate) fn preview_replace_all_count(&self, query: &str, with: &str, options: FindOptions) -> usize {
+        if query.is_empty() {
+            return 0;
+        }
+        let sheets = self.find_target_sheets(options.search_workbook);
+        let sel_bounds = self.find_selection_bounds(options);
+        let mut count = 0usize;
+        for (slide, _) in sheets {
+            let Some(sl) = self.presentation().slide(slide) else { continue };
+            let Some(sheet) = ibis_doc_model::sheet_calc::sheet_of_slide(sl) else { continue };
+            for c in sheet.cells.iter() {
+                if let Some((r1, r2, c1, c2)) = sel_bounds
+                    && (c.row < r1 || c.row > r2 || c.column < c1 || c.column > c2)
+                {
+                    continue;
+                }
+                if replacement_in_sheet(sheet, c.row, c.column, query, with, options).is_some() {
+                    count += 1;
+                }
+            }
+            if options.comments {
+                for note in &sheet.comments {
+                    if let Some((r1, r2, c1, c2)) = sel_bounds
+                        && (note.row < r1 || note.row > r2 || note.column < c1 || note.column > c2)
+                    {
+                        continue;
+                    }
+                    if replace_text_with_options(&note.text, query, with, options).is_some() {
+                        count += 1;
+                    }
+                }
+            }
+        }
+        count
+    }
+
     /// Replace in every matching cell of the sheet (or workbook when `options.search_workbook` is set) in one atomic step.
+    /// Reports ONLY the actual committed count (`0` if `document.execute` fails or sheet is protected).
     pub(crate) fn replace_all_cells_with_options(&mut self, query: &str, with: &str, options: FindOptions, cx: &mut Context<Self>) -> usize {
         self.commit_cell_edit(cx);
         let sheets = self.find_target_sheets(options.search_workbook);
+        let sel_bounds = self.find_selection_bounds(options);
         let mut commands = Vec::new();
-        let mut total_replaced = 0usize;
+        let mut planned_replaced = 0usize;
 
         for (slide, _) in sheets {
             let Some(sl) = self.presentation().slide(slide) else { continue };
             let Some(sheet) = ibis_doc_model::sheet_calc::sheet_of_slide(sl) else { continue };
-            let positions: Vec<(u32, u32)> = sheet.cells.iter().map(|c| (c.row, c.column)).collect();
+            let positions: Vec<(u32, u32)> = sheet
+                .cells
+                .iter()
+                .filter(|c| {
+                    sel_bounds.map_or(true, |(r1, r2, c1, c2)| {
+                        c.row >= r1 && c.row <= r2 && c.column >= c1 && c.column <= c2
+                    })
+                })
+                .map(|c| (c.row, c.column))
+                .collect();
             let edits: Vec<CellEdit> = positions
                 .into_iter()
                 .filter_map(|(r, c)| replacement_in_sheet(sheet, r, c, query, with, options))
                 .collect();
             if !edits.is_empty() {
-                total_replaced += edits.len();
+                planned_replaced += edits.len();
                 commands.push(Command::Sheet(SheetCommand::SetCells { sheet: slide, edits }));
             }
             if options.comments {
                 let notes = sheet.comments.clone();
                 for note in notes {
+                    if let Some((r1, r2, c1, c2)) = sel_bounds
+                        && (note.row < r1 || note.row > r2 || note.column < c1 || note.column > c2)
+                    {
+                        continue;
+                    }
                     if let Some(new_text) = replace_text_with_options(&note.text, query, with, options) {
-                        total_replaced += 1;
+                        planned_replaced += 1;
                         commands.push(Command::Sheet(SheetCommand::SetComment {
                             sheet: slide,
                             row: note.row,
@@ -659,18 +753,32 @@ impl SlideEditor {
             }
         }
 
-        if !commands.is_empty()
-            && let Err(err) = self.document.execute(commands)
-        {
-            log::warn!("replace all rejected: {err}");
-        }
-        self.status = Some(crate::shell::i18n::format("_xlsx.replaced-n-occurrence-s", &[("n", &total_replaced)]).into());
+        let committed_replaced = if commands.is_empty() {
+            0
+        } else {
+            match self.document.execute(commands) {
+                Ok(_) => planned_replaced,
+                Err(err) => {
+                    log::warn!("replace all rejected: {err}");
+                    self.status = Some(format!("Không thể thay thế: {err}").into());
+                    if let Some(p) = self.sheet_state_mut().and_then(|s| s.find.as_mut()) {
+                        p.replace_preview_count = None;
+                        p.status_note = Some(format!("Không thể thay thế: {err}"));
+                    }
+                    cx.notify();
+                    return 0;
+                }
+            }
+        };
+        self.status = Some(crate::shell::i18n::format("_xlsx.replaced-n-occurrence-s", &[("n", &committed_replaced)]).into());
         // Also refresh find all results if panel is open
         if let Some(p) = self.sheet_state_mut().and_then(|s| s.find.as_mut()) {
             p.results.clear();
+            p.results_page = 0;
+            p.replace_preview_count = None;
         }
         cx.notify();
-        total_replaced
+        committed_replaced
     }
 
     /// Legacy replace_all_cells.
@@ -720,6 +828,7 @@ impl SlideEditor {
                 search_workbook: p.search_workbook,
                 by_columns: p.by_columns,
                 comments: p.comments,
+                within_selection: p.within_selection,
             });
             (q, r, opts)
         };
@@ -873,7 +982,10 @@ impl SlideEditor {
         let search_workbook = p.search_workbook;
         let by_columns = p.by_columns;
         let comments = p.comments;
+        let within_selection = p.within_selection;
         let results = p.results.clone();
+        let results_page = p.results_page;
+        let replace_preview_count = p.replace_preview_count;
         let drag_offset = p.drag_offset;
         let status_note = p.status_note.clone();
 
@@ -908,6 +1020,7 @@ impl SlideEditor {
                 search_workbook: p.search_workbook,
                 by_columns: p.by_columns,
                 comments: p.comments,
+                within_selection: p.within_selection,
             });
             (q, r, opts)
         };
@@ -1031,7 +1144,17 @@ impl SlideEditor {
                         cx.notify();
                     })))
                     .child(crate::shell::chrome::checkbox_button("ov-find-comments", "Ghi chú", comments, false, cx.listener(move |this, _, _, cx| {
-                        if let Some(p) = this.sheet_state_mut().and_then(|s| s.find.as_mut()) { p.comments = !comments; }
+                        if let Some(p) = this.sheet_state_mut().and_then(|s| s.find.as_mut()) {
+                            p.comments = !comments;
+                            p.replace_preview_count = None;
+                        }
+                        cx.notify();
+                    })))
+                    .child(crate::shell::chrome::checkbox_button("ov-find-sel", "Trong vùng chọn", within_selection, false, cx.listener(move |this, _, _, cx| {
+                        if let Some(p) = this.sheet_state_mut().and_then(|s| s.find.as_mut()) {
+                            p.within_selection = !within_selection;
+                            p.replace_preview_count = None;
+                        }
                         cx.notify();
                     }))),
             )
@@ -1074,11 +1197,39 @@ impl SlideEditor {
                             }
                             cx.notify();
                         })))
-                        .child(crate::shell::chrome::action_button("ov-replace-all").small().label("Thay tất cả").on_click(cx.listener(move |this, _, _, cx| {
+                        .child(crate::shell::chrome::action_button("ov-replace-all").small().label(if let Some(n) = replace_preview_count {
+                            format!("Xác nhận thay {n} ô")
+                        } else {
+                            "Thay tất cả".to_string()
+                        }).on_click(cx.listener(move |this, _, _, cx| {
                             let (q, r, opts) = get_values(this, cx);
+                            let already_previewed = this
+                                .sheet_state()
+                                .and_then(|s| s.find.as_ref())
+                                .and_then(|f| f.replace_preview_count);
+                            if already_previewed.is_none() {
+                                let planned = this.preview_replace_all_count(&q, &r, opts);
+                                if let Some(f) = this.sheet_state_mut().and_then(|s| s.find.as_mut()) {
+                                    if planned == 0 {
+                                        f.status_note = Some("Không có ô nào khớp để thay thế · GearEngine".into());
+                                    } else {
+                                        f.replace_preview_count = Some(planned);
+                                        f.status_note = Some(format!(
+                                            "Xem trước: sẽ thay thế {planned} ô (1 bước Ctrl+Z). Bấm lại để xác nhận."
+                                        ));
+                                    }
+                                }
+                                cx.notify();
+                                return;
+                            }
                             let replaced = this.replace_all_cells_with_options(&q, &r, opts, cx);
                             if let Some(f) = this.sheet_state_mut().and_then(|s| s.find.as_mut()) {
-                                f.status_note = Some(format!("Đã thay thế {replaced} ô · GearEngine · 0 token"));
+                                f.replace_preview_count = None;
+                                if replaced > 0 {
+                                    f.status_note = Some(format!("Đã thay thế thực tế {replaced} ô · GearEngine · 0 token"));
+                                } else if f.status_note.is_none() {
+                                    f.status_note = Some("0 ô được thay thế · GearEngine".into());
+                                }
                             }
                             cx.notify();
                         })))
@@ -1096,6 +1247,10 @@ impl SlideEditor {
         }
 
         if !results.is_empty() {
+            const PAGE_SIZE: usize = 50;
+            let total_pages = results.len().div_ceil(PAGE_SIZE).max(1);
+            let page = results_page.min(total_pages - 1);
+            let start = page * PAGE_SIZE;
             let mut list = div()
                 .id("ov-find-results-list")
                 .flex()
@@ -1103,7 +1258,7 @@ impl SlideEditor {
                 .gap(px(2.))
                 .max_h(px(190.))
                 .overflow_y_scroll();
-            for m in results.iter().take(200) {
+            for m in results.iter().skip(start).take(PAGE_SIZE) {
                 let is_sel = m.slide == current_slide && current_cell == Some((m.column, m.row));
                 let (slide, r, c) = (m.slide, m.row, m.column);
                 let display_text = if let Some(ref f) = m.formula {
@@ -1147,9 +1302,63 @@ impl SlideEditor {
                 .child(
                     h_flex()
                         .w_full()
+                        .items_center()
                         .justify_between()
-                        .child(div().text_size(px(11.)).font_weight(FontWeight::SEMIBOLD).text_color(tokens.text.secondary).child("Kết quả tìm kiếm"))
-                        .child(div().text_size(px(11.)).text_color(tokens.text.tertiary).child(format!("{} ô", results.len()))),
+                        .child(
+                            div()
+                                .text_size(px(11.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(tokens.text.secondary)
+                                .child(format!("Kết quả tìm kiếm ({} ô)", results.len())),
+                        )
+                        .child(
+                            h_flex()
+                                .gap(px(4.))
+                                .items_center()
+                                .child(
+                                    div()
+                                        .id("ov-find-page-prev")
+                                        .px(px(6.))
+                                        .py(px(1.))
+                                        .rounded(px(5.))
+                                        .cursor_pointer()
+                                        .text_size(px(11.))
+                                        .text_color(if page > 0 { accent } else { tokens.text.tertiary })
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            if let Some(f) = this.sheet_state_mut().and_then(|s| s.find.as_mut()) {
+                                                f.results_page = f.results_page.saturating_sub(1);
+                                            }
+                                            cx.notify();
+                                        }))
+                                        .child("‹"),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(10.5))
+                                        .text_color(tokens.text.tertiary)
+                                        .child(format!("Trang {}/{}", page + 1, total_pages)),
+                                )
+                                .child(
+                                    div()
+                                        .id("ov-find-page-next")
+                                        .px(px(6.))
+                                        .py(px(1.))
+                                        .rounded(px(5.))
+                                        .cursor_pointer()
+                                        .text_size(px(11.))
+                                        .text_color(if page + 1 < total_pages { accent } else { tokens.text.tertiary })
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            if let Some(f) = this.sheet_state_mut().and_then(|s| s.find.as_mut()) {
+                                                let max_p = f.results.len().div_ceil(50).saturating_sub(1);
+                                                if f.results_page < max_p {
+                                                    f.results_page += 1;
+                                                }
+                                            }
+                                            cx.notify();
+                                        }))
+                                        .child("›"),
+                                ),
+                        ),
                 )
                 .child(list);
         }
