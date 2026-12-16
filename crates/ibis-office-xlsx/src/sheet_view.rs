@@ -272,12 +272,25 @@ pub fn sheet_element(sheet: &Arc<Sheet>, frame: EmuRect, scale: f32, res: &Resou
                         );
                     }
                 }
-                // GearSheet 2.1 Virtualized Screen Grid: paint ONLY the grid lines intersecting the
-                // visible viewport `[left..right] x [top..bottom]` in O(visible_rows + visible_cols)
-                // BEFORE cell fills (so fills cover grid lines cleanly), instead of pre-generating
-                // up to 1,048,576 grid Quads synchronously on the GPUI Main Thread in `Part::Base`.
+                // GearSheet UI — Excel Grid Canvas:
+                // 1) Pure flat #FFFFFF background over the visible sheet area (no gradient/blur/shadow/rounding).
+                // 2) Crisp 1 physical pixel #D4D4D4 gridlines snapped to physical DPI (`1.0 / scale_factor`)
+                //    so horizontal and vertical gridlines have uniform weight with zero blur or double-drawing.
+                if !print {
+                    let vis_left = left.max(0.0);
+                    let vis_right = right.min(w);
+                    let vis_top = top.max(0.0);
+                    let vis_bottom = bottom.min(h);
+                    if vis_right > vis_left && vis_bottom > vis_top {
+                        if let Some(bg_rect) = shown((vis_left, vis_top, vis_right - vis_left, vis_bottom - vis_top)) {
+                            window.paint_quad(fill(snap_fill(bg_rect), hsla(opaque(ibis_doc_model::Rgb(0xFFFFFF)))));
+                        }
+                    }
+                }
                 if !print && sheet.grid_lines {
                     let color = hsla(opaque(ibis_doc_model::Rgb(GRID_COLOR)));
+                    let px1 = (1.0 / scale_factor).max(0.5);
+                    let snap_dev = |v: f32| (v * scale_factor).round() / scale_factor;
                     let default_row_px = (sheet.default_row as f32 * scale).max(1.0);
                     let default_col_px = (sheet.default_column as f32 * scale).max(1.0);
                     let xs = &sheet_layout.column_offsets;
@@ -290,7 +303,7 @@ pub fn sheet_element(sheet: &Arc<Sheet>, frame: EmuRect, scale: f32, res: &Resou
                             let last = ys.last().copied().unwrap_or(0);
                             (last + (r as usize - (len - 1)) as i64 * sheet.default_row) as f32 * scale
                         };
-                        raw.round()
+                        snap_dev(raw)
                     };
                     let x_of = |c: u32| -> f32 {
                         let len = xs.len();
@@ -300,7 +313,7 @@ pub fn sheet_element(sheet: &Arc<Sheet>, frame: EmuRect, scale: f32, res: &Resou
                             let last = xs.last().copied().unwrap_or(0);
                             (last + (c as usize - (len - 1)) as i64 * sheet.default_column) as f32 * scale
                         };
-                        raw.round()
+                        snap_dev(raw)
                     };
                     let row_at_px = |py: f32| -> u32 {
                         if py <= 0.0 {
@@ -320,7 +333,7 @@ pub fn sheet_element(sheet: &Arc<Sheet>, frame: EmuRect, scale: f32, res: &Resou
                         }
                         let last_known_x = xs.last().copied().unwrap_or(0) as f32 * scale;
                         if px_val <= last_known_x {
-                            xs.partition_point(|&cx_emu| (cx_emu as f32 * scale).round() <= px_val).saturating_sub(1) as u32
+                            xs.partition_point(|&cx_emu| snap_dev(cx_emu as f32 * scale) <= px_val).saturating_sub(1) as u32
                         } else {
                             let base_cols = xs.len().saturating_sub(1) as u32;
                             base_cols.saturating_add(((px_val - last_known_x) / default_col_px).floor() as u32)
@@ -361,7 +374,7 @@ pub fn sheet_element(sheet: &Arc<Sheet>, frame: EmuRect, scale: f32, res: &Resou
                                 .map(|m| (x_of(m.first_column), x_of(m.last_column + 1)))
                                 .collect();
                             if cuts.is_empty() {
-                                if let Some(rect) = shown((vis_left, y - 1.0, vis_right - vis_left, 1.0)) {
+                                if let Some(rect) = shown((vis_left, y - px1, vis_right - vis_left, px1)) {
                                     window.paint_quad(fill(on_pixels(rect, true), color));
                                 }
                             } else {
@@ -371,7 +384,7 @@ pub fn sheet_element(sheet: &Arc<Sheet>, frame: EmuRect, scale: f32, res: &Resou
                                     if a > cursor {
                                         let seg_end = a.min(vis_right);
                                         if seg_end > cursor {
-                                            if let Some(rect) = shown((cursor, y - 1.0, seg_end - cursor, 1.0)) {
+                                            if let Some(rect) = shown((cursor, y - px1, seg_end - cursor, px1)) {
                                                 window.paint_quad(fill(on_pixels(rect, true), color));
                                             }
                                         }
@@ -379,7 +392,7 @@ pub fn sheet_element(sheet: &Arc<Sheet>, frame: EmuRect, scale: f32, res: &Resou
                                     cursor = cursor.max(b);
                                 }
                                 if cursor < vis_right {
-                                    if let Some(rect) = shown((cursor, y - 1.0, vis_right - cursor, 1.0)) {
+                                    if let Some(rect) = shown((cursor, y - px1, vis_right - cursor, px1)) {
                                         window.paint_quad(fill(on_pixels(rect, true), color));
                                     }
                                 }
@@ -398,7 +411,7 @@ pub fn sheet_element(sheet: &Arc<Sheet>, frame: EmuRect, scale: f32, res: &Resou
                                 .map(|m| (y_of(m.first_row), y_of(m.last_row + 1)))
                                 .collect();
                             if cuts.is_empty() {
-                                if let Some(rect) = shown((x - 1.0, vis_top, 1.0, vis_bottom - vis_top)) {
+                                if let Some(rect) = shown((x - px1, vis_top, px1, vis_bottom - vis_top)) {
                                     window.paint_quad(fill(on_pixels(rect, false), color));
                                 }
                             } else {
@@ -408,7 +421,7 @@ pub fn sheet_element(sheet: &Arc<Sheet>, frame: EmuRect, scale: f32, res: &Resou
                                     if a > cursor {
                                         let seg_end = a.min(vis_bottom);
                                         if seg_end > cursor {
-                                            if let Some(rect) = shown((x - 1.0, cursor, 1.0, seg_end - cursor)) {
+                                            if let Some(rect) = shown((x - px1, cursor, px1, seg_end - cursor)) {
                                                 window.paint_quad(fill(on_pixels(rect, false), color));
                                             }
                                         }
@@ -416,7 +429,7 @@ pub fn sheet_element(sheet: &Arc<Sheet>, frame: EmuRect, scale: f32, res: &Resou
                                     cursor = cursor.max(b);
                                 }
                                 if cursor < vis_bottom {
-                                    if let Some(rect) = shown((x - 1.0, cursor, 1.0, vis_bottom - cursor)) {
+                                    if let Some(rect) = shown((x - px1, cursor, px1, vis_bottom - cursor)) {
                                         window.paint_quad(fill(on_pixels(rect, false), color));
                                     }
                                 }

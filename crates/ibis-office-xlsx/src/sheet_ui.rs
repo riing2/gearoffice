@@ -313,11 +313,11 @@ pub(crate) fn cells_of_selection<'a>(
 /// The headers' background, lines and labels.
 const HEADER_BACKGROUND: u32 = 0xf3f3f3;
 const HEADER_LINE: u32 = 0xd4d4d4;
-const HEADER_TEXT: u32 = 0x444444;
+const HEADER_TEXT: u32 = 0x374151;
 /// The headers of the selected rows and columns.
 const HEADER_SELECTED: u32 = 0xd3e7d9;
 /// Size of the labels in the headers, in pixels.
-const HEADER_FONT_SIZE: f32 = 11.0;
+const HEADER_FONT_SIZE: f32 = 11.5;
 
 /// The letters of a column, such as `AB`.
 pub(crate) fn column_letters(column: u32) -> String {

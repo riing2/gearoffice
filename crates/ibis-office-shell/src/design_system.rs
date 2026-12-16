@@ -824,24 +824,25 @@ impl GearTheme {
             1.0
         } else if Self::is_ultra_glass() {
             match scheme {
-                ColorScheme::Light => 0.62,
-                ColorScheme::Dark => 0.66,
+                ColorScheme::Light => 0.92,
+                ColorScheme::Dark => 0.90,
             }
         } else {
             match scheme {
-                ColorScheme::Light => 0.86,
-                ColorScheme::Dark => 0.88,
+                ColorScheme::Light => 0.96,
+                ColorScheme::Dark => 0.94,
             }
         };
+        // Rich Microsoft Office-inspired module header colors (Word Blue, Excel Green, PowerPoint Orange, PDF Red)
         match (scheme, kind) {
-            (ColorScheme::Light, Kind::Document) => (hex_hsla(0xdbeafe, a), hex_hsla(0xbfdbfe, 0.85)),
-            (ColorScheme::Light, Kind::Workbook) => (hex_hsla(0xd1fae5, a), hex_hsla(0xa7f3d0, 0.85)),
-            (ColorScheme::Light, Kind::Presentation) => (hex_hsla(0xffedd5, a), hex_hsla(0xfed7aa, 0.85)),
-            (ColorScheme::Light, Kind::Pdf) => (hex_hsla(0xffe4e6, a), hex_hsla(0xfecdd3, 0.85)),
-            (ColorScheme::Dark, Kind::Document) => (hex_hsla(0x172554, a), hex_hsla(0x1e3a8a, 0.85)),
-            (ColorScheme::Dark, Kind::Workbook) => (hex_hsla(0x064e3b, a), hex_hsla(0x065f46, 0.85)),
-            (ColorScheme::Dark, Kind::Presentation) => (hex_hsla(0x431407, a), hex_hsla(0x7c2d12, 0.85)),
-            (ColorScheme::Dark, Kind::Pdf) => (hex_hsla(0x4c0519, a), hex_hsla(0x881337, 0.85)),
+            (ColorScheme::Light, Kind::Document) => (hex_hsla(0x185abd, a), hex_hsla(0x124799, 0.90)),
+            (ColorScheme::Light, Kind::Workbook) => (hex_hsla(0x107c41, a), hex_hsla(0x0b5d30, 0.90)),
+            (ColorScheme::Light, Kind::Presentation) => (hex_hsla(0xc43e1c, a), hex_hsla(0x9b2f14, 0.90)),
+            (ColorScheme::Light, Kind::Pdf) => (hex_hsla(0xb91c1c, a), hex_hsla(0x991b1b, 0.90)),
+            (ColorScheme::Dark, Kind::Document) => (hex_hsla(0x123e8a, a), hex_hsla(0x1e3a8a, 0.90)),
+            (ColorScheme::Dark, Kind::Workbook) => (hex_hsla(0x0b562d, a), hex_hsla(0x065f46, 0.90)),
+            (ColorScheme::Dark, Kind::Presentation) => (hex_hsla(0x8f2b11, a), hex_hsla(0x7c2d12, 0.90)),
+            (ColorScheme::Dark, Kind::Pdf) => (hex_hsla(0x7f1d1d, a), hex_hsla(0x881337, 0.90)),
         }
     }
 

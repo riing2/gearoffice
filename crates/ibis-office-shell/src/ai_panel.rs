@@ -6953,21 +6953,21 @@ fn chat_body(ai: &AiPanel, kind: Kind, tier: &str, _plan: Option<&str>, _server_
             || (!message.streaming && message.total_duration_ms > 0);
 
         if is_thinking {
-            // Compact Apple iMessage-style 3-dot pill across ALL 4 apps with subtle, calm micro-bounce (`1.8px`).
+            // Smooth, slightly larger 3-dot wave pill (`8px` dots, silky cosine ease, `3.2px` gentle float).
             let make_dot = |dot_i: usize, phase: f32| -> AnyElement {
-                let base = div().size(px(5.5)).rounded_full().bg(app_dot_color);
+                let base = div().size(px(8.0)).rounded_full().bg(app_dot_color);
                 if reduce_motion {
-                    base.opacity(0.42 + 0.28 * dot_i as f32).into_any_element()
+                    base.opacity(0.45 + 0.25 * dot_i as f32).into_any_element()
                 } else {
                     base.with_animation(
                         SharedString::from(format!("ai-wave-dot-{index}-{dot_i}")),
-                        Animation::new(std::time::Duration::from_millis(1050)).repeat(),
+                        Animation::new(std::time::Duration::from_millis(1350)).repeat(),
                         move |el, t| {
                             let angle = (t + phase) * std::f32::consts::TAU;
-                            let wave = ((angle.sin() + 1.0) * 0.5).powi(2);
-                            el.opacity(0.32 + 0.68 * wave)
-                                .mb(px(wave * 1.8))
-                                .mt(px((1.0 - wave) * 1.8))
+                            let wave = 0.5 - 0.5 * angle.cos();
+                            el.opacity(0.34 + 0.66 * wave)
+                                .mb(px(wave * 3.2))
+                                .mt(px((1.0 - wave) * 3.2))
                         },
                     )
                     .into_any_element()

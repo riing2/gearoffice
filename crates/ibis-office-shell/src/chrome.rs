@@ -2022,7 +2022,7 @@ impl SlideEditor {
     pub(crate) fn render_title_row(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let editor = cx.entity().downgrade();
         let tokens = crate::design_system::GearTheme::current();
-        let controls = render_window_controls(window, &editor, false);
+        let controls = render_window_controls(window, &editor, self.has_document);
         let pr = if controls.is_some() { px(0.) } else { px(12.) };
         let (header_bg, header_border) = if self.has_document {
             crate::design_system::GearTheme::header_surface(tokens.scheme, self.kind())
@@ -2192,9 +2192,9 @@ impl SlideEditor {
         let row = row.child(system_menu_icon(false));
         #[cfg(not(target_arch = "wasm32"))]
         let row = if !crate::host::is_connected() && !self.shows_back_to_start() {
-            let brand_fg: Hsla = if is_dark { gpui::rgb(0xF3F4F6).into() } else { gpui::rgb(0x182130).into() };
-            let office_fg: Hsla = if is_dark { gpui::rgb(0x38BDF8).into() } else { gpui::rgb(0x2563EB).into() };
-            let hover_bg: Hsla = gpui::rgba(if is_dark { 0xFFFFFF_18 } else { 0xFFFFFF_73 }).into();
+            let brand_fg: Hsla = gpui::white().into();
+            let office_fg: Hsla = gpui::rgba(0xFFFFFF_D9).into();
+            let hover_bg: Hsla = gpui::rgba(0xFFFFFF_24).into();
             row.child(
                 h_flex()
                     .id("title-brand-name")
