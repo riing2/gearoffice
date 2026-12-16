@@ -1,0 +1,6 @@
+id = "admin.decision"
+name = "Quyết định cá biệt"
+version = "1.0.0"
+category = "administrative"
+description = "Mẫu 1.2/1.3 NĐ 30/2020/NĐ-CP: QUYẾT ĐỊNH + trích yếu + thẩm quyền + Căn cứ nghiêng + Điều 1/2/3."
+triggers = ["quyết định", "ban hành quy chế", "phê duyệt", "thành lập"]

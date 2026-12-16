@@ -1,0 +1,118 @@
+[
+  {
+    "facts": [
+      {
+        "id": "F1",
+        "text": "Xã Minh An gieo cấy 400 ha lúa vụ Mùa",
+        "source_ref": "synthetic_fixture"
+      },
+      {
+        "id": "F2",
+        "text": "Đến 15/10 thu hoạch 180 ha",
+        "source_ref": "synthetic_fixture"
+      },
+      {
+        "id": "F3",
+        "text": "Hợp tác xã thông báo lịch máy gặt cho các hộ",
+        "source_ref": "synthetic_fixture"
+      },
+      {
+        "id": "F4",
+        "text": "Phần diện tích còn lại dự kiến thu hoạch theo độ chín",
+        "source_ref": "synthetic_fixture"
+      }
+    ],
+    "synthetic": true,
+    "expected": {
+      "title": "Nông dân xã Minh An thu hoạch 180 ha lúa Mùa",
+      "lead": "Đến ngày 15/10, xã Minh An đã thu hoạch 180 ha trong tổng số 400 ha lúa gieo cấy vụ Mùa. Hợp tác xã thông báo lịch máy gặt để các hộ chủ động thu hoạch.",
+      "body": [
+        {
+          "role": "metrics",
+          "text": "Vụ Mùa năm nay, diện tích gieo cấy của xã đạt 400 ha. Tính đến ngày 15/10, 180 ha đã được thu hoạch.",
+          "fact_ids": [
+            "F1",
+            "F2"
+          ]
+        },
+        {
+          "role": "outlook",
+          "text": "Hợp tác xã thông báo lịch máy gặt cho các hộ; phần diện tích còn lại dự kiến được thu hoạch theo độ chín.",
+          "fact_ids": [
+            "F3",
+            "F4"
+          ]
+        }
+      ],
+      "captions": [],
+      "missing_facts": [],
+      "readiness": "needs_review",
+      "title_fact_ids": [
+        "F1",
+        "F2",
+        "F3",
+        "F4"
+      ],
+      "lead_fact_ids": [
+        "F1",
+        "F2",
+        "F3",
+        "F4"
+      ]
+    }
+  },
+  {
+    "facts": [
+      {
+        "id": "F1",
+        "text": "Phiên chợ Minh An có 24 gian hàng",
+        "source_ref": "synthetic_fixture"
+      },
+      {
+        "id": "F2",
+        "text": "8 gian hàng giới thiệu nông sản địa phương",
+        "source_ref": "synthetic_fixture"
+      },
+      {
+        "id": "F3",
+        "text": "Chương trình diễn ra 2 ngày",
+        "source_ref": "synthetic_fixture"
+      }
+    ],
+    "synthetic": true,
+    "expected": {
+      "title": "Minh An tổ chức phiên chợ với 24 gian hàng, giới thiệu nông sản địa phương",
+      "lead": "Phiên chợ Minh An diễn ra trong 2 ngày với 24 gian hàng, trong đó 8 gian giới thiệu nông sản địa phương.",
+      "body": [
+        {
+          "role": "metrics",
+          "text": "Bên cạnh các gian hàng khác, 8 gian dành cho giới thiệu nông sản địa phương.",
+          "fact_ids": [
+            "F1",
+            "F2"
+          ]
+        },
+        {
+          "role": "event",
+          "text": "Chương trình kéo dài 2 ngày.",
+          "fact_ids": [
+            "F3"
+          ]
+        }
+      ],
+      "captions": [],
+      "missing_facts": [],
+      "readiness": "needs_review",
+      "title_fact_ids": [
+        "F1",
+        "F2",
+        "F3"
+      ],
+      "lead_fact_ids": [
+        "F1",
+        "F2",
+        "F3"
+      ]
+    }
+  }
+]

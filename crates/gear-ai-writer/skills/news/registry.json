@@ -1,0 +1,56 @@
+{
+  "version": "1.0.0",
+  "mode": "news_editorial",
+  "common": "skills/news/_common/SKILL.md",
+  "skills": [
+    {
+      "id": "news.conference",
+      "name": "Hội nghị, kỳ họp",
+      "manifest": "skills/news/conference/skill.toml",
+      "description": "Hội nghị tổng kết, sơ kết, họp chuyên đề, tiếp xúc cử tri, tập huấn, đối thoại. Không dùng cho dự thảo nghị quyết hoặc biên bản."
+    },
+    {
+      "id": "news.leadership",
+      "name": "Hoạt động lãnh đạo, kiểm tra",
+      "manifest": "skills/news/leadership/skill.toml",
+      "description": "Đi kiểm tra, làm việc, thăm hỏi mang tính công vụ, khảo sát tiến độ."
+    },
+    {
+      "id": "news.economy",
+      "name": "Kinh tế, nông nghiệp",
+      "manifest": "skills/news/economy/skill.toml",
+      "description": "Sản xuất, thu hoạch, đầu tư công, thương mại, OCOP, nguồn lực, tiến độ dự án."
+    },
+    {
+      "id": "news.culture",
+      "name": "Văn hóa, thể thao, lễ hội",
+      "manifest": "skills/news/culture/skill.toml",
+      "description": "Hoạt động văn nghệ, lễ kỷ niệm, thể thao, di sản, sinh hoạt cộng đồng."
+    },
+    {
+      "id": "news.education",
+      "name": "Giáo dục, trường học",
+      "manifest": "skills/news/education/skill.toml",
+      "description": "Hoạt động giáo dục, chuyên đề, trải nghiệm, thi đua nhà trường, hội thi, tập huấn giáo viên."
+    },
+    {
+      "id": "news.welfare",
+      "name": "Y tế, an sinh xã hội",
+      "manifest": "skills/news/welfare/skill.toml",
+      "description": "Khám sàng lọc, hỗ trợ, chăm lo người có công, thăm hỏi, trao quà, dịch vụ cộng đồng."
+    },
+    {
+      "id": "news.community_story",
+      "name": "Gương người tốt, chuyện cộng đồng",
+      "manifest": "skills/news/community_story/skill.toml",
+      "description": "Bài phản ánh điển hình, nếp nhà, nghề truyền thống, hành động cộng đồng."
+    },
+    {
+      "id": "news.public_information",
+      "name": "Thông tin, hướng dẫn, thông báo",
+      "manifest": "skills/news/public_information/skill.toml",
+      "description": "Lịch tiếp nhận, thủ tục, đăng ký, cảnh báo, thông báo dịch vụ; không thay văn bản pháp lý chính thức."
+    }
+  ],
+  "runtime_note": "Chỉ nạp core và một skill phù hợp; ví dụ tối đa một nếu cần. Schema được chuyển vào structured output hoặc validator; không nối tất cả file vào prompt."
+}

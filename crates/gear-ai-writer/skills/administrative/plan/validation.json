@@ -1,0 +1,7 @@
+{
+  "checks": [
+    { "id": "nd30_structure", "severity": "error", "rule": "Đúng cấu trúc thể thức Nghị định 30/2020/NĐ-CP và profile cơ quan." },
+    { "id": "no_fabricated_facts", "severity": "error", "rule": "Không bịa số văn bản, ngày ký, tên người ký hay căn cứ pháp lý hết hiệu lực." },
+    { "id": "mandatory_signer", "severity": "error", "rule": "Có khối ký đúng thẩm quyền/vai trò ở cuối văn bản." }
+  ]
+}

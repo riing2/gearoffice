@@ -3249,6 +3249,90 @@ impl SlideEditor {
         let track = self.flow().is_some_and(|d| d.track_changes);
         let who = crate::comments::comment_author();
         if start != end {
+            // Full-document selection (`Ctrl+A` → `Delete`/`Backspace`): when the document starts
+            // or ends with a Table (e.g. NĐ30 2-column NationalHeader or SignatureBlock), `start`
+            // and `end` live in different containers (`Cell` vs `Body`), so `FlowCommand::Delete`
+            // would fail with `IndexOutOfRange`. Replace the body cleanly with one empty paragraph
+            // (preserving one anchor paragraph ID for incremental DOCX save & 1-step Undo).
+            let is_full_doc = self.document_edge(false) == Some(start)
+                && self.document_edge(true) == Some(end);
+            let same_container = self.flow().is_some_and(|d| {
+                flow_command::locate(d, start.para).map(|l| l.0)
+                    == flow_command::locate(d, end.para).map(|l| l.0)
+            });
+            if is_full_doc && !track {
+                if let Some(doc) = self.flow() {
+                    let old_count = doc.body.len();
+                    let keep_id = doc
+                        .body
+                        .iter()
+                        .find_map(|b| match b {
+                            Block::Paragraph(p) => Some(p.id),
+                            _ => None,
+                        })
+                        .unwrap_or_else(|| doc.new_id());
+                    let mut empty_p = FlowParagraph {
+                        id: keep_id,
+                        ..FlowParagraph::default()
+                    };
+                    empty_p.resolve(&doc.styles);
+                    let cmd = FlowCommand::ReplaceBlockRange {
+                        container: Container::Body,
+                        index: 0,
+                        remove: old_count,
+                        blocks: vec![Block::Paragraph(empty_p)],
+                    };
+                    if self.run_flow(vec![cmd], cx) {
+                        self.set_caret(FlowPos::new(keep_id, 0), false, cx);
+                        self.scroll_to_caret(cx);
+                    }
+                    return;
+                }
+            }
+            if !same_container && !track {
+                // Cross-container selection (e.g. dragged from a table cell into body text or across tables):
+                // find the spanned top-level Body block indices and delete them cleanly.
+                if let Some(doc) = self.flow() {
+                    let body_idx_of = |pid: u32| -> Option<usize> {
+                        doc.body.iter().position(|b| match b {
+                            Block::Paragraph(p) => p.id == pid,
+                            Block::Table(t) => t.rows.iter().any(|r| {
+                                r.cells.iter().any(|c| {
+                                    c.blocks.iter().any(|cb| matches!(cb, Block::Paragraph(p) if p.id == pid))
+                                })
+                            }),
+                        })
+                    };
+                    if let (Some(i0), Some(i1)) = (body_idx_of(start.para), body_idx_of(end.para)) {
+                        let lo = i0.min(i1);
+                        let hi = i0.max(i1);
+                        let keep_id = doc
+                            .body[lo..=hi]
+                            .iter()
+                            .find_map(|b| match b {
+                                Block::Paragraph(p) => Some(p.id),
+                                _ => None,
+                            })
+                            .unwrap_or_else(|| doc.new_id());
+                        let mut empty_p = FlowParagraph {
+                            id: keep_id,
+                            ..FlowParagraph::default()
+                        };
+                        empty_p.resolve(&doc.styles);
+                        let cmd = FlowCommand::ReplaceBlockRange {
+                            container: Container::Body,
+                            index: lo,
+                            remove: hi - lo + 1,
+                            blocks: vec![Block::Paragraph(empty_p)],
+                        };
+                        if self.run_flow(vec![cmd], cx) {
+                            self.set_caret(FlowPos::new(keep_id, 0), false, cx);
+                            self.scroll_to_caret(cx);
+                        }
+                        return;
+                    }
+                }
+            }
             let commands = if track {
                 vec![FlowCommand::TrackDelete { from: start, to: end, author: who.author, date: who.date }]
             } else if start.para == end.para && !self.resources.markup_view.showing_markup() {

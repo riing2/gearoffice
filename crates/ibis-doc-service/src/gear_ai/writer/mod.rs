@@ -77,6 +77,8 @@ pub struct WriterIntelligenceEngine {
     pub tool_registry: WriterToolRegistry,
     config: RwLock<SpecializedEngineConfig>,
     memory: RwLock<WriterConversationMemory>,
+    /// Explicit user-selected Skill from the `[Tự động ▾]` UI picker (`None` = Auto-route).
+    selected_skill: RwLock<Option<gear_ai_writer::SkillId>>,
 }
 
 impl WriterIntelligenceEngine {
@@ -85,6 +87,7 @@ impl WriterIntelligenceEngine {
             tool_registry: WriterToolRegistry::new(),
             config: RwLock::new(SpecializedEngineConfig::writer_default()),
             memory: RwLock::new(WriterConversationMemory::new()),
+            selected_skill: RwLock::new(None),
         }
     }
 
@@ -98,6 +101,14 @@ impl WriterIntelligenceEngine {
 
     pub fn set_adaptive_tier(&self, tier: AdaptiveTier) {
         self.config.write().unwrap_or_else(|e| e.into_inner()).adaptive_tier = tier;
+    }
+
+    pub fn selected_skill(&self) -> Option<gear_ai_writer::SkillId> {
+        *self.selected_skill.read().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn set_selected_skill(&self, skill: Option<gear_ai_writer::SkillId>) {
+        *self.selected_skill.write().unwrap_or_else(|e| e.into_inner()) = skill;
     }
 
     pub fn memory(&self) -> &RwLock<WriterConversationMemory> {
@@ -114,13 +125,37 @@ impl WriterIntelligenceEngine {
     ) -> WriterPreparedTurn {
         let cfg = self.config();
         let has_sel = ctx.selected_text.as_deref().is_some_and(|s| !s.trim().is_empty());
-        let (packs, scope, auto_tier) = select_writer_packs(user_prompt, ctx.is_empty, has_sel);
+        let resolved_skill = gear_ai_writer::route_intent_and_skill(
+            user_prompt,
+            self.selected_skill(),
+            ctx.is_empty,
+        );
+        let (packs, raw_scope, auto_tier) = select_writer_packs(user_prompt, ctx.is_empty, has_sel);
+        let scope = match resolved_skill.intent {
+            gear_ai_writer::WriterIntent::Chat | gear_ai_writer::WriterIntent::Question => {
+                WriterOperationScope::AnswerQuestion
+            }
+            gear_ai_writer::WriterIntent::Review => WriterOperationScope::ReviewDocument,
+            gear_ai_writer::WriterIntent::Format => WriterOperationScope::FormatDocument,
+            gear_ai_writer::WriterIntent::Edit => {
+                if has_sel {
+                    WriterOperationScope::ReplaceSelection
+                } else {
+                    WriterOperationScope::EditExistingContent
+                }
+            }
+            gear_ai_writer::WriterIntent::Create => WriterOperationScope::CreateDocument,
+        };
+        let _ = raw_scope;
         let resolved_tier = match cfg.adaptive_tier {
             AdaptiveTier::Auto => auto_tier,
             explicit => explicit,
         };
-        let include_legal = packs.contains(&WriterPromptPack::LegalIntelligence)
-            || packs.contains(&WriterPromptPack::AdministrativeWriting);
+        let is_news_skill = matches!(resolved_skill.skill, Some(gear_ai_writer::SkillId::News(_)));
+        let include_legal = !is_news_skill
+            && resolved_skill.intent != gear_ai_writer::WriterIntent::Chat
+            && (packs.contains(&WriterPromptPack::LegalIntelligence)
+                || packs.contains(&WriterPromptPack::AdministrativeWriting));
 
         let catalog_txt = self
             .tool_registry
@@ -144,6 +179,11 @@ impl WriterIntelligenceEngine {
             (!mem_block.is_empty()).then_some(mem_block.as_str()),
             &catalog_txt,
         );
+        // Inject ONLY the single active Skill's rules & schema contract (GearAI Skill Engine 1.0).
+        if let Some(sk) = resolved_skill.skill {
+            let skill_block = sk.render_prompt_block();
+            system_prompt = format!("{skill_block}\n\n{system_prompt}");
+        }
         let budget = resolved_tier.context_budget_chars(cfg.context_budget_chars);
         if system_prompt.chars().count() > budget {
             system_prompt = system_prompt.chars().take(budget).collect();

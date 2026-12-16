@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["doc_type", "blocks"],
+  "properties": {
+    "doc_type": { "type": "string" },
+    "blocks": { "type": "array", "minItems": 2 }
+  }
+}

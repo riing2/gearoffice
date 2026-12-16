@@ -811,3 +811,73 @@ fn duplicate_date_location_and_vv_after_national_header_are_merged_cleanly() {
         "Must have exactly ONE V/v line (inside NationalHeader left col):\n{full_text}"
     );
 }
+
+#[test]
+fn synthetic_news_conference_zero_manual_format_docx_roundtrip() {
+    // 100% synthetic NewsDraft JSON matching GearAI_News_Skills_1.0/skills/news/conference/schema.json.
+    let news_json = r#"{
+      "doc_type": "news_article",
+      "skill_id": "news.conference",
+      "title": "UBND xã Bình An tổ chức hội nghị tổng kết nhiệm vụ phát triển kinh tế - xã hội năm 2026",
+      "title_fact_ids": ["F1"],
+      "lead": "Sáng ngày 15/12/2026, UBND xã Bình An tổ chức hội nghị tổng kết thực hiện nhiệm vụ năm 2026 và triển khai phương hướng năm 2027, ghi nhận 8/8 chỉ tiêu cơ bản đạt và vượt kế hoạch đề ra.",
+      "lead_fact_ids": ["F1", "F2"],
+      "body": [
+        {
+          "role": "event",
+          "text": "Hội nghị diễn ra tại hội trường trụ sở UBND xã Bình An do UBND xã chủ trì, với sự tham dự của đại diện Đảng ủy, HĐND, Ủy ban MTTQ xã cùng trưởng các thôn, xóm trên địa bàn.",
+          "fact_ids": ["F1"]
+        },
+        {
+          "role": "reports",
+          "text": "Theo báo cáo tại hội nghị, tổng thu ngân sách địa phương năm 2026 ước đạt 12,4 tỷ đồng, đạt 105% dự toán giao; công tác cải cách thủ tục hành chính tiếp nhận và giải quyết đúng hạn 98,5% hồ sơ.",
+          "fact_ids": ["F2"]
+        },
+        {
+          "role": "discussion",
+          "text": "Tại phần thảo luận, đại biểu các thôn tập trung kiến nghị nâng cấp tuyến đường nội đồng khu vực phía Đông và đẩy nhanh tiến độ cấp giấy chứng nhận quyền sử dụng đất.",
+          "fact_ids": ["F3"]
+        },
+        {
+          "role": "follow_up",
+          "text": "Kết luận hội nghị, đồng chí Nguyễn Văn Mẫu, Chủ tịch UBND xã đề nghị các bộ phận chuyên môn rà soát từng kiến nghị cụ thể, xây dựng kế hoạch triển khai ngay từ quý I năm 2027.",
+          "fact_ids": ["F4"]
+        }
+      ],
+      "captions": [
+        {
+          "image_id": "IMG1",
+          "text": "Quang cảnh hội nghị tổng kết nhiệm vụ năm 2026 tại hội trường UBND xã Bình An.",
+          "fact_ids": ["F1"]
+        }
+      ],
+      "missing_facts": [],
+      "readiness": "needs_review"
+    }"#;
+
+    let (draft, val_report) =
+        ibis_doc_service::structured_doc::parse_and_validate_news_draft(news_json)
+            .expect("Must parse NewsDraft JSON cleanly");
+    assert!(val_report.passed, "Valid NewsDraft must pass Rust validator: {:?}", val_report.errors);
+    assert!(val_report.warnings.is_empty(), "Clean NewsDraft should have zero warnings: {:?}", val_report.warnings);
+
+    let spec = parse_document_spec(news_json);
+    assert_eq!(spec.doc_type, DocType::NewsArticle);
+
+    let (saved_bytes, flow) = build_and_roundtrip_docx(&spec);
+    let out_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/synthetic_news_conference_golden.docx");
+    let _ = std::fs::write(&out_path, &saved_bytes);
+
+    let full_text = collect_all_text(&flow);
+    assert!(full_text.contains(&draft.title));
+    assert!(full_text.contains(&draft.lead));
+
+    // Strictly separate from Administrative Docs: ZERO Quốc hiệu, Tiêu ngữ, Số:, Nơi nhận:, or leaked metadata!
+    assert!(!full_text.contains("CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM"), "News article must NOT have Quốc hiệu");
+    assert!(!full_text.contains("Độc lập - Tự do - Hạnh phúc"), "News article must NOT have Tiêu ngữ");
+    assert!(!full_text.contains("Nơi nhận:"), "News article must NOT have Nơi nhận");
+    assert!(!full_text.contains("fact_ids"), "Must NOT leak fact_ids into Word document");
+    assert!(!full_text.contains("needs_review"), "Must NOT leak readiness into Word document");
+    assert!(!full_text.contains("F1"), "Must NOT leak raw fact IDs into Word document");
+}

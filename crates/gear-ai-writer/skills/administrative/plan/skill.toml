@@ -1,0 +1,6 @@
+id = "admin.plan"
+name = "Kế hoạch"
+version = "1.0.0"
+category = "administrative"
+description = "Mẫu 1.4 NĐ 30/2020/NĐ-CP: KẾ HOẠCH + Mục đích yêu cầu + Nội dung tiến độ (bảng phân công) + Tổ chức thực hiện."
+triggers = ["kế hoạch", "triển khai thực hiện", "lộ trình"]

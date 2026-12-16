@@ -1,0 +1,117 @@
+[
+  {
+    "facts": [
+      {
+        "id": "F1",
+        "text": "Một hộ ở thôn A tự nguyện hiến 12 m² đất để mở lối đi chung",
+        "source_ref": "synthetic_fixture"
+      },
+      {
+        "id": "F2",
+        "text": "Người dân trong thôn cùng dọn phần lối đi đã được mở rộng",
+        "source_ref": "synthetic_fixture"
+      },
+      {
+        "id": "F3",
+        "text": "Không có phát biểu nguyên văn",
+        "source_ref": "synthetic_fixture"
+      }
+    ],
+    "synthetic": true,
+    "expected": {
+      "title": "Từ phần đất tự nguyện hiến đến lối đi chung của thôn A",
+      "lead": "Một hộ dân ở thôn A tự nguyện hiến 12 m² đất để mở rộng lối đi chung. Sau đó, người dân trong thôn cùng dọn phần lối đi đã được mở rộng.",
+      "body": [
+        {
+          "role": "action",
+          "text": "Phần đất 12 m² được hộ dân tự nguyện hiến phục vụ mở lối đi chung của thôn.",
+          "fact_ids": [
+            "F1"
+          ]
+        },
+        {
+          "role": "community",
+          "text": "Sau khi mở rộng, người dân trong thôn cùng tham gia dọn phần lối đi này.",
+          "fact_ids": [
+            "F2"
+          ]
+        },
+        {
+          "role": "meaning",
+          "text": "Việc hiến đất và cùng dọn lối đi là những hoạt động cụ thể vì không gian sử dụng chung của khu dân cư.",
+          "fact_ids": [
+            "F1",
+            "F2"
+          ]
+        }
+      ],
+      "captions": [],
+      "missing_facts": [],
+      "readiness": "needs_review",
+      "title_fact_ids": [
+        "F1",
+        "F2",
+        "F3"
+      ],
+      "lead_fact_ids": [
+        "F1",
+        "F2",
+        "F3"
+      ]
+    }
+  },
+  {
+    "facts": [
+      {
+        "id": "F1",
+        "text": "Tổ khuyến học thôn A mở buổi đọc sách hằng tuần tại nhà văn hóa",
+        "source_ref": "synthetic_fixture"
+      },
+      {
+        "id": "F2",
+        "text": "Có 20 trẻ tham gia buổi đầu",
+        "source_ref": "synthetic_fixture"
+      },
+      {
+        "id": "F3",
+        "text": "Tổ khuyến học quản lý sách",
+        "source_ref": "synthetic_fixture"
+      }
+    ],
+    "synthetic": true,
+    "expected": {
+      "title": "Buổi đọc sách hằng tuần tại Nhà văn hóa thôn A",
+      "lead": "Tổ khuyến học thôn A tổ chức buổi đọc sách tại nhà văn hóa theo hình thức sinh hoạt hằng tuần. Buổi đầu có 20 trẻ tham gia.",
+      "body": [
+        {
+          "role": "action",
+          "text": "Sách do Tổ khuyến học quản lý, phục vụ hoạt động đọc sách tại nhà văn hóa thôn.",
+          "fact_ids": [
+            "F1",
+            "F3"
+          ]
+        },
+        {
+          "role": "evidence",
+          "text": "Buổi sinh hoạt đầu tiên ghi nhận 20 trẻ tham gia.",
+          "fact_ids": [
+            "F2"
+          ]
+        }
+      ],
+      "captions": [],
+      "missing_facts": [],
+      "readiness": "needs_review",
+      "title_fact_ids": [
+        "F1",
+        "F2",
+        "F3"
+      ],
+      "lead_fact_ids": [
+        "F1",
+        "F2",
+        "F3"
+      ]
+    }
+  }
+]

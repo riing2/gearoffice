@@ -21,7 +21,11 @@ use crate::memory::WriterConversationMemory;
 use crate::planner::{WriterTaskPlan, WriterTaskPlanner};
 use crate::port::WriterDocumentPort;
 use crate::prompts::{
-    WriterOperationScope, WriterPromptPack, compose_writer_system_prompt,
+    WriterOperationScope, WriterPromptPack, compose_writer_system_prompt_with_skill,
+};
+use crate::skill_engine::{
+    ResolvedSkillTurn, SkillId, SkillTokenMetrics, WriterIntent, estimate_tokens,
+    route_intent_and_skill,
 };
 use crate::recovery::{WriterErrorRecovery, WriterRecoveryAction};
 use crate::state::{
@@ -39,6 +43,8 @@ pub struct WriterPreparedTurn {
     pub scope: WriterOperationScope,
     pub resolved_tier: WriterAdaptiveTier,
     pub include_legal: bool,
+    pub resolved_skill: ResolvedSkillTurn,
+    pub token_metrics: SkillTokenMetrics,
     pub system_prompt: String,
     pub native_tools: Vec<Value>,
 }
@@ -96,6 +102,10 @@ impl WriterIntelligenceEngine {
         self.config.write().unwrap_or_else(|e| e.into_inner()).adaptive_tier = tier;
     }
 
+    pub fn set_selected_skill(&self, skill: Option<SkillId>) {
+        self.config.write().unwrap_or_else(|e| e.into_inner()).selected_skill = skill;
+    }
+
     pub fn memory(&self) -> &RwLock<WriterConversationMemory> {
         &self.memory
     }
@@ -111,12 +121,31 @@ impl WriterIntelligenceEngine {
     ) -> WriterPreparedTurn {
         let cfg = self.config();
         let has_sel = ctx.selected_text.as_deref().is_some_and(|s| !s.trim().is_empty());
+        let resolved_skill = route_intent_and_skill(user_prompt, cfg.selected_skill, ctx.is_empty);
         let plan = self.planner.plan(user_prompt, ctx.is_empty, has_sel);
+        let effective_scope = match resolved_skill.intent {
+            WriterIntent::Chat | WriterIntent::Question => WriterOperationScope::AnswerQuestion,
+            WriterIntent::Review => WriterOperationScope::ReviewDocument,
+            WriterIntent::Format => WriterOperationScope::FormatDocument,
+            WriterIntent::Edit => {
+                if has_sel {
+                    WriterOperationScope::ReplaceSelection
+                } else {
+                    WriterOperationScope::EditExistingContent
+                }
+            }
+            WriterIntent::Create => WriterOperationScope::CreateDocument,
+        };
         let resolved_tier = match cfg.adaptive_tier {
             WriterAdaptiveTier::Auto => plan.recommended_tier,
             explicit => explicit,
         };
-        let include_legal = plan.include_legal_tools && policy.allow_legal_tools;
+        // Only load legal tools for administrative/legal tasks — NEVER for News or casual Chat!
+        let is_news_skill = matches!(resolved_skill.skill, Some(SkillId::News(_)));
+        let include_legal = !is_news_skill
+            && resolved_skill.intent != WriterIntent::Chat
+            && plan.include_legal_tools
+            && policy.allow_legal_tools;
         let mem_block = {
             let guard = self.memory.read().unwrap_or_else(|e| e.into_inner());
             let formatted = guard.format_for_prompt(&ctx.document_id);
@@ -127,23 +156,32 @@ impl WriterIntelligenceEngine {
         let tools_catalog =
             self.tool_registry
                 .compact_catalog_text(raw_catalog, ctx.read_only, policy, include_legal);
-        let system_prompt = compose_writer_system_prompt(
+        let system_prompt = compose_writer_system_prompt_with_skill(
             &plan.active_packs,
-            plan.scope,
+            effective_scope,
+            resolved_skill.skill,
             &env_block,
             &context_block,
             mem_block.as_deref(),
             &tools_catalog,
         );
+        let token_metrics = SkillTokenMetrics {
+            skill_id: resolved_skill.skill.map(|s| s.id().to_string()),
+            prompt_chars: system_prompt.chars().count(),
+            estimated_prompt_tokens: estimate_tokens(&system_prompt),
+            api_calls: 0,
+        };
         let native_tools =
             self.tool_registry
                 .native_tool_schemas(raw_catalog, ctx.read_only, policy, include_legal);
 
         WriterPreparedTurn {
             active_packs: plan.active_packs.clone(),
-            scope: plan.scope,
+            scope: effective_scope,
             resolved_tier,
             include_legal,
+            resolved_skill,
+            token_metrics,
             plan,
             system_prompt,
             native_tools,

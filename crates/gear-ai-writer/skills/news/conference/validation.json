@@ -1,0 +1,49 @@
+{
+  "skill_id": "news.conference",
+  "checks": [
+    {
+      "id": "fact_reference_exists",
+      "severity": "error",
+      "rule": "Mọi fact_ids phải trỏ tới dữ kiện đầu vào xác thực; ID không tự sinh."
+    },
+    {
+      "id": "claim_supported",
+      "severity": "error",
+      "rule": "Mỗi số, tên, vai trò, ngày, quyết định và phát biểu phải được dữ kiện tương ứng hỗ trợ; chỉ đối chiếu ID không đủ chứng minh ngữ nghĩa."
+    },
+    {
+      "id": "status_distinction",
+      "severity": "error",
+      "rule": "Không trình bày dự kiến như kết quả; không đổi thảo luận thành quyết định."
+    },
+    {
+      "id": "missing_core",
+      "severity": "error",
+      "rule": "Thiếu sự kiện/chủ thể hoặc dữ kiện cốt lõi thì yêu cầu bổ sung, không dựng tin."
+    },
+    {
+      "id": "duplication",
+      "severity": "warning",
+      "rule": "Sapo và thân bài không trùng nguyên văn; không bắt buộc mỗi role xuất hiện."
+    },
+    {
+      "id": "privacy",
+      "severity": "error",
+      "rule": "Không tự thêm thông tin cá nhân, sức khỏe, định danh hoặc ảnh chưa được cho phép."
+    },
+    {
+      "id": "human_review",
+      "severity": "error",
+      "rule": "Bản tin luôn cần người phụ trách duyệt; không tự động đăng."
+    }
+  ],
+  "role_order_hint": [
+    "event",
+    "participants",
+    "reports",
+    "discussion",
+    "decision",
+    "follow_up"
+  ],
+  "note": "Đây là khai báo kiểm định để Rust hiện thực; không tự động thực thi."
+}

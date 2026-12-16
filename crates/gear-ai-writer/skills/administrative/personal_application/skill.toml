@@ -1,0 +1,6 @@
+id = "admin.personal_application"
+name = "Đơn cá nhân"
+version = "1.0.0"
+category = "administrative"
+description = "Đơn xin nghỉ phép, nghỉ việc, đề nghị, xác nhận của cá nhân: KHÔNG gắn số cơ quan, KHÔNG Nơi nhận, KHÔNG khối ký UBND."
+triggers = ["đơn xin", "đơn nghỉ phép", "đơn xin nghỉ việc", "đơn đề nghị"]

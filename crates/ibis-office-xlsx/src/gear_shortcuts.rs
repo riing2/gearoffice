@@ -273,6 +273,13 @@ impl SlideEditor {
         let ctrl = m.control || m.platform;
         let key = keystroke.key.as_str();
 
+        // Direct Delete / Backspace when cells are selected (including after Ctrl+A) —
+        // ensures Delete/Backspace always clears selected cells even if focus is on SlideEditor.
+        if !ctrl && !m.alt && !m.shift && matches!(key, "delete" | "backspace") && self.cells_take_typing(window, cx) {
+            self.cell_delete(key == "delete", cx);
+            return true;
+        }
+
         // Ctrl+Shift+... shortcuts
         if ctrl && m.shift && !m.alt {
             match key {

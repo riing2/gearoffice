@@ -1,0 +1,117 @@
+[
+  {
+    "facts": [
+      {
+        "id": "F1",
+        "text": "UBND xã Minh An tổ chức hội nghị đánh giá tiến độ chỉnh trang ngày 10/9 (giả định)",
+        "source_ref": "synthetic_fixture"
+      },
+      {
+        "id": "F2",
+        "text": "Đã hoàn thành 3/5 đoạn đường cần sửa",
+        "source_ref": "synthetic_fixture"
+      },
+      {
+        "id": "F3",
+        "text": "Hai đoạn còn vướng bàn giao mặt bằng",
+        "source_ref": "synthetic_fixture"
+      },
+      {
+        "id": "F4",
+        "text": "Hội nghị thống nhất phòng chuyên môn rà soát hồ sơ trước 20/9",
+        "source_ref": "synthetic_fixture"
+      }
+    ],
+    "synthetic": true,
+    "expected": {
+      "title": "Xã Minh An rà soát tiến độ chỉnh trang, tập trung tháo gỡ vướng mắc mặt bằng",
+      "lead": "UBND xã Minh An tổ chức hội nghị đánh giá tiến độ chỉnh trang trên địa bàn. Trong 5 đoạn đường cần sửa chữa, 3 đoạn đã hoàn thành; hội nghị tập trung trao đổi phương án xử lý những vướng mắc tại hai đoạn còn lại.",
+      "body": [
+        {
+          "role": "event",
+          "text": "Ngày 10/9, UBND xã Minh An tổ chức hội nghị đánh giá tiến độ thực hiện.",
+          "fact_ids": [
+            "F1"
+          ]
+        },
+        {
+          "role": "reports",
+          "text": "Theo báo cáo, địa phương đã hoàn thành 3 trong tổng số 5 đoạn đường cần sửa chữa. Hai đoạn còn lại đang gặp vướng mắc về bàn giao mặt bằng.",
+          "fact_ids": [
+            "F2",
+            "F3"
+          ]
+        },
+        {
+          "role": "follow_up",
+          "text": "Hội nghị thống nhất giao phòng chuyên môn rà soát hồ sơ trước ngày 20/9, làm cơ sở tháo gỡ khó khăn trong quá trình thực hiện.",
+          "fact_ids": [
+            "F4"
+          ]
+        }
+      ],
+      "captions": [],
+      "missing_facts": [],
+      "readiness": "needs_review",
+      "title_fact_ids": [
+        "F1",
+        "F2",
+        "F3",
+        "F4"
+      ],
+      "lead_fact_ids": [
+        "F1",
+        "F2",
+        "F3",
+        "F4"
+      ]
+    }
+  },
+  {
+    "facts": [
+      {
+        "id": "F1",
+        "text": "Xã Minh An tham dự hội nghị trực tuyến về dịch vụ công",
+        "source_ref": "synthetic_fixture"
+      },
+      {
+        "id": "F2",
+        "text": "Hội nghị hướng dẫn quy trình tiếp nhận hồ sơ trực tuyến",
+        "source_ref": "synthetic_fixture"
+      },
+      {
+        "id": "F3",
+        "text": "Chưa có kết quả áp dụng tại xã",
+        "source_ref": "synthetic_fixture"
+      }
+    ],
+    "synthetic": true,
+    "expected": {
+      "title": "Xã Minh An tham dự hội nghị hướng dẫn tiếp nhận hồ sơ trực tuyến",
+      "lead": "Xã Minh An tham dự hội nghị trực tuyến về dịch vụ công, tập trung vào quy trình tiếp nhận hồ sơ trên môi trường điện tử.",
+      "body": [
+        {
+          "role": "event",
+          "text": "Tại hội nghị, các nội dung hướng dẫn tập trung vào quy trình tiếp nhận hồ sơ trực tuyến.",
+          "fact_ids": [
+            "F1",
+            "F2"
+          ]
+        }
+      ],
+      "captions": [],
+      "missing_facts": [],
+      "readiness": "needs_review",
+      "title_fact_ids": [
+        "F1",
+        "F2",
+        "F3"
+      ],
+      "lead_fact_ids": [
+        "F1",
+        "F2",
+        "F3"
+      ]
+    }
+  }
+]

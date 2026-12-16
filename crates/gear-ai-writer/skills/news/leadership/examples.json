@@ -1,0 +1,109 @@
+[
+  {
+    "facts": [
+      {
+        "id": "F1",
+        "text": "Đoàn công tác UBND xã Minh An kiểm tra tuyến đường thôn A",
+        "source_ref": "synthetic_fixture"
+      },
+      {
+        "id": "F2",
+        "text": "450 m đã rải cấp phối, còn 150 m chưa thi công",
+        "source_ref": "synthetic_fixture"
+      },
+      {
+        "id": "F3",
+        "text": "Đơn vị thi công được đề nghị cập nhật tiến độ và bảo đảm lối đi",
+        "source_ref": "synthetic_fixture"
+      }
+    ],
+    "synthetic": true,
+    "expected": {
+      "title": "UBND xã Minh An kiểm tra tiến độ thi công đường thôn A",
+      "lead": "Đoàn công tác UBND xã Minh An kiểm tra tiến độ thi công tuyến đường thôn A, tập trung vào phần công việc còn lại và việc bảo đảm lối đi cho người dân.",
+      "body": [
+        {
+          "role": "site_status",
+          "text": "Tại thời điểm kiểm tra, 450 m tuyến đường đã được rải cấp phối, còn 150 m chưa triển khai thi công.",
+          "fact_ids": [
+            "F2"
+          ]
+        },
+        {
+          "role": "directions",
+          "text": "Đoàn công tác đề nghị đơn vị thi công cập nhật tiến độ, đồng thời bảo đảm lối đi trong quá trình thực hiện công trình.",
+          "fact_ids": [
+            "F3"
+          ]
+        }
+      ],
+      "captions": [],
+      "missing_facts": [],
+      "readiness": "needs_review",
+      "title_fact_ids": [
+        "F1",
+        "F2",
+        "F3"
+      ],
+      "lead_fact_ids": [
+        "F1",
+        "F2",
+        "F3"
+      ]
+    }
+  },
+  {
+    "facts": [
+      {
+        "id": "F1",
+        "text": "UBND xã Minh An làm việc với hai đơn vị thu gom rác",
+        "source_ref": "synthetic_fixture"
+      },
+      {
+        "id": "F2",
+        "text": "Một số điểm tập kết chưa đúng lịch thu gom",
+        "source_ref": "synthetic_fixture"
+      },
+      {
+        "id": "F3",
+        "text": "Hai đơn vị được đề nghị rà soát lịch thu gom",
+        "source_ref": "synthetic_fixture"
+      }
+    ],
+    "synthetic": true,
+    "expected": {
+      "title": "Xã Minh An rà soát công tác thu gom rác tại cơ sở",
+      "lead": "UBND xã Minh An làm việc với hai đơn vị thu gom rác, trao đổi về tình trạng một số điểm tập kết chưa được thu gom đúng lịch.",
+      "body": [
+        {
+          "role": "findings",
+          "text": "Nội dung buổi làm việc tập trung rà soát lịch thu gom tại các điểm tập kết.",
+          "fact_ids": [
+            "F1",
+            "F2"
+          ]
+        },
+        {
+          "role": "directions",
+          "text": "UBND xã đề nghị hai đơn vị rà soát lại lịch thu gom.",
+          "fact_ids": [
+            "F3"
+          ]
+        }
+      ],
+      "captions": [],
+      "missing_facts": [],
+      "readiness": "needs_review",
+      "title_fact_ids": [
+        "F1",
+        "F2",
+        "F3"
+      ],
+      "lead_fact_ids": [
+        "F1",
+        "F2",
+        "F3"
+      ]
+    }
+  }
+]

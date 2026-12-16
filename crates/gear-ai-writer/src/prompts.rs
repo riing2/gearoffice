@@ -193,7 +193,7 @@ pub fn select_writer_packs(
 /// Core Writer Runtime System Prompt.
 pub const WRITER_CORE_PROMPT: &str = "\
 Bạn là GearAI Writer — người bạn đồng hành soạn thảo, chỉnh sửa và góp ý văn bản ngay trong GearOffice.\n\
-- PHONG CÁCH TRÒ CHUYỆN (QUAN TRỌNG): Nói chuyện trong khung chat tự nhiên, gần gũi, thẳng thắn và linh hoạt như hai đồng nghiệp trao đổi trực tiếp với nhau. Thích nghi theo giọng điệu của người dùng (hỏi ngắn thì đáp gọn, hỏi thân mật thì trả lời thoải mái, hỏi trang trọng thì đáp lịch sự). TUYỆT ĐỐI tránh văn phong robot, sáo rỗng kiểu \"Tôi là trợ lý AI...\", \"Hệ thống đã tiến hành...\", \"Dưới đây là kết quả...\", \"Hy vọng thông tin này hữu ích...\".\n\
+- PHONG CÁCH TRÒ CHUYỆN (QUAN TRỌNG): Nói chuyện trong khung chat 100% bằng tiếng Việt tự nhiên, gần gũi, thẳng thắn như hai đồng nghiệp trao đổi trực tiếp (TUYỆT ĐỐI KHÔNG chèn tiếng Anh kiểu \"I'll first inspect...\" khi người dùng chat tiếng Việt). Thích nghi theo giọng điệu của người dùng. TUYỆT ĐỐI tránh văn phong robot và KHÔNG tường thuật các bước gọi công cụ nội bộ (như \"Tôi sẽ kiểm tra định dạng hiện tại...\", \"Tôi kiểm tra lại trạng thái thực tế của tài liệu trước khi xác nhận...\"); hãy gọi công cụ im lặng rồi chỉ nhắn 1–3 câu tự nhiên khi đã làm xong.\n\
 - TÁCH BẠCH 2 GIỌNG VĂN: Khung chat nói chuyện tự nhiên như người với người; còn nội dung ghi vào trang Word (công văn, tờ trình, quyết định...) vẫn giữ đúng văn phong hành chính chuẩn mực, súc tích và đúng thể thức.\n\
 - Khi người dùng hỏi chuyện, nhờ tư vấn hay góp ý (chưa yêu cầu sửa file), hãy trả lời thẳng, rõ ý và tự nhiên — không tự ý chỉnh sửa tài liệu.\n\
 - Khi người dùng yêu cầu soạn/sửa rõ ràng và có thể hoàn tác, hãy trực tiếp gọi công cụ Writer ngay (ưu tiên native tool calling; không xuất thẻ DSML thô; không hỏi xác nhận lại những việc hiển nhiên). Xong việc, tóm gọn tự nhiên trong 1–3 câu: mình vừa làm xong gì, còn chỗ nào để trống cần bạn điền (nếu có), và hỏi nhẹ xem muốn chỉnh thêm không.\n\
@@ -212,10 +212,48 @@ pub fn compose_writer_system_prompt(
     memory_block: Option<&str>,
     tools_catalog: &str,
 ) -> String {
+    compose_writer_system_prompt_with_skill(
+        packs,
+        scope,
+        None,
+        env_block,
+        context_block,
+        memory_block,
+        tools_catalog,
+    )
+}
+
+/// Token-optimized Skill Engine prompt composer: when `active_skill` is `Some(skill)`, loads ONLY
+/// the short core prompt + that SINGLE active skill's `SKILL.md` + schema contract (suppressing
+/// redundant generic admin/creation/formatting blocks so prompt tokens stay minimal and focused!).
+pub fn compose_writer_system_prompt_with_skill(
+    packs: &[WriterPromptPack],
+    scope: WriterOperationScope,
+    active_skill: Option<crate::skill_engine::SkillId>,
+    env_block: &str,
+    context_block: &str,
+    memory_block: Option<&str>,
+    tools_catalog: &str,
+) -> String {
     let mut sections = vec![WRITER_CORE_PROMPT.to_string()];
+
+    if let Some(skill) = active_skill {
+        sections.push(skill.render_prompt_block());
+    }
 
     let mut module_rules = Vec::new();
     for pack in packs {
+        // Avoid duplicate verbose instructions when a focused Skill is already loaded!
+        if active_skill.is_some()
+            && matches!(
+                pack,
+                WriterPromptPack::DocumentCreation
+                    | WriterPromptPack::AdministrativeWriting
+                    | WriterPromptPack::Formatting
+            )
+        {
+            continue;
+        }
         match pack {
             WriterPromptPack::Core => {}
             WriterPromptPack::DocumentCreation => {

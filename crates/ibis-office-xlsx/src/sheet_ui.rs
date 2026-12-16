@@ -1052,7 +1052,14 @@ impl SlideEditor {
                     this.focus_handle.focus(window, cx);
                 }))
                 .map(|d| match self.wb().jump.renaming == Some(id) {
-                    true => d.child(div().w(px(140.)).child(Input::new(&self.wb().jump.tab_rename).small())),
+                    true => d.child(
+                        div().w(px(140.)).child(
+                            Input::new(&self.wb().jump.tab_rename)
+                                .appearance(false)
+                                .bordered(false)
+                                .xsmall(),
+                        ),
+                    ),
                     false => d.child(SharedString::from(name)),
                 })
         };

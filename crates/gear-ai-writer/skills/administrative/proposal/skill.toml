@@ -1,0 +1,6 @@
+id = "admin.proposal"
+name = "Tờ trình"
+version = "1.0.0"
+category = "administrative"
+description = "Mẫu 1.4 & Profile Tờ trình Giao Thủy: A4 dọc, 14pt, Kính gửi đa cơ quan, Căn cứ chữ đứng 14pt, mục 1/2/2.1/3/a/b/c, bảng tổng hợp & phụ lục ngang."
+triggers = ["tờ trình", "kính trình", "đề nghị phê duyệt"]

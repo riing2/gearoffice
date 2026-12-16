@@ -1,0 +1,105 @@
+[
+  {
+    "facts": [
+      {
+        "id": "F1",
+        "text": "Trường Tiểu học Minh An tổ chức ngày trải nghiệm kỹ năng sống cho 60 học sinh",
+        "source_ref": "synthetic_fixture"
+      },
+      {
+        "id": "F2",
+        "text": "Các nhóm thực hành gấp quần áo và phân loại rác",
+        "source_ref": "synthetic_fixture"
+      },
+      {
+        "id": "F3",
+        "text": "Giáo viên hướng dẫn các thao tác",
+        "source_ref": "synthetic_fixture"
+      }
+    ],
+    "synthetic": true,
+    "expected": {
+      "title": "Học sinh Trường Tiểu học Minh An trải nghiệm kỹ năng sống từ những việc hằng ngày",
+      "lead": "Sáu mươi học sinh Trường Tiểu học Minh An tham gia ngày trải nghiệm kỹ năng sống. Các em được giáo viên hướng dẫn gấp quần áo và phân loại rác qua hoạt động thực hành theo nhóm.",
+      "body": [
+        {
+          "role": "activities",
+          "text": "Các nhóm học sinh trực tiếp thực hành gấp quần áo và phân loại rác dưới sự hướng dẫn của giáo viên.",
+          "fact_ids": [
+            "F2",
+            "F3"
+          ]
+        },
+        {
+          "role": "learning",
+          "text": "Các hoạt động đưa nội dung kỹ năng sống vào những công việc gần gũi với sinh hoạt hằng ngày.",
+          "fact_ids": [
+            "F2",
+            "F3"
+          ]
+        }
+      ],
+      "captions": [],
+      "missing_facts": [],
+      "readiness": "needs_review",
+      "title_fact_ids": [
+        "F1",
+        "F2",
+        "F3"
+      ],
+      "lead_fact_ids": [
+        "F1",
+        "F2",
+        "F3"
+      ]
+    }
+  },
+  {
+    "facts": [
+      {
+        "id": "F1",
+        "text": "Trường THCS Minh An tổ chức hội thi làm mô hình giấy",
+        "source_ref": "synthetic_fixture"
+      },
+      {
+        "id": "F2",
+        "text": "20 nhóm học sinh tham gia",
+        "source_ref": "synthetic_fixture"
+      },
+      {
+        "id": "F3",
+        "text": "Các nhóm giới thiệu sản phẩm cho giáo viên",
+        "source_ref": "synthetic_fixture"
+      }
+    ],
+    "synthetic": true,
+    "expected": {
+      "title": "Trường THCS Minh An tổ chức hội thi làm mô hình giấy",
+      "lead": "Hội thi làm mô hình giấy của Trường THCS Minh An có 20 nhóm học sinh tham gia, với hoạt động giới thiệu sản phẩm cho giáo viên.",
+      "body": [
+        {
+          "role": "activities",
+          "text": "Các nhóm học sinh làm mô hình giấy và giới thiệu sản phẩm của mình cho giáo viên.",
+          "fact_ids": [
+            "F1",
+            "F2",
+            "F3"
+          ]
+        }
+      ],
+      "captions": [],
+      "missing_facts": [],
+      "readiness": "needs_review",
+      "title_fact_ids": [
+        "F1",
+        "F2",
+        "F3"
+      ],
+      "lead_fact_ids": [
+        "F1",
+        "F2",
+        "F3"
+      ]
+    }
+  }
+]

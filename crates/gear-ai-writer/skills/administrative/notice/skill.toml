@@ -1,0 +1,6 @@
+id = "admin.notice"
+name = "Thông báo hành chính"
+version = "1.0.0"
+category = "administrative"
+description = "Mẫu 1.7 NĐ 30/2020/NĐ-CP: THÔNG BÁO + trích yếu + nội dung thông báo + Nơi nhận & khối ký."
+triggers = ["thông báo", "thông báo kết luận", "thông báo lịch"]

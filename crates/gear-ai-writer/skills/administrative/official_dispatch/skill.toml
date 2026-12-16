@@ -1,0 +1,6 @@
+id = "admin.official_dispatch"
+name = "Công văn hành chính"
+version = "1.0.0"
+category = "administrative"
+description = "Mẫu 1.5 NĐ 30/2020/NĐ-CP: V/v nằm cột trái dưới Số/ký hiệu, KHÔNG có heading CÔNG VĂN."
+triggers = ["công văn", "góp ý", "phúc đáp", "đề nghị phối hợp"]

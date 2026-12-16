@@ -1,0 +1,6 @@
+id = "editing.proofread"
+name = "Hiệu đính, soát lỗi chính tả"
+version = "1.0.0"
+category = "editing"
+description = "Phát hiện và sửa lỗi chính tả, dấu câu, khoảng trắng kép, thuật ngữ tiếng Việt."
+triggers = ["chính tả", "soát lỗi", "hiệu đính", "ngữ pháp", "proofread"]

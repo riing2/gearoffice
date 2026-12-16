@@ -1,0 +1,110 @@
+[
+  {
+    "facts": [
+      {
+        "id": "F1",
+        "text": "Nhà văn hóa xã Minh An tổ chức đêm giao lưu văn nghệ",
+        "source_ref": "synthetic_fixture"
+      },
+      {
+        "id": "F2",
+        "text": "6 đội nghệ thuật thôn biểu diễn 12 tiết mục",
+        "source_ref": "synthetic_fixture"
+      },
+      {
+        "id": "F3",
+        "text": "Chương trình có hát dân ca và múa tập thể",
+        "source_ref": "synthetic_fixture"
+      }
+    ],
+    "synthetic": true,
+    "expected": {
+      "title": "Minh An tổ chức đêm giao lưu văn nghệ giữa các thôn",
+      "lead": "Mười hai tiết mục do 6 đội nghệ thuật thôn thể hiện tại đêm giao lưu văn nghệ xã Minh An đã tạo nên một chương trình với các hình thức biểu diễn khác nhau, từ hát dân ca đến múa tập thể.",
+      "body": [
+        {
+          "role": "event",
+          "text": "Chương trình được tổ chức tại Nhà văn hóa xã Minh An.",
+          "fact_ids": [
+            "F1"
+          ]
+        },
+        {
+          "role": "activities",
+          "text": "Sáu đội nghệ thuật thôn tham gia biểu diễn 12 tiết mục, trong đó có hát dân ca và múa tập thể.",
+          "fact_ids": [
+            "F2",
+            "F3"
+          ]
+        }
+      ],
+      "captions": [],
+      "missing_facts": [],
+      "readiness": "needs_review",
+      "title_fact_ids": [
+        "F1",
+        "F2",
+        "F3"
+      ],
+      "lead_fact_ids": [
+        "F1",
+        "F2",
+        "F3"
+      ]
+    }
+  },
+  {
+    "facts": [
+      {
+        "id": "F1",
+        "text": "Giải cầu lông xã Minh An có 10 đội tham gia",
+        "source_ref": "synthetic_fixture"
+      },
+      {
+        "id": "F2",
+        "text": "Nội dung thi đấu đôi nam-nữ",
+        "source_ref": "synthetic_fixture"
+      },
+      {
+        "id": "F3",
+        "text": "Giải đã kết thúc; chưa có danh sách giải thưởng",
+        "source_ref": "synthetic_fixture"
+      }
+    ],
+    "synthetic": true,
+    "expected": {
+      "title": "Mười đội tham gia Giải cầu lông xã Minh An",
+      "lead": "Giải cầu lông xã Minh An thu hút 10 đội tham gia ở nội dung đôi nam-nữ.",
+      "body": [
+        {
+          "role": "activities",
+          "text": "Các đội tranh tài ở nội dung đôi nam-nữ.",
+          "fact_ids": [
+            "F1",
+            "F2"
+          ]
+        },
+        {
+          "role": "result",
+          "text": "Giải đấu đã kết thúc.",
+          "fact_ids": [
+            "F3"
+          ]
+        }
+      ],
+      "captions": [],
+      "missing_facts": [],
+      "readiness": "needs_review",
+      "title_fact_ids": [
+        "F1",
+        "F2",
+        "F3"
+      ],
+      "lead_fact_ids": [
+        "F1",
+        "F2",
+        "F3"
+      ]
+    }
+  }
+]

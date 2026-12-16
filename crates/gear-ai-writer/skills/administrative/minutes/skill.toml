@@ -1,0 +1,6 @@
+id = "admin.minutes"
+name = "Biên bản"
+version = "1.0.0"
+category = "administrative"
+description = "Mẫu 1.4 NĐ 30/2020/NĐ-CP: BIÊN BẢN + thời gian/địa điểm/thành phần + diễn biến + kết luận + 2 khối ký Thư ký & Chủ tọa."
+triggers = ["biên bản", "biên bản họp", "biên bản bàn giao"]

@@ -1,0 +1,6 @@
+id = "editing.formatting"
+name = "Định dạng & Chuẩn hóa thể thức"
+version = "1.0.0"
+category = "editing"
+description = "Chuẩn hóa font, cỡ chữ, căn lề, khoảng cách, lề A4 mà giữ nguyên 100% câu chữ gốc."
+triggers = ["định dạng", "format", "chuẩn hóa", "căn lề", "font", "times new roman"]

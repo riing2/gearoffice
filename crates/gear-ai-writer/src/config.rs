@@ -53,6 +53,9 @@ pub struct WriterConfig {
     pub max_iterations: usize,
     pub timeout_secs: u64,
     pub concise_response: bool,
+    /// Explicit user-selected Skill from UI (`None` = Auto-route via Skill Engine).
+    #[serde(default)]
+    pub selected_skill: Option<crate::skill_engine::SkillId>,
 }
 
 impl Default for WriterConfig {
@@ -67,6 +70,7 @@ impl Default for WriterConfig {
             max_iterations: 8,
             timeout_secs: 90,
             concise_response: false,
+            selected_skill: None,
         }
     }
 }

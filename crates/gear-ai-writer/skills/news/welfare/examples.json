@@ -1,0 +1,110 @@
+[
+  {
+    "facts": [
+      {
+        "id": "F1",
+        "text": "Xã Minh An tổ chức khám sàng lọc",
+        "source_ref": "synthetic_fixture"
+      },
+      {
+        "id": "F2",
+        "text": "120 người đăng ký, 105 người đã được khám",
+        "source_ref": "synthetic_fixture"
+      },
+      {
+        "id": "F3",
+        "text": "Địa điểm Nhà văn hóa xã",
+        "source_ref": "synthetic_fixture"
+      },
+      {
+        "id": "F4",
+        "text": "Chưa có lịch bổ sung",
+        "source_ref": "synthetic_fixture"
+      }
+    ],
+    "synthetic": true,
+    "expected": {
+      "title": "Xã Minh An tổ chức khám sàng lọc cho người dân",
+      "lead": "Tại đợt khám sàng lọc tổ chức ở Nhà văn hóa xã Minh An, 105 trong số 120 người đăng ký đã được khám.",
+      "body": [
+        {
+          "role": "event",
+          "text": "Hoạt động khám sàng lọc được tổ chức tại Nhà văn hóa xã.",
+          "fact_ids": [
+            "F1",
+            "F3"
+          ]
+        },
+        {
+          "role": "result",
+          "text": "Trong tổng số 120 người đăng ký, 105 người đã được khám tại đợt này.",
+          "fact_ids": [
+            "F2"
+          ]
+        }
+      ],
+      "captions": [],
+      "missing_facts": [],
+      "readiness": "needs_review",
+      "title_fact_ids": [
+        "F1",
+        "F2",
+        "F3",
+        "F4"
+      ],
+      "lead_fact_ids": [
+        "F1",
+        "F2",
+        "F3",
+        "F4"
+      ]
+    }
+  },
+  {
+    "facts": [
+      {
+        "id": "F1",
+        "text": "Hội Chữ thập đỏ xã Minh An trao 25 suất quà cho hộ khó khăn",
+        "source_ref": "synthetic_fixture"
+      },
+      {
+        "id": "F2",
+        "text": "Mỗi suất trị giá 300.000 đồng",
+        "source_ref": "synthetic_fixture"
+      },
+      {
+        "id": "F3",
+        "text": "Hoạt động đã diễn ra",
+        "source_ref": "synthetic_fixture"
+      }
+    ],
+    "synthetic": true,
+    "expected": {
+      "title": "Hội Chữ thập đỏ xã Minh An trao 25 suất quà cho hộ khó khăn",
+      "lead": "Hội Chữ thập đỏ xã Minh An đã trao 25 suất quà, mỗi suất trị giá 300.000 đồng, cho các hộ có hoàn cảnh khó khăn.",
+      "body": [
+        {
+          "role": "support",
+          "text": "Chương trình hỗ trợ gồm 25 suất quà, mỗi suất trị giá 300.000 đồng.",
+          "fact_ids": [
+            "F1",
+            "F2"
+          ]
+        }
+      ],
+      "captions": [],
+      "missing_facts": [],
+      "readiness": "needs_review",
+      "title_fact_ids": [
+        "F1",
+        "F2",
+        "F3"
+      ],
+      "lead_fact_ids": [
+        "F1",
+        "F2",
+        "F3"
+      ]
+    }
+  }
+]

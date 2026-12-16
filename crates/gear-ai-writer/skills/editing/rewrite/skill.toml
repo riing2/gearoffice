@@ -1,0 +1,6 @@
+id = "editing.rewrite"
+name = "Viết lại, nâng cao diễn đạt"
+version = "1.0.0"
+category = "editing"
+description = "Chỉnh câu chữ mạch lạc, đúng văn phong mà không làm thay đổi số liệu, tên riêng hay ý nghĩa gốc."
+triggers = ["viết lại", "diễn đạt lại", "trau chuốt", "rewrite"]

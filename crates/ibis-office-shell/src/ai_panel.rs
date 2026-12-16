@@ -254,6 +254,8 @@ pub struct AiPanel {
     pub composer_actions_open: bool,
     /// Unified bottom composer inline Model/Mode picker popover state (shared across all 4 apps).
     pub composer_model_menu_open: bool,
+    /// Liquid Glass `[Tự động ▾]` Skill Engine picker popover state (GearAI Skill Engine 1.0).
+    pub composer_skill_menu_open: bool,
     /// Authoritative modular `gear-ai-ui` ChatStore (stable TurnId/MessageId/StepId + incremental Markdown).
     pub chat_store: gear_ai_ui::ChatStore,
     /// True when the user manually scrolled up to read earlier messages (pauses auto-scroll).
@@ -504,6 +506,7 @@ impl SlideEditor {
             writer_menu_open: false,
             composer_actions_open: false,
             composer_model_menu_open: false,
+            composer_skill_menu_open: false,
             chat_store: gear_ai_ui::ChatStore::new(),
             user_scrolled_up: false,
             has_unread_below: false,
@@ -5130,12 +5133,12 @@ pub mod glass_theme {
         pub const SEGMENT_TRACK: u32 = 0xFFFFFF_73;
         pub const APPLE_BLUE: u32 = 0x007AFF;
         pub const AI_INDIGO: u32 = 0x7655FF;
-        pub const INPUT_BG_LIGHT: u32 = 0xFFFFFF_9E;
-        pub const INPUT_BG_DARK: u32 = 0x1D2536_AD;
-        pub const GLOW_BORDER: u32 = 0x007AFF_99;
-        pub const GLOW_SHADOW: u32 = 0x007AFF_28;
-        pub const CONTEXT_BG_LIGHT: u32 = 0xEAF2FF_CC;
-        pub const CONTEXT_FG: u32 = 0x007AFF;
+        pub const INPUT_BG_LIGHT: u32 = 0xFFFFFF_B8;
+        pub const INPUT_BG_DARK: u32 = 0x1E2534_C4;
+        pub const GLOW_BORDER: u32 = 0xFFFFFF_FA;
+        pub const GLOW_SHADOW: u32 = 0x0F172A_1C;
+        pub const CONTEXT_BG_LIGHT: u32 = 0xFFFFFF_B3;
+        pub const CONTEXT_FG: u32 = 0x334155;
 
         pub fn primary_cyan_gradient() -> Background {
             gpui::linear_gradient(
@@ -5157,30 +5160,23 @@ pub mod glass_theme {
             if mode == crate::design_system::PerformanceMode::HighQuality {
                 return vec![
                     gpui::BoxShadow {
-                        color: gpui::rgba(if dark { 0x000000_47 } else { 0x142138_14 }).into(),
-                        offset: point(px(0.), px(6.)),
-                        blur_radius: px(20.),
+                        color: gpui::rgba(if dark { 0x000000_4A } else { 0x0F172A_12 }).into(),
+                        offset: point(px(0.), px(8.)),
+                        blur_radius: px(22.),
                         spread_radius: px(0.),
                         inset: false,
                     },
                     gpui::BoxShadow {
-                        color: gpui::rgba(if dark { 0x00C7E8_26 } else { 0x007AFF_1F }).into(),
-                        offset: point(px(0.), px(2.)),
-                        blur_radius: px(10.),
-                        spread_radius: px(0.),
-                        inset: false,
-                    },
-                    gpui::BoxShadow {
-                        color: gpui::rgba(if dark { 0xFFFFFF_24 } else { 0xFFFFFF_FF }).into(),
+                        color: gpui::rgba(if dark { 0xFFFFFF_24 } else { 0xFFFFFF_FA }).into(),
                         offset: point(px(0.), px(1.5)),
                         blur_radius: px(2.),
                         spread_radius: px(0.),
                         inset: true,
                     },
                     gpui::BoxShadow {
-                        color: gpui::rgba(if dark { 0x38BDF8_45 } else { 0x38BDF8_66 }).into(),
-                        offset: point(px(0.), px(-1.5)),
-                        blur_radius: px(4.),
+                        color: gpui::rgba(if dark { 0x000000_26 } else { 0x0F172A_08 }).into(),
+                        offset: point(px(0.), px(-1.)),
+                        blur_radius: px(2.),
                         spread_radius: px(0.),
                         inset: true,
                     },
@@ -5188,16 +5184,16 @@ pub mod glass_theme {
             }
             vec![
                 gpui::BoxShadow {
-                    color: gpui::rgba(if dark { 0x000000_38 } else { 0x142138_0D }).into(),
-                    offset: point(px(0.), px(4.)),
-                    blur_radius: px(14.),
+                    color: gpui::rgba(if dark { 0x000000_3A } else { 0x0F172A_0E }).into(),
+                    offset: point(px(0.), px(5.)),
+                    blur_radius: px(16.),
                     spread_radius: px(0.),
                     inset: false,
                 },
                 gpui::BoxShadow {
-                    color: gpui::rgba(if dark { 0xFFFFFF_12 } else { 0xFFFFFF_E6 }).into(),
+                    color: gpui::rgba(if dark { 0xFFFFFF_18 } else { 0xFFFFFF_EB }).into(),
                     offset: point(px(0.), px(1.)),
-                    blur_radius: px(1.),
+                    blur_radius: px(1.5),
                     spread_radius: px(0.),
                     inset: true,
                 },
@@ -5220,14 +5216,14 @@ pub mod glass_theme {
             vec![
                 gpui::BoxShadow {
                     color: gpui::rgba(Self::GLOW_SHADOW).into(),
-                    offset: point(px(0.), px(4.)),
-                    blur_radius: px(18.),
+                    offset: point(px(0.), px(8.)),
+                    blur_radius: px(24.),
                     spread_radius: px(0.),
                     inset: false,
                 },
                 gpui::BoxShadow {
-                    color: gpui::rgba(0xFFFFFF_F2).into(),
-                    offset: point(px(0.), px(1.)),
+                    color: gpui::rgba(0xFFFFFF_FF).into(),
+                    offset: point(px(0.), px(1.5)),
                     blur_radius: px(2.),
                     spread_radius: px(0.),
                     inset: true,
@@ -6253,117 +6249,178 @@ fn chat_body(ai: &AiPanel, kind: Kind, tier: &str, _plan: Option<&str>, _server_
     }
 
     if ai.messages.is_empty() {
-        // Unified 1-directional vertical empty state across ALL 4 apps (Word, Excel, PowerPoint, PDF).
-        // Clean, balanced single-column list that disappears immediately when chat starts.
-        let (empty_headline, suggestions): (&'static str, [(&'static str, &'static str, &'static str, &'static str); 4]) = match kind {
+        // Dimensional Apple Optical Liquid Glass Empty State (2x2 glass grid) across ALL 4 apps.
+        let (empty_headline, empty_sub, suggestions): (
+            &'static str,
+            &'static str,
+            [(&'static str, &'static str, &'static str, &'static str, &'static str); 4],
+        ) = match kind {
             Kind::Document => (
-                "Bạn cần soạn hay sửa gì trong văn bản này?",
+                "Bạn cần soạn hay sửa gì?",
+                "Hỗ trợ văn bản hành chính NĐ30, biên tập tin và rà soát pháp lý",
                 [
-                    ("sug-doc-proposal", "description", "Soạn tờ trình", "Soạn tờ trình về tổ chức lấy ý kiến Nhân dân đối với phương án xây dựng công trình tại xã Giao Thủy."),
-                    ("sug-doc-dispatch", "description", "Soạn công văn", "Soạn công văn góp ý dự thảo kế hoạch phát triển kinh tế - xã hội năm 2026."),
-                    ("sug-doc-nd30", "auto_fix_high", "Chuẩn hóa NĐ30", "Chuẩn hóa thể thức Nghị định 30/2020/NĐ-CP cho văn bản đang mở, giữ nguyên toàn bộ nội dung."),
-                    ("sug-doc-review", "checklist", "Rà soát pháp lý", "Rà soát căn cứ pháp lý, hiệu lực văn bản và thể thức cho tài liệu đang mở."),
+                    ("sug-doc-proposal", "description", "Soạn tờ trình", "Mẫu NĐ30 chuẩn thể thức", "Soạn tờ trình về tổ chức lấy ý kiến Nhân dân đối với phương án xây dựng công trình tại xã Giao Thủy."),
+                    ("sug-doc-dispatch", "description", "Soạn công văn", "Góp ý, đề nghị, trao đổi", "Soạn công văn góp ý dự thảo kế hoạch phát triển kinh tế - xã hội năm 2026."),
+                    ("sug-doc-nd30", "auto_fix_high", "Chuẩn hóa NĐ30", "Giữ nguyên nội dung gốc", "Chuẩn hóa thể thức Nghị định 30/2020/NĐ-CP cho văn bản đang mở, giữ nguyên toàn bộ nội dung."),
+                    ("sug-doc-review", "checklist", "Rà soát pháp lý", "Kiểm tra hiệu lực căn cứ", "Rà soát căn cứ pháp lý, hiệu lực văn bản và thể thức cho tài liệu đang mở."),
                 ],
             ),
             Kind::Workbook => (
-                "Bạn muốn phân tích hay xử lý gì trong bảng tính?",
+                "Xử lý gì trong bảng tính?",
+                "Phân tích số liệu, kiểm tra công thức và tổng hợp nhanh",
                 [
-                    ("sug-xls-analyze", "analytics", "Phân tích dữ liệu & số liệu chính", "Phân tích bảng tính đang mở, tóm tắt các chỉ tiêu chính và điểm bất thường nếu có."),
-                    ("sug-xls-dedup", "checklist", "Tìm dòng trùng lặp", "Kiểm tra và liệt kê các dòng dữ liệu trùng lặp trong sheet đang mở."),
-                    ("sug-xls-formula", "auto_fix_high", "Kiểm tra & sửa lỗi công thức", "Rà soát toàn bộ công thức trong bảng tính đang mở và phát hiện các ô lỗi."),
-                    ("sug-xls-summary", "description", "Tổng hợp báo cáo nhanh", "Tổng hợp số liệu theo nhóm và đề xuất bảng tóm tắt cho sheet đang mở."),
+                    ("sug-xls-analyze", "analytics", "Phân tích dữ liệu", "Tóm tắt chỉ tiêu chính", "Phân tích bảng tính đang mở, tóm tắt các chỉ tiêu chính và điểm bất thường nếu có."),
+                    ("sug-xls-dedup", "checklist", "Tìm dòng trùng", "Quét nhanh toàn bộ sheet", "Kiểm tra và liệt kê các dòng dữ liệu trùng lặp trong sheet đang mở."),
+                    ("sug-xls-formula", "auto_fix_high", "Sửa lỗi công thức", "Phát hiện ô lỗi tự động", "Rà soát toàn bộ công thức trong bảng tính đang mở và phát hiện các ô lỗi."),
+                    ("sug-xls-summary", "description", "Tổng hợp báo cáo", "Nhóm số liệu trực quan", "Tổng hợp số liệu theo nhóm và đề xuất bảng tóm tắt cho sheet đang mở."),
                 ],
             ),
             Kind::Presentation => (
-                "Bạn cần hỗ trợ gì cho bài thuyết trình này?",
+                "Hỗ trợ bài thuyết trình?",
+                "Lập dàn ý, rút gọn nội dung và chuẩn hóa bố cục slide",
                 [
-                    ("sug-ppt-outline", "description", "Tạo dàn ý bài thuyết trình", "Lập dàn ý chi tiết các slide mạch lạc, chuyên nghiệp cho bài thuyết trình này."),
-                    ("sug-ppt-improve", "auto_fix_high", "Cải thiện nội dung slide hiện tại", "Viết lại nội dung slide đang mở cho súc tích, rõ ý và dễ trình bày hơn."),
-                    ("sug-ppt-layout", "tune", "Chuẩn hóa bố cục & trình bày", "Rà soát bố cục, mật độ chữ và đề xuất cách trình bày trực quan hơn cho các slide."),
-                    ("sug-ppt-summary", "checklist", "Tóm tắt toàn bộ bài thuyết trình", "Tóm tắt các luận điểm chính của toàn bộ bài thuyết trình đang mở."),
+                    ("sug-ppt-outline", "description", "Tạo dàn ý slide", "Cấu trúc mạch lạc, rõ ý", "Lập dàn ý chi tiết các slide mạch lạc, chuyên nghiệp cho bài thuyết trình này."),
+                    ("sug-ppt-improve", "auto_fix_high", "Cải thiện slide", "Súc tích, dễ trình bày", "Viết lại nội dung slide đang mở cho súc tích, rõ ý và dễ trình bày hơn."),
+                    ("sug-ppt-layout", "tune", "Chuẩn hóa bố cục", "Cân đối chữ và hình ảnh", "Rà soát bố cục, mật độ chữ và đề xuất cách trình bày trực quan hơn cho các slide."),
+                    ("sug-ppt-summary", "checklist", "Tóm tắt bài chiếu", "Các luận điểm trọng tâm", "Tóm tắt các luận điểm chính của toàn bộ bài thuyết trình đang mở."),
                 ],
             ),
             Kind::Pdf => (
-                "Bạn cần đọc hiểu hay trích xuất gì từ PDF này?",
+                "Đọc hiểu & trích xuất PDF",
+                "Tra cứu theo địa bàn, bảng biểu và nhiệm vụ kèm số trang",
                 [
-                    ("sug-pdf-summary", "description", "Tóm tắt nội dung tài liệu PDF", "Tóm tắt đầy đủ các nội dung chính, số liệu và kết luận của tài liệu PDF đang mở kèm số trang."),
-                    ("sug-pdf-region", "analytics", "Phân tích theo địa bàn / đơn vị", "Tìm và tổng hợp toàn bộ nội dung, nhiệm vụ, số liệu liên quan đến địa bàn đang chọn kèm trích dẫn trang."),
-                    ("sug-pdf-table", "checklist", "Trích xuất bảng biểu & số liệu", "Trích xuất các bảng số liệu, kinh phí và chỉ tiêu quan trọng trong tài liệu PDF này."),
-                    ("sug-pdf-tasks", "auto_fix_high", "Lọc nhiệm vụ & thời hạn thực hiện", "Liệt kê các nhiệm vụ được giao, đơn vị thực hiện và mốc thời hạn trong văn bản PDF này."),
+                    ("sug-pdf-summary", "description", "Tóm tắt PDF", "Kèm trích dẫn trang gốc", "Tóm tắt đầy đủ các nội dung chính, số liệu và kết luận của tài liệu PDF đang mở kèm số trang."),
+                    ("sug-pdf-region", "analytics", "Theo địa bàn", "Lọc nội dung riêng xã", "Tìm và tổng hợp toàn bộ nội dung, nhiệm vụ, số liệu liên quan đến địa bàn đang chọn kèm trích dẫn trang."),
+                    ("sug-pdf-table", "checklist", "Trích xuất bảng", "Số liệu, kinh phí, chỉ tiêu", "Trích xuất các bảng số liệu, kinh phí và chỉ tiêu quan trọng trong tài liệu PDF này."),
+                    ("sug-pdf-tasks", "auto_fix_high", "Nhiệm vụ & hạn", "Đơn vị chủ trì, mốc thời gian", "Liệt kê các nhiệm vụ được giao, đơn vị thực hiện và mốc thời hạn trong văn bản PDF này."),
                 ],
             ),
         };
 
-        let row_bg: Hsla = gpui::rgba(if is_dark { 0x1E2636_CC } else { 0xFFFFFF_D9 }).into();
-        let row_hover: Hsla = gpui::rgba(if is_dark { 0x06B6D4_26 } else { 0xE0F2FE_EB }).into();
-        let row_rim: Hsla = gpui::rgba(if is_dark { 0xFFFFFF_16 } else { 0x0F172A_12 }).into();
+        let tile_bg: Hsla = gpui::rgba(if is_dark { 0xFFFFFF_0F } else { 0xFFFFFF_B3 }).into();
+        let tile_hover: Hsla = gpui::rgba(if is_dark { 0xFFFFFF_1C } else { 0xFFFFFF_EB }).into();
+        let tile_rim: Hsla = gpui::rgba(if is_dark { 0xFFFFFF_22 } else { 0xFFFFFF_F2 }).into();
+        let icon_pill_bg: Hsla = gpui::rgba(if is_dark { 0xFFFFFF_14 } else { 0x0F172A_0A }).into();
+        let icon_fg: Hsla = if is_dark { tokens.text.primary } else { gpui::rgb(0x1E293B).into() };
+        let title_fg: Hsla = if is_dark { tokens.text.primary } else { gpui::rgb(0x111827).into() };
+        let sub_fg: Hsla = tokens.text.secondary;
 
-        let mut list_col = v_flex().w_full().gap(px(6.));
-        for (cid, icon_name, clabel, cprompt) in suggestions {
-            list_col = list_col.child(
-                h_flex()
-                    .id(SharedString::new_static(cid))
-                    .w_full()
-                    .px(px(12.))
-                    .py(px(9.))
-                    .gap(px(9.))
-                    .rounded(px(12.))
-                    .bg(row_bg)
-                    .border_1()
-                    .border_color(row_rim)
-                    .items_center()
-                    .when(!busy, |d| {
-                        d.cursor_pointer()
-                            .hover(move |s| s.bg(row_hover))
-                            .active(|s| s.opacity(0.86))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                if cid == "sug-doc-review" {
-                                    this.ai_run_local_legal_review(window, cx);
-                                } else {
-                                    this.ai_send(AiAction::Ask, cprompt.to_string(), window, cx);
-                                }
-                            }))
-                    })
-                    .child(
-                        Icon::new(Material(icon_name))
-                            .size(px(15.))
-                            .text_color(gpui::rgb(if is_dark { 0x38BDF8 } else { 0x0284C7 })),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_size(px(12.5))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(if is_dark { tokens.text.primary } else { gpui::rgb(GlassTheme::TEXT_PRIMARY_LIGHT).into() })
-                            .truncate()
-                            .child(SharedString::new_static(clabel)),
-                    )
-                    .child(
-                        Icon::new(Material("chevron_right"))
-                            .size(px(14.))
-                            .text_color(tokens.text.tertiary),
-                    ),
-            );
-        }
+        let make_tile = |(cid, icon_name, clabel, csub, cprompt): (&'static str, &'static str, &'static str, &'static str, &'static str),
+                         cx: &mut Context<SlideEditor>| {
+            v_flex()
+                .id(SharedString::new_static(cid))
+                .flex_1()
+                .min_w_0()
+                .p(px(11.))
+                .gap(px(8.))
+                .rounded(px(15.))
+                .bg(tile_bg)
+                .border_1()
+                .border_color(tile_rim)
+                .shadow(GlassTheme::card_shadow(is_dark))
+                .when(!busy, |d| {
+                    d.cursor_pointer()
+                        .hover(move |s| s.bg(tile_hover))
+                        .active(|s| s.opacity(0.86))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            if cid == "sug-doc-review" {
+                                this.ai_run_local_legal_review(window, cx);
+                            } else {
+                                this.ai_send(AiAction::Ask, cprompt.to_string(), window, cx);
+                            }
+                        }))
+                })
+                .child(
+                    div()
+                        .size(px(28.))
+                        .rounded(px(9.))
+                        .bg(icon_pill_bg)
+                        .border_1()
+                        .border_color(tile_rim)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(Icon::new(Material(icon_name)).size(px(15.)).text_color(icon_fg)),
+                )
+                .child(
+                    v_flex()
+                        .w_full()
+                        .min_w_0()
+                        .gap(px(2.))
+                        .child(
+                            div()
+                                .text_size(px(12.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(title_fg)
+                                .truncate()
+                                .child(SharedString::new_static(clabel)),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(10.5))
+                                .text_color(sub_fg)
+                                .truncate()
+                                .child(SharedString::new_static(csub)),
+                        ),
+                )
+        };
 
+        let row_top = h_flex()
+            .w_full()
+            .gap(px(8.))
+            .child(make_tile(suggestions[0], cx))
+            .child(make_tile(suggestions[1], cx));
+        let row_bot = h_flex()
+            .w_full()
+            .gap(px(8.))
+            .child(make_tile(suggestions[2], cx))
+            .child(make_tile(suggestions[3], cx));
+
+        let orb_bg: Hsla = gpui::rgba(if is_dark { 0xFFFFFF_16 } else { 0xFFFFFF_D9 }).into();
         body = body.child(
             v_flex()
                 .w_full()
                 .items_center()
-                .pt(px(28.))
+                .pt(px(24.))
                 .pb(px(12.))
                 .px(px(2.))
                 .gap(px(14.))
                 .child(
-                    div()
+                    v_flex()
                         .w_full()
-                        .text_size(px(14.5))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(if is_dark { tokens.text.primary } else { gpui::rgb(GlassTheme::TEXT_PRIMARY_LIGHT).into() })
-                        .child(SharedString::new_static(empty_headline)),
+                        .items_center()
+                        .gap(px(8.))
+                        .child(
+                            div()
+                                .size(px(42.))
+                                .rounded(px(14.))
+                                .bg(orb_bg)
+                                .border_1()
+                                .border_color(tile_rim)
+                                .shadow(GlassTheme::card_shadow(is_dark))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(Icon::new(Material("auto_awesome")).size(px(20.)).text_color(title_fg)),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(15.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(title_fg)
+                                .text_center()
+                                .child(SharedString::new_static(empty_headline)),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.5))
+                                .text_color(sub_fg)
+                                .text_center()
+                                .px(px(8.))
+                                .child(SharedString::new_static(empty_sub)),
+                        ),
                 )
-                .child(list_col),
+                .child(v_flex().w_full().gap(px(8.)).child(row_top).child(row_bot)),
         );
     }
 
@@ -6386,13 +6443,13 @@ fn chat_body(ai: &AiPanel, kind: Kind, tier: &str, _plan: Option<&str>, _server_
                         .rounded_tr(px(18.))
                         .rounded_bl(px(18.))
                         .rounded_br(px(5.))
-                        .bg(GlassTheme::primary_cyan_gradient())
+                        .bg(gpui::rgba(if is_dark { 0xFFFFFF_1F } else { 0x111827_E8 }))
                         .border_1()
-                        .border_color(gpui::rgba(0xFFFFFF_40))
+                        .border_color(gpui::rgba(if is_dark { 0xFFFFFF_33 } else { 0xFFFFFF_2B }))
                         .shadow(vec![gpui::BoxShadow {
-                            color: gpui::rgba(0x007AFF_26).into(),
-                            offset: point(px(0.), px(3.)),
-                            blur_radius: px(10.),
+                            color: gpui::rgba(if is_dark { 0x000000_38 } else { 0x0F172A_1A }).into(),
+                            offset: point(px(0.), px(4.)),
+                            blur_radius: px(12.),
                             spread_radius: px(0.),
                             inset: false,
                         }])
@@ -6421,16 +6478,10 @@ fn chat_body(ai: &AiPanel, kind: Kind, tier: &str, _plan: Option<&str>, _server_
             clean_visible
         };
 
-        // Sleek Apple iMessage / ChatGPT Pro Liquid Glass AI Response Bubble (left-aligned, max 92% width)
-        let ai_bubble_bg: Hsla = gpui::rgba(if is_dark { 0x1E2636_E0 } else { 0xFFFFFF_E8 }).into();
-        let ai_bubble_rim: Hsla = gpui::rgba(if is_dark { 0xFFFFFF_1A } else { 0x0F172A_10 }).into();
-        let ai_bubble_shadow = vec![gpui::BoxShadow {
-            color: gpui::rgba(if is_dark { 0x000000_33 } else { 0x0F172A_0C }).into(),
-            offset: point(px(0.), px(3.)),
-            blur_radius: px(14.),
-            spread_radius: px(0.),
-            inset: false,
-        }];
+        // Sleek Apple Optical Liquid Glass AI Response Bubble (left-aligned, crystal neutral rim)
+        let ai_bubble_bg: Hsla = gpui::rgba(if is_dark { 0xFFFFFF_10 } else { 0xFFFFFF_CC }).into();
+        let ai_bubble_rim: Hsla = gpui::rgba(if is_dark { 0xFFFFFF_22 } else { 0xFFFFFF_F2 }).into();
+        let ai_bubble_shadow = GlassTheme::card_shadow(is_dark);
         let mut reply_card = v_flex()
             .id(SharedString::from(format!("ai-reply-msg-{index}")))
             .max_w(relative(if kind == Kind::Document { 0.92 } else { 1.0 }))
@@ -7223,30 +7274,96 @@ fn composer(ai: &AiPanel, kind: Kind, window: &Window, cx: &mut Context<SlideEdi
     let tokens = GearTheme::current();
     let glass = GearTheme::liquid_glass(tokens.scheme);
     let is_dark = matches!(tokens.scheme, crate::design_system::ColorScheme::Dark);
+    let is_ultra = GearTheme::is_ultra_glass();
+    let is_perf = !GearTheme::visual_effects_enabled();
+    let glass_style = GearTheme::glass_border_style();
     let busy = ai.busy;
     let is_focused = ai.input.read(cx).focus_handle(cx).is_focused(window);
-    let composer_bg: Hsla = gpui::rgba(if is_dark { GlassTheme::INPUT_BG_DARK } else { GlassTheme::INPUT_BG_LIGHT }).into();
-    let composer_border: Hsla = if is_focused {
-        gpui::rgba(GlassTheme::GLOW_BORDER).into()
+    // Pure Apple Optical Liquid Glass composer surface — ZERO blue border, ZERO blue focus glow!
+    let composer_bg: Background = if is_perf {
+        if is_dark { gpui::rgb(0x1C212C).into() } else { gpui::rgb(0xFFFFFF).into() }
     } else if is_dark {
-        gpui::rgba(GlassTheme::SPECULAR_RIM_DARK).into()
+        if is_focused {
+            gpui::linear_gradient(
+                160.0,
+                gpui::linear_color_stop(gpui::rgba(0x262F42_DE), 0.0),
+                gpui::linear_color_stop(gpui::rgba(0x1A2130_CF), 1.0),
+            )
+        } else if is_ultra {
+            gpui::linear_gradient(
+                160.0,
+                gpui::linear_color_stop(gpui::rgba(0x1E2533_A6), 0.0),
+                gpui::linear_color_stop(gpui::rgba(0x131823_92), 1.0),
+            )
+        } else {
+            gpui::linear_gradient(
+                160.0,
+                gpui::linear_color_stop(gpui::rgba(0x1F2636_CC), 0.0),
+                gpui::linear_color_stop(gpui::rgba(0x151A26_BD), 1.0),
+            )
+        }
+    } else if is_focused {
+        gpui::linear_gradient(
+            160.0,
+            gpui::linear_color_stop(gpui::rgba(0xFFFFFF_E3), 0.0),
+            gpui::linear_color_stop(gpui::rgba(0xF8FAFC_CC), 1.0),
+        )
+    } else if is_ultra {
+        gpui::linear_gradient(
+            160.0,
+            gpui::linear_color_stop(gpui::rgba(0xFFFFFF_A8), 0.0),
+            gpui::linear_color_stop(gpui::rgba(0xF8FAFC_8C), 1.0),
+        )
     } else {
-        gpui::rgba(0xFFFFFF_E6).into()
+        gpui::linear_gradient(
+            160.0,
+            gpui::linear_color_stop(gpui::rgba(0xFFFFFF_C7), 0.0),
+            gpui::linear_color_stop(gpui::rgba(0xF8FAFC_B0), 1.0),
+        )
     };
-    let composer_shadow = if is_focused {
-        GlassTheme::focus_glow_shadow()
+    let composer_border: Hsla = if is_focused {
+        gpui::rgba(if is_dark { 0xFFFFFF_42 } else { 0xFFFFFF_FF }).into()
     } else {
+        gpui::rgba(if is_dark { 0xFFFFFF_2B } else { 0xFFFFFF_EB }).into()
+    };
+    let composer_shadow = if is_perf {
+        vec![]
+    } else if is_focused {
         vec![
             gpui::BoxShadow {
-                color: gpui::rgba(if is_dark { 0x000000_38 } else { 0x142138_14 }).into(),
-                offset: point(px(0.), px(6.)),
-                blur_radius: px(20.),
+                color: gpui::rgba(if is_dark { 0x000000_59 } else { 0x0F172A_1C }).into(),
+                offset: point(px(0.), px(10.)),
+                blur_radius: px(28.),
                 spread_radius: px(0.),
                 inset: false,
             },
             gpui::BoxShadow {
-                color: gpui::rgba(if is_dark { 0xFFFFFF_14 } else { 0xFFFFFF_F2 }).into(),
-                offset: point(px(0.), px(1.)),
+                color: gpui::rgba(if is_dark { 0xFFFFFF_30 } else { 0xFFFFFF_FF }).into(),
+                offset: point(px(0.), px(1.5)),
+                blur_radius: px(2.),
+                spread_radius: px(0.),
+                inset: true,
+            },
+        ]
+    } else {
+        vec![
+            gpui::BoxShadow {
+                color: gpui::rgba(if is_dark { 0x000000_48 } else { 0x0F172A_14 }).into(),
+                offset: point(px(0.), px(8.)),
+                blur_radius: px(24.),
+                spread_radius: px(0.),
+                inset: false,
+            },
+            gpui::BoxShadow {
+                color: gpui::rgba(if is_dark { 0xFFFFFF_24 } else { 0xFFFFFF_FA }).into(),
+                offset: point(px(0.), px(1.5)),
+                blur_radius: px(2.),
+                spread_radius: px(0.),
+                inset: true,
+            },
+            gpui::BoxShadow {
+                color: gpui::rgba(if is_dark { 0x000000_26 } else { 0x0F172A_08 }).into(),
+                offset: point(px(0.), px(-1.)),
                 blur_radius: px(2.),
                 spread_radius: px(0.),
                 inset: true,
@@ -7256,10 +7373,7 @@ fn composer(ai: &AiPanel, kind: Kind, window: &Window, cx: &mut Context<SlideEdi
 
     v_flex()
         .w_full()
-        .gap(px(5.))
-        .px(px(12.))
-        .pt(px(2.))
-        .pb(px(10.))
+        .gap(px(6.))
         .when(!ai.queued_messages.is_empty(), |d| {
             let count = ai.queued_messages.len();
             let mut q_box = v_flex()
@@ -7572,7 +7686,7 @@ fn composer(ai: &AiPanel, kind: Kind, window: &Window, cx: &mut Context<SlideEdi
                         .justify_between()
                         .cursor_pointer()
                         .bg(if selected {
-                            gpui::rgba(if is_dark { 0x06B6D4_28 } else { 0xE0F2FE_E6 })
+                            gpui::rgba(if is_dark { 0xFFFFFF_1C } else { 0x0F172A_0E })
                         } else {
                             gpui::rgba(0x000000_00)
                         })
@@ -7607,7 +7721,7 @@ fn composer(ai: &AiPanel, kind: Kind, window: &Window, cx: &mut Context<SlideEdi
                             row.child(
                                 Icon::new(Material("check"))
                                     .size(px(14.))
-                                    .text_color(gpui::rgb(if is_dark { 0x38BDF8 } else { 0x0284C7 })),
+                                    .text_color(tokens.text.primary),
                             )
                         }),
                 );
@@ -7666,6 +7780,105 @@ fn composer(ai: &AiPanel, kind: Kind, window: &Window, cx: &mut Context<SlideEdi
                     }),
             )
         })
+        .when(ai.composer_skill_menu_open && kind == Kind::Document, |d| {
+            // GearAI Skill Engine 1.0 — Floating Liquid Glass Skill Picker (`[Tự động ▾]`)
+            let tray_bg: Hsla = gpui::rgba(if is_dark { 0x161D2B_F5 } else { 0xFFFFFF_F5 }).into();
+            let tray_rim: Hsla = gpui::rgba(if is_dark { 0xFFFFFF_1C } else { 0x0F172A_14 }).into();
+            let current_skill = GearAiRouter::global().writer().selected_skill();
+
+            let make_skill_pill = |id_str: String,
+                                   label: &'static str,
+                                   target: Option<gear_ai_writer::SkillId>,
+                                   cx: &mut Context<SlideEditor>| {
+                let selected = current_skill == target;
+                div()
+                    .id(SharedString::from(id_str))
+                    .px(px(8.))
+                    .py(px(3.5))
+                    .rounded_full()
+                    .border_1()
+                    .border_color(if selected {
+                        gpui::rgba(if is_dark { 0xFFFFFF_40 } else { 0x0F172A_26 }).into()
+                    } else {
+                        tray_rim
+                    })
+                    .bg(if selected {
+                        gpui::rgba(if is_dark { 0xFFFFFF_22 } else { 0x0F172A_12 })
+                    } else {
+                        gpui::rgba(if is_dark { 0xFFFFFF_0A } else { 0x0F172A_06 })
+                    })
+                    .text_size(px(11.))
+                    .font_weight(if selected { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
+                    .text_color(tokens.text.primary)
+                    .when(!busy, |el| {
+                        el.cursor_pointer()
+                            .hover(|s| s.opacity(0.86))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                GearAiRouter::global().writer().set_selected_skill(target);
+                                if let Some(a) = this.ai.as_mut() {
+                                    a.composer_skill_menu_open = false;
+                                }
+                                cx.notify();
+                            }))
+                    })
+                    .child(label)
+            };
+
+            let mut admin_row = h_flex().w_full().flex_wrap().gap(px(4.));
+            for sk in gear_ai_writer::AdminSkillId::ALL {
+                admin_row = admin_row.child(make_skill_pill(
+                    format!("sk-{}", sk.id()),
+                    sk.name_vi(),
+                    Some(gear_ai_writer::SkillId::Admin(sk)),
+                    cx,
+                ));
+            }
+            let mut news_row = h_flex().w_full().flex_wrap().gap(px(4.));
+            for sk in gear_ai_writer::NewsSkillId::ALL {
+                news_row = news_row.child(make_skill_pill(
+                    format!("sk-{}", sk.id()),
+                    sk.name_vi(),
+                    Some(gear_ai_writer::SkillId::News(sk)),
+                    cx,
+                ));
+            }
+            let mut edit_row = h_flex().w_full().flex_wrap().gap(px(4.));
+            for sk in gear_ai_writer::EditingSkillId::ALL {
+                edit_row = edit_row.child(make_skill_pill(
+                    format!("sk-{}", sk.id()),
+                    sk.name_vi(),
+                    Some(gear_ai_writer::SkillId::Editing(sk)),
+                    cx,
+                ));
+            }
+
+            d.child(
+                v_flex()
+                    .w_full()
+                    .rounded(px(16.))
+                    .bg(tray_bg)
+                    .border_style(glass_style)
+                    .border_1()
+                    .border_color(gpui::rgba(if is_dark { 0xFFFFFF_2B } else { 0xFFFFFF_EB }))
+                    .shadow(GlassTheme::card_shadow(is_dark))
+                    .p(px(9.))
+                    .gap(px(6.))
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .items_center()
+                            .justify_between()
+                            .child(make_skill_pill("sk-auto".into(), "Tự động (Nhận diện thông minh)", None, cx)),
+                    )
+                    .child(div().w_full().h(px(1.)).bg(tray_rim))
+                    .child(div().text_size(px(10.)).font_weight(FontWeight::SEMIBOLD).text_color(tokens.text.tertiary).child("VĂN BẢN HÀNH CHÍNH"))
+                    .child(admin_row)
+                    .child(div().text_size(px(10.)).font_weight(FontWeight::SEMIBOLD).text_color(tokens.text.tertiary).child("BIÊN TẬP TIN"))
+                    .child(news_row)
+                    .child(div().text_size(px(10.)).font_weight(FontWeight::SEMIBOLD).text_color(tokens.text.tertiary).child("BIÊN TẬP, CHỈNH SỬA"))
+                    .child(edit_row),
+            )
+        })
         .child({
             let active_model_label = match ai.preferred_mode.as_deref().unwrap_or("basic") {
                 m if m.eq_ignore_ascii_case("promax") => "GearAI ProMax",
@@ -7684,18 +7897,18 @@ fn composer(ai: &AiPanel, kind: Kind, window: &Window, cx: &mut Context<SlideEdi
             };
             let ghost_hover: Hsla = gpui::rgba(if is_dark { 0xFFFFFF_14 } else { 0x0F172A_0D }).into();
 
-            // Sleek Antigravity/ChatGPT-style Floating Liquid Glass Composer (unified across all 4 apps)
+            // Zone 3: Standalone Apple Optical Liquid Glass Composer (unified across all 4 apps)
             v_flex()
                 .w_full()
                 .rounded(px(20.))
                 .bg(composer_bg)
-                .border_style(GearTheme::nested_glass_border_style())
+                .border_style(glass_style)
                 .border_1()
                 .border_color(composer_border)
                 .shadow(composer_shadow)
                 .px(px(12.))
-                .pt(px(8.))
-                .pb(px(7.))
+                .pt(px(9.))
+                .pb(px(8.))
                 .gap(px(6.))
                 .when_some(ai.uploaded_doc_name.clone(), |d, up_name| {
                     d.child(
@@ -7782,6 +7995,7 @@ fn composer(ai: &AiPanel, kind: Kind, window: &Window, cx: &mut Context<SlideEdi
                                                 a.composer_actions_open = !a.composer_actions_open;
                                                 if a.composer_actions_open {
                                                     a.composer_model_menu_open = false;
+                                                    a.composer_skill_menu_open = false;
                                                 }
                                             }
                                             cx.notify();
@@ -7812,6 +8026,7 @@ fn composer(ai: &AiPanel, kind: Kind, window: &Window, cx: &mut Context<SlideEdi
                                                 a.composer_model_menu_open = !a.composer_model_menu_open;
                                                 if a.composer_model_menu_open {
                                                     a.composer_actions_open = false;
+                                                    a.composer_skill_menu_open = false;
                                                 }
                                             }
                                             cx.notify();
@@ -7819,7 +8034,7 @@ fn composer(ai: &AiPanel, kind: Kind, window: &Window, cx: &mut Context<SlideEdi
                                         .child(
                                             Icon::new(Material("auto_awesome"))
                                                 .size(px(13.))
-                                                .text_color(gpui::rgb(if is_dark { 0x38BDF8 } else { 0x0284C7 })),
+                                                .text_color(tokens.text.primary),
                                         )
                                         .child(
                                             div()
@@ -7843,7 +8058,64 @@ fn composer(ai: &AiPanel, kind: Kind, window: &Window, cx: &mut Context<SlideEdi
                                                 .size(px(13.))
                                                 .text_color(tokens.text.tertiary),
                                         ),
-                                ),
+                                )
+                                .when(kind == Kind::Document, |row| {
+                                    let sel_skill = GearAiRouter::global().writer().selected_skill();
+                                    let skill_label: SharedString = match sel_skill {
+                                        Some(sk) => SharedString::from(sk.chip_label_vi()),
+                                        None => SharedString::new_static("Tự động"),
+                                    };
+                                    let has_skill = sel_skill.is_some();
+                                    row.child(
+                                        h_flex()
+                                            .id("ai-composer-skill-btn")
+                                            .px(px(7.))
+                                            .py(px(3.5))
+                                            .rounded(px(9.))
+                                            .gap(px(3.))
+                                            .items_center()
+                                            .bg(if has_skill {
+                                                gpui::rgba(if is_dark { 0xFFFFFF_1C } else { 0x0F172A_0E }).into()
+                                            } else if ai.composer_skill_menu_open {
+                                                ghost_hover
+                                            } else {
+                                                gpui::rgba(0x000000_00).into()
+                                            })
+                                            .when(!busy, |el| {
+                                                el.cursor_pointer()
+                                                    .hover(move |s| s.bg(ghost_hover))
+                                                    .on_click(cx.listener(|this, _, _, cx| {
+                                                        if let Some(a) = this.ai.as_mut() {
+                                                            a.composer_skill_menu_open = !a.composer_skill_menu_open;
+                                                            if a.composer_skill_menu_open {
+                                                                a.composer_actions_open = false;
+                                                                a.composer_model_menu_open = false;
+                                                            }
+                                                        }
+                                                        cx.notify();
+                                                    }))
+                                            })
+                                            .when(busy, |el| el.opacity(0.6))
+                                            .child(
+                                                div()
+                                                    .max_w(px(135.))
+                                                    .text_size(px(11.))
+                                                    .font_weight(if has_skill { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
+                                                    .text_color(if has_skill {
+                                                        tokens.text.primary
+                                                    } else {
+                                                        tokens.text.secondary
+                                                    })
+                                                    .truncate()
+                                                    .child(skill_label),
+                                            )
+                                            .child(
+                                                Icon::new(Material("expand_more"))
+                                                    .size(px(12.))
+                                                    .text_color(tokens.text.tertiary),
+                                            ),
+                                    )
+                                }),
                         )
                         .child(
                             h_flex()
@@ -7885,23 +8157,25 @@ fn composer(ai: &AiPanel, kind: Kind, window: &Window, cx: &mut Context<SlideEdi
                                         .items_center()
                                         .justify_center()
                                         .when(!busy, |d| {
-                                            d.bg(GlassTheme::primary_cyan_gradient()).shadow(vec![gpui::BoxShadow {
-                                                color: gpui::rgba(0x007AFF_40).into(),
-                                                offset: point(px(0.), px(2.)),
-                                                blur_radius: px(8.),
-                                                spread_radius: px(0.),
-                                                inset: false,
-                                            }])
+                                            d.bg(gpui::rgb(if is_dark { 0xF8FAFC } else { 0x111827 }))
+                                                .shadow(vec![gpui::BoxShadow {
+                                                    color: gpui::rgba(if is_dark { 0x000000_40 } else { 0x0F172A_28 }).into(),
+                                                    offset: point(px(0.), px(2.)),
+                                                    blur_radius: px(8.),
+                                                    spread_radius: px(0.),
+                                                    inset: false,
+                                                }])
                                         })
                                         .when(busy, |d| d.bg(gpui::rgb(0xEF4444)))
-                                        .text_color(gpui::white())
+                                        .text_color(if !busy && is_dark { gpui::rgb(0x111827).into() } else { gpui::white() })
                                         .cursor_pointer()
-                                        .hover(|s| s.opacity(0.92))
-                                        .active(|s| s.opacity(0.84))
+                                        .hover(|s| s.opacity(0.9))
+                                        .active(|s| s.opacity(0.82))
                                         .on_click(cx.listener(move |this, _, window, cx| {
                                             if let Some(a) = this.ai.as_mut() {
                                                 a.composer_actions_open = false;
                                                 a.composer_model_menu_open = false;
+                                                a.composer_skill_menu_open = false;
                                             }
                                             if busy {
                                                 this.ai_stop_streaming(cx);
@@ -7910,7 +8184,11 @@ fn composer(ai: &AiPanel, kind: Kind, window: &Window, cx: &mut Context<SlideEdi
                                                 this.ai_send(AiAction::Ask, text, window, cx);
                                             }
                                         }))
-                                        .child(Icon::new(Material(if busy { "stop" } else { "arrow_upward" })).size(px(15.)).text_color(gpui::white())),
+                                        .child(
+                                            Icon::new(Material(if busy { "stop" } else { "arrow_upward" }))
+                                                .size(px(15.))
+                                                .text_color(if !busy && is_dark { gpui::rgb(0x111827).into() } else { gpui::white() }),
+                                        ),
                                 ),
                         ),
                 )

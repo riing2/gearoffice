@@ -924,11 +924,8 @@ impl SlideEditor {
             return;
         }
         let slide = self.current_slide;
-        if let Err(err) = self.document.execute(self.group_commands(vec![Command::Sheet(SheetCommand::SetCells { sheet: slide, edits })])) {
-            log::warn!("clearing rejected: {err}");
-        }
-        self.sync_peers(cx);
-        cx.notify();
+        let cmds = self.group_commands(vec![Command::Sheet(SheetCommand::SetCells { sheet: slide, edits })]);
+        self.run_sheet(cmds, cx);
     }
 
     /// Backspace or Delete: a character while typing, the cells' values otherwise.

@@ -1,0 +1,5 @@
+{
+  "checks": [
+    { "id": "preserve_user_facts", "severity": "error", "rule": "Giữ nguyên 100% số liệu, ngày tháng, tên riêng, bảng biểu và căn cứ pháp lý gốc." }
+  ]
+}

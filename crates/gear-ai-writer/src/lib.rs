@@ -12,10 +12,12 @@ pub mod config;
 pub mod context;
 pub mod engine;
 pub mod memory;
+pub mod news_skills;
 pub mod planner;
 pub mod port;
 pub mod prompts;
 pub mod recovery;
+pub mod skill_engine;
 pub mod state;
 pub mod tools;
 pub mod verify;
@@ -26,9 +28,17 @@ pub use engine::{WriterIntelligenceEngine, WriterPreparedTurn, WriterTurnOutcome
 pub use memory::{WriterConversationMemory, WriterDocumentSession, WriterTurnRecord};
 pub use planner::{WriterTaskPlan, WriterTaskPlanner, WriterTaskStep};
 pub use port::WriterDocumentPort;
+pub use news_skills::{
+    NEWS_CORE_SKILL_MD, NewsBodyItem, NewsCaption, NewsDraft, NewsSkillId, NewsValidationReport,
+    compose_news_skill_prompt, select_news_skill, validate_news_draft,
+};
 pub use prompts::{
     WRITER_CORE_PROMPT, WriterOperationScope, WriterPromptPack, compose_writer_system_prompt,
-    select_writer_packs,
+    compose_writer_system_prompt_with_skill, select_writer_packs,
+};
+pub use skill_engine::{
+    AdminSkillId, EditingSkillId, ResolvedSkillTurn, SkillCategory, SkillId, SkillTokenMetrics,
+    WriterIntent, all_skills_combined_chars, estimate_tokens, route_intent_and_skill,
 };
 pub use recovery::{WriterErrorRecovery, WriterRecoveryAction};
 pub use state::{

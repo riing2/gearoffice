@@ -58,6 +58,10 @@ pub enum DocType {
     Proposal,
     Minutes,
     Contract,
+    /// Vietnamese local-portal / journalistic news article (`GearAI News Skills 1.0`).
+    /// Strictly separate from administrative documents: NEVER adds Quốc hiệu, Tiêu ngữ,
+    /// Số văn bản, Nơi nhận, or UBND signature blocks.
+    NewsArticle,
     #[default]
     General,
 }
@@ -82,6 +86,7 @@ impl DocType {
             Self::Proposal => "proposal",
             Self::Minutes => "minutes",
             Self::Contract => "contract",
+            Self::NewsArticle => "news_article",
             Self::General => "general",
         }
     }
@@ -142,6 +147,8 @@ impl DocType {
             Self::Minutes
         } else if low.contains("hop dong") || low.contains("contract") {
             Self::Contract
+        } else if low.contains("news_article") || low.contains("news_draft") || low.contains("ban tin") || low.contains("tin tuc") || low == "news" {
+            Self::NewsArticle
         } else if low.contains("hanh chinh") || low.contains("admin") {
             Self::Administrative
         } else {
@@ -547,6 +554,153 @@ pub fn parse_document_spec(raw: &str) -> StructuredDocument {
     doc
 }
 
+/// Parses and validates a `NewsDraft` JSON payload (`GearAI_News_Skills_1.0` schema) if present.
+pub fn parse_and_validate_news_draft(
+    raw: &str,
+) -> Option<(gear_ai_writer::NewsDraft, gear_ai_writer::NewsValidationReport)> {
+    let trimmed = raw.trim();
+    let candidate = if trimmed.starts_with('{') {
+        trimmed
+    } else if let Some(inner) = strip_single_json_fence(trimmed) {
+        inner
+    } else {
+        return None;
+    };
+    let val: serde_json::Value = serde_json::from_str(candidate).ok()?;
+    let obj = val.as_object()?;
+    if !(obj.contains_key("title") && obj.contains_key("lead") && obj.contains_key("body")) {
+        return None;
+    }
+    let draft: gear_ai_writer::NewsDraft = serde_json::from_value(val).ok()?;
+    let report = gear_ai_writer::validate_news_draft(&draft);
+    Some((draft, report))
+}
+
+/// Deterministically converts a validated [`gear_ai_writer::NewsDraft`] into a publication-ready
+/// [`StructuredDocument`] (`DocType::NewsArticle`) with ZERO manual formatting needed and ZERO
+/// leaked `fact_ids` / `role` / `readiness` / `source_refs` metadata.
+pub fn news_draft_to_structured_document(draft: &gear_ai_writer::NewsDraft) -> StructuredDocument {
+    let mut blocks: Vec<DocBlock> = Vec::with_capacity(draft.body.len() + draft.captions.len() + 3);
+
+    let title_clean = strip_all_control_markers(draft.title.trim());
+    if !title_clean.is_empty() {
+        blocks.push(DocBlock::Heading {
+            level: 1,
+            text: title_clean,
+            subtitle: None,
+            align: Some(TextAlignSpec::Left),
+        });
+    }
+
+    let lead_clean = strip_all_control_markers(draft.lead.trim());
+    if !lead_clean.is_empty() {
+        blocks.push(DocBlock::Paragraph {
+            runs: vec![TextRunSpec {
+                text: lead_clean,
+                bold: true,
+                italic: false,
+                underline: false,
+                font_size_pt: Some(14.0),
+            }],
+            align: Some(TextAlignSpec::Justify),
+            first_line_indent_cm: Some(0.0),
+            left_indent_cm: None,
+            space_before_pt: Some(0.0),
+            space_after_pt: Some(10.0),
+            font_size_pt: Some(14.0),
+        });
+    }
+
+    for item in &draft.body {
+        let txt = strip_all_control_markers(item.text.trim());
+        if txt.is_empty() {
+            continue;
+        }
+        // Support multi-line bullet instructions cleanly (e.g. `news.public_information`).
+        let lines: Vec<&str> = txt.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+        if lines.len() > 1 && lines.iter().all(|l| l.starts_with("- ") || l.starts_with("• ")) {
+            blocks.push(DocBlock::List {
+                ordered: false,
+                items: lines
+                    .into_iter()
+                    .map(|l| ListItemSpec {
+                        runs: vec![TextRunSpec::plain(
+                            l.trim_start_matches(['-', '•', ' ']).to_string(),
+                        )],
+                        level: 0,
+                    })
+                    .collect(),
+            });
+        } else {
+            blocks.push(DocBlock::Paragraph {
+                runs: parse_inline_markdown(&txt),
+                align: Some(TextAlignSpec::Justify),
+                first_line_indent_cm: Some(1.27),
+                left_indent_cm: None,
+                space_before_pt: Some(0.0),
+                space_after_pt: Some(6.0),
+                font_size_pt: Some(14.0),
+            });
+        }
+    }
+
+    for cap in &draft.captions {
+        let cap_txt = strip_all_control_markers(cap.text.trim());
+        if !cap_txt.is_empty() {
+            blocks.push(DocBlock::Paragraph {
+                runs: vec![TextRunSpec {
+                    text: cap_txt,
+                    bold: false,
+                    italic: true,
+                    underline: false,
+                    font_size_pt: Some(13.0),
+                }],
+                align: Some(TextAlignSpec::Center),
+                first_line_indent_cm: Some(0.0),
+                left_indent_cm: None,
+                space_before_pt: Some(4.0),
+                space_after_pt: Some(8.0),
+                font_size_pt: Some(13.0),
+            });
+        }
+    }
+
+    if let Some(byline) = draft.byline.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        blocks.push(DocBlock::Paragraph {
+            runs: vec![TextRunSpec {
+                text: strip_all_control_markers(byline),
+                bold: true,
+                italic: false,
+                underline: false,
+                font_size_pt: Some(14.0),
+            }],
+            align: Some(TextAlignSpec::Right),
+            first_line_indent_cm: Some(0.0),
+            left_indent_cm: None,
+            space_before_pt: Some(8.0),
+            space_after_pt: Some(4.0),
+            font_size_pt: Some(14.0),
+        });
+    }
+
+    StructuredDocument {
+        doc_type: DocType::NewsArticle,
+        font_family: Some("Times New Roman".into()),
+        font_size_pt: Some(14.0),
+        margins_mm: Some(PageMarginsMm {
+            top: Some(20.0),
+            bottom: Some(20.0),
+            left: Some(25.0),
+            right: Some(20.0),
+        }),
+        header: None,
+        footer: None,
+        show_page_numbers: Some(false),
+        basis_italic: Some(false),
+        blocks,
+    }
+}
+
 fn try_parse_structured_json(trimmed: &str) -> Option<StructuredDocument> {
     let candidate = if trimmed.starts_with('{') {
         trimmed
@@ -557,6 +711,12 @@ fn try_parse_structured_json(trimmed: &str) -> Option<StructuredDocument> {
     };
     let val: serde_json::Value = serde_json::from_str(candidate).ok()?;
     let obj = val.as_object()?;
+    // Native NewsDraft JSON (`GearAI News Skills 1.0`) support!
+    if obj.contains_key("title") && obj.contains_key("lead") && obj.contains_key("body") {
+        if let Ok(draft) = serde_json::from_value::<gear_ai_writer::NewsDraft>(val.clone()) {
+            return Some(news_draft_to_structured_document(&draft));
+        }
+    }
     if !obj.contains_key("blocks") {
         return None;
     }
@@ -2371,17 +2531,72 @@ pub fn normalize_and_deduplicate(doc: &mut StructuredDocument) {
     }
 
     // Also guarantee a signer block for PersonalApplication and Contract documents if omitted by AI.
+    // First, absorb any trailing plain-paragraph signature lines (`Người làm đơn`, `(Ký, ghi rõ họ tên)`, `[Họ và tên]`)
+    // into ONE clean right-aligned `SignatureBlock` so we NEVER render 2 signer blocks!
     if matches!(doc.doc_type, DocType::PersonalApplication | DocType::Contract)
         && !doc.blocks.iter().any(|b| matches!(b, DocBlock::SignatureBlock { .. }))
     {
         if doc.doc_type == DocType::PersonalApplication {
+            let has_top_date = doc.blocks.iter().any(|b| match b {
+                DocBlock::NationalHeader { date_location: Some(dl), .. } => !dl.trim().is_empty(),
+                DocBlock::DateLocation { text, .. } => !text.trim().is_empty(),
+                _ => false,
+            });
+            // Look in the last 6 blocks for a trailing plain-text `Người làm đơn` signature sequence.
+            let search_start = doc.blocks.len().saturating_sub(6);
+            let trailing_sig_start = (search_start..doc.blocks.len()).find(|&idx| {
+                if let DocBlock::Paragraph { runs, .. } = &doc.blocks[idx] {
+                    let plain = runs_plain_text(runs);
+                    let tr = plain.trim();
+                    is_sig_role_line(&tr.to_uppercase())
+                } else {
+                    false
+                }
+            });
+            let (role, instruction, name, date_loc) = if let Some(sig_idx) = trailing_sig_start {
+                let mut role = "NGƯỜI LÀM ĐƠN".to_string();
+                let mut inst: Option<String> = None;
+                let mut name: Option<String> = None;
+                let mut dl: Option<String> = None;
+                for blk in doc.blocks.drain(sig_idx..) {
+                    if let DocBlock::Paragraph { runs, .. } = blk {
+                        let plain = runs_plain_text(&runs);
+                        let tr = plain.trim();
+                        if tr.is_empty() {
+                            continue;
+                        }
+                        if is_date_location_line(tr) {
+                            dl = Some(tr.to_string());
+                        } else if is_sig_role_line(&tr.to_uppercase()) {
+                            role = tr.to_uppercase();
+                        } else if is_sig_instruction_line(&tr.to_lowercase()) {
+                            inst = Some(tr.to_string());
+                        } else if name.is_none() && tr.chars().count() <= 50 {
+                            name = Some(tr.to_string());
+                        }
+                    }
+                }
+                (
+                    role,
+                    inst.or_else(|| Some("(Ký và ghi rõ họ tên)".into())),
+                    name.or_else(|| Some("[Họ và tên]".into())),
+                    dl.or_else(|| (!has_top_date).then(|| "[Địa danh], ngày ... tháng ... năm 202...".into())),
+                )
+            } else {
+                (
+                    "NGƯỜI LÀM ĐƠN".into(),
+                    Some("(Ký và ghi rõ họ tên)".into()),
+                    Some("[Họ và tên]".into()),
+                    (!has_top_date).then(|| "[Địa danh], ngày ... tháng ... năm 202...".into()),
+                )
+            };
             doc.blocks.push(DocBlock::SignatureBlock {
                 signers: vec![SignerSpec {
-                    role: "NGƯỜI LÀM ĐƠN".into(),
+                    role,
                     subtitle: None,
-                    instruction: Some("(Ký và ghi rõ họ tên)".into()),
-                    date_location: Some("[Địa danh], ngày ... tháng ... năm 202...".into()),
-                    name: Some("[Họ và tên]".into()),
+                    instruction,
+                    date_location: date_loc,
+                    name,
                     sign_space_pt: Some(48.0),
                 }],
                 layout: SignatureLayout::Right,
@@ -2428,6 +2643,17 @@ pub fn normalize_and_deduplicate(doc: &mut StructuredDocument) {
                 for s in signers {
                     if let Some(dl) = s.date_location.as_mut() {
                         *dl = crate::admin_templates::normalize_vn_date_zero_padding(dl);
+                    }
+                }
+            }
+            DocBlock::Paragraph { runs, align, .. } => {
+                let plain = runs_plain_text(runs);
+                let tr = plain.trim();
+                if is_date_location_line(tr) {
+                    *align = Some(TextAlignSpec::Right);
+                    for r in runs.iter_mut() {
+                        r.italic = true;
+                        r.text = crate::admin_templates::normalize_vn_date_zero_padding(&r.text);
                     }
                 }
             }
@@ -2607,9 +2833,10 @@ pub fn build_flow_document_blocks(
         .filter(|s| !s.trim().is_empty())
         .unwrap_or("Times New Roman");
     let is_admin = doc.doc_type.uses_vn_admin_margins();
+    let is_news = doc.doc_type == DocType::NewsArticle;
     let default_size_pt = doc
         .font_size_pt
-        .unwrap_or(if is_admin { 14.0 } else { 13.5 })
+        .unwrap_or(if is_admin || is_news { 14.0 } else { 13.5 })
         .clamp(9.0, 24.0);
     let basis_italic = doc.basis_italic.unwrap_or(matches!(
         doc.doc_type,
@@ -2621,7 +2848,7 @@ pub fn build_flow_document_blocks(
 
     let mut page_setup = base_page.clone();
     let mut page_changed = false;
-    if is_admin {
+    if is_admin || is_news {
         // Ensure A4 portrait baseline (210mm x 297mm)
         page_setup.size = EmuSize {
             width: 210 * MM,
@@ -3082,6 +3309,12 @@ fn emit_single_doc_block(
                                 (14.0, FlowAlign::Left, 4.0, 3.0, !is_prop_sub, is_prop_sub, cm(1.27))
                             }
                             _ => (14.0, FlowAlign::Left, 4.0, 3.0, true, false, cm(1.27)),
+                        }
+                    } else if doc.doc_type == DocType::NewsArticle {
+                        match level {
+                            1 => (16.0, FlowAlign::Left, 0.0, 8.0, true, false, 0),
+                            2 => (14.5, FlowAlign::Left, 8.0, 4.0, true, false, 0),
+                            _ => (14.0, FlowAlign::Left, 6.0, 3.0, true, false, 0),
                         }
                     } else {
                         match level {

@@ -1,0 +1,118 @@
+[
+  {
+    "facts": [
+      {
+        "id": "F1",
+        "text": "Xã Minh An thông báo tiếp nhận đăng ký lớp bơi vào 3–5/6",
+        "source_ref": "synthetic_fixture"
+      },
+      {
+        "id": "F2",
+        "text": "Địa điểm đăng ký Nhà văn hóa xã",
+        "source_ref": "synthetic_fixture"
+      },
+      {
+        "id": "F3",
+        "text": "Đối tượng học sinh từ 8 đến 12 tuổi",
+        "source_ref": "synthetic_fixture"
+      },
+      {
+        "id": "F4",
+        "text": "Phụ huynh đăng ký trực tiếp",
+        "source_ref": "synthetic_fixture"
+      }
+    ],
+    "synthetic": true,
+    "expected": {
+      "title": "Thông báo tiếp nhận đăng ký lớp bơi cho học sinh từ 8 đến 12 tuổi",
+      "lead": "Xã Minh An tiếp nhận đăng ký lớp bơi từ ngày 3 đến 5/6 tại Nhà văn hóa xã, dành cho học sinh từ 8 đến 12 tuổi.",
+      "body": [
+        {
+          "role": "audience",
+          "text": "Đối tượng: học sinh từ 8 đến 12 tuổi.",
+          "fact_ids": [
+            "F3"
+          ]
+        },
+        {
+          "role": "schedule",
+          "text": "Thời gian đăng ký: từ ngày 3 đến 5/6; địa điểm: Nhà văn hóa xã.",
+          "fact_ids": [
+            "F1",
+            "F2"
+          ]
+        },
+        {
+          "role": "instructions",
+          "text": "Phụ huynh thực hiện đăng ký trực tiếp tại địa điểm nêu trên.",
+          "fact_ids": [
+            "F4"
+          ]
+        }
+      ],
+      "captions": [],
+      "missing_facts": [],
+      "readiness": "needs_review",
+      "title_fact_ids": [
+        "F1",
+        "F2",
+        "F3",
+        "F4"
+      ],
+      "lead_fact_ids": [
+        "F1",
+        "F2",
+        "F3",
+        "F4"
+      ]
+    }
+  },
+  {
+    "facts": [
+      {
+        "id": "F1",
+        "text": "Thông báo thay đổi địa điểm buổi tập huấn",
+        "source_ref": "synthetic_fixture"
+      },
+      {
+        "id": "F2",
+        "text": "Địa điểm mới: Phòng họp số 2",
+        "source_ref": "synthetic_fixture"
+      },
+      {
+        "id": "F3",
+        "text": "Ngày và thời gian không thay đổi, nhưng nguồn không nêu mốc cụ thể",
+        "source_ref": "synthetic_fixture"
+      }
+    ],
+    "synthetic": true,
+    "expected": {
+      "title": "Thông báo thay đổi địa điểm tổ chức buổi tập huấn",
+      "lead": "Buổi tập huấn được chuyển sang Phòng họp số 2. Ngày và thời gian tổ chức giữ nguyên theo thông báo trước đó.",
+      "body": [
+        {
+          "role": "schedule",
+          "text": "Địa điểm mới: Phòng họp số 2. Thời gian tổ chức không thay đổi.",
+          "fact_ids": [
+            "F1",
+            "F2",
+            "F3"
+          ]
+        }
+      ],
+      "captions": [],
+      "missing_facts": [],
+      "readiness": "needs_review",
+      "title_fact_ids": [
+        "F1",
+        "F2",
+        "F3"
+      ],
+      "lead_fact_ids": [
+        "F1",
+        "F2",
+        "F3"
+      ]
+    }
+  }
+]

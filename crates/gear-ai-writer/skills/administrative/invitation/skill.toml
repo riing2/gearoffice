@@ -1,0 +1,6 @@
+id = "admin.invitation"
+name = "Giấy mời"
+version = "1.0.0"
+category = "administrative"
+description = "Mẫu 1.8 NĐ 30/2020/NĐ-CP: GIẤY MỜI + Kính gửi + Thành phần/Nội dung/Thời gian/Địa điểm/Chuẩn bị + Nơi nhận & khối ký."
+triggers = ["giấy mời", "mời họp", "mời dự hội nghị"]

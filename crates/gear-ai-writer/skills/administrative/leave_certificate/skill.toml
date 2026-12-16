@@ -1,0 +1,6 @@
+id = "admin.leave_certificate"
+name = "Giấy nghỉ phép (cơ quan cấp)"
+version = "1.0.0"
+category = "administrative"
+description = "Mẫu 1.10 NĐ 30/2020/NĐ-CP: Giấy nghỉ phép do cơ quan có thẩm quyền cấp (phân biệt rõ với Đơn xin nghỉ phép cá nhân)."
+triggers = ["giấy nghỉ phép", "cấp giấy nghỉ phép", "gnp"]

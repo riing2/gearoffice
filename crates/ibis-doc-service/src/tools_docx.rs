@@ -481,6 +481,28 @@ pub(crate) fn flow_pos(flow: &FlowDocument, value: &Value, name: &str) -> Result
     Ok(FlowPos::new(p.id, offset))
 }
 
+fn flow_pos_clamped(flow: &FlowDocument, value: &Value, name: &str) -> Result<FlowPos, ToolError> {
+    let n = value.get("paragraph").and_then(Value::as_u64).ok_or_else(|| ToolError::invalid(format!("{name}.paragraph is the body paragraph number")))? as usize;
+    let offset = value.get("offset").and_then(Value::as_u64).ok_or_else(|| ToolError::invalid(format!("{name}.offset is a number of characters")))? as usize;
+    let paragraphs = body_paragraphs(flow);
+    let p = paragraphs.get(n).ok_or_else(|| ToolError::new("out_of_range", format!("{name}: paragraph {n}; the body has {} paragraphs", paragraphs.len())))?;
+    let length = p.runs.iter().map(|r| r.len()).sum::<usize>();
+    Ok(FlowPos::new(p.id, offset.min(length)))
+}
+
+fn range_of_clamped(flow: &FlowDocument, args: &Value) -> Result<(FlowPos, FlowPos), ToolError> {
+    let range = args.get("range").ok_or_else(|| ToolError::invalid("range is required"))?;
+    let (from, to) = (
+        flow_pos_clamped(flow, range.get("from").unwrap_or(&Value::Null), "range.from")?,
+        flow_pos_clamped(flow, range.get("to").unwrap_or(&Value::Null), "range.to")?,
+    );
+    let order = |p: &FlowPos| body_paragraphs(flow).iter().position(|q| q.id == p.para).unwrap_or(0);
+    if (order(&from), from.offset) > (order(&to), to.offset) {
+        return Err(ToolError::invalid("range.from is after range.to"));
+    }
+    Ok((from, to))
+}
+
 pub(crate) fn range_of(flow: &FlowDocument, args: &Value) -> Result<(FlowPos, FlowPos), ToolError> {
     let range = args.get("range").ok_or_else(|| ToolError::invalid("range is required"))?;
     let (from, to) = (flow_pos(flow, range.get("from").unwrap_or(&Value::Null), "range.from")?, flow_pos(flow, range.get("to").unwrap_or(&Value::Null), "range.to")?);
@@ -677,7 +699,7 @@ fn set_run_format(service: &mut Service, args: &Value) -> Result<Value, ToolErro
     only_known(args, &["document_id", "range", "bold", "italic", "underline", "strike", "size", "color", "font", "author"])?;
     let id = args.str_arg("document_id")?;
     let open = service.open_document(id)?;
-    let (from, to) = range_of(flow_of(open)?, args)?;
+    let (from, to) = range_of_clamped(flow_of(open)?, args)?;
     let who = tracking(flow_of(open)?, args)?;
     let mut changes = Vec::new();
     let mut warnings = Vec::new();

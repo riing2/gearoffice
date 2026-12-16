@@ -1,0 +1,6 @@
+id = "admin.report"
+name = "Báo cáo"
+version = "1.0.0"
+category = "administrative"
+description = "Mẫu 1.4 NĐ 30/2020/NĐ-CP: BÁO CÁO + trích yếu + tình hình thực hiện + tồn tại + phương hướng kiến nghị."
+triggers = ["báo cáo", "tổng kết", "sơ kết", "đánh giá kết quả"]

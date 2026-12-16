@@ -3017,8 +3017,203 @@ impl SlideEditor {
         };
         let drawer_rim: Hsla = glass_elev.border;
         let drawer_shadow = glass_elev.shadows;
-        let glass_btn_hover: Hsla = gpui::rgba(if is_dark { 0xFFFFFF_1A } else { 0xFFFFFF_BF }).into();
-        let pane = v_flex()
+        let glass_btn_hover: Hsla = gpui::rgba(if is_dark { 0xFFFFFF_1A } else { 0x0F172A_0D }).into();
+        let pane = if ai_motion.is_some() {
+            // Apple macOS 26 / iPadOS 26 Optical Liquid Glass — 3 distinct floating glass zones
+            // (Header · Content · Composer) with pure neutral crystal refraction and zero blue borders.
+            let ai_glass_bg: Background = if is_perf {
+                if is_dark { gpui::rgb(0x1C212C).into() } else { gpui::rgb(0xFFFFFF).into() }
+            } else if is_ultra {
+                if is_dark {
+                    gpui::linear_gradient(
+                        160.0,
+                        gpui::linear_color_stop(gpui::rgba(0x1E2533_A6), 0.0),
+                        gpui::linear_color_stop(gpui::rgba(0x131823_92), 1.0),
+                    )
+                } else {
+                    gpui::linear_gradient(
+                        160.0,
+                        gpui::linear_color_stop(gpui::rgba(0xFFFFFF_A3), 0.0),
+                        gpui::linear_color_stop(gpui::rgba(0xF8FAFC_85), 1.0),
+                    )
+                }
+            } else if is_dark {
+                gpui::linear_gradient(
+                    160.0,
+                    gpui::linear_color_stop(gpui::rgba(0x1F2636_CC), 0.0),
+                    gpui::linear_color_stop(gpui::rgba(0x151A26_BD), 1.0),
+                )
+            } else {
+                gpui::linear_gradient(
+                    160.0,
+                    gpui::linear_color_stop(gpui::rgba(0xFFFFFF_C4), 0.0),
+                    gpui::linear_color_stop(gpui::rgba(0xF8FAFC_AD), 1.0),
+                )
+            };
+            let ai_glass_rim: Hsla = gpui::rgba(if is_dark { 0xFFFFFF_2B } else { 0xFFFFFF_EB }).into();
+            let ai_glass_shadow: Vec<gpui::BoxShadow> = if is_perf {
+                vec![]
+            } else {
+                vec![
+                    gpui::BoxShadow {
+                        color: gpui::rgba(if is_dark { 0x000000_48 } else { 0x0F172A_14 }).into(),
+                        offset: point(px(0.), px(8.)),
+                        blur_radius: px(24.),
+                        spread_radius: px(0.),
+                        inset: false,
+                    },
+                    gpui::BoxShadow {
+                        color: gpui::rgba(if is_dark { 0xFFFFFF_24 } else { 0xFFFFFF_FA }).into(),
+                        offset: point(px(0.), px(1.5)),
+                        blur_radius: px(2.),
+                        spread_radius: px(0.),
+                        inset: true,
+                    },
+                    gpui::BoxShadow {
+                        color: gpui::rgba(if is_dark { 0x000000_26 } else { 0x0F172A_08 }).into(),
+                        offset: point(px(0.), px(-1.)),
+                        blur_radius: px(2.),
+                        spread_radius: px(0.),
+                        inset: true,
+                    },
+                ]
+            };
+            let clear_ed = editor.clone();
+            let signout_ed = editor.clone();
+            let emblem_bg: Hsla = gpui::rgba(if is_dark { 0xFFFFFF_18 } else { 0x0F172A_0E }).into();
+            let emblem_rim: Hsla = gpui::rgba(if is_dark { 0xFFFFFF_2E } else { 0xFFFFFF_F2 }).into();
+
+            // Zone 1: Floating Apple Liquid Glass Header
+            let header_zone = h_flex()
+                .w_full()
+                .h(px(46.))
+                .flex_shrink_0()
+                .pl(px(12.))
+                .pr(px(8.))
+                .items_center()
+                .justify_between()
+                .rounded(px(18.))
+                .bg(ai_glass_bg)
+                .border_style(glass_style)
+                .border_1()
+                .border_color(ai_glass_rim)
+                .shadow(ai_glass_shadow.clone())
+                .child(
+                    h_flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .min_w_0()
+                        .child(
+                            div()
+                                .size(px(26.))
+                                .rounded(px(9.))
+                                .bg(emblem_bg)
+                                .border_1()
+                                .border_color(emblem_rim)
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(icon("auto_awesome", 14.0, if is_dark { tokens.text.primary } else { gpui::rgb(0x111827).into() })),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(13.5))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(if is_dark { tokens.text.primary } else { gpui::rgb(0x111827).into() })
+                                .truncate()
+                                .child(panel::panel_title(&panel.title)),
+                        ),
+                )
+                .child(
+                    h_flex()
+                        .flex_shrink_0()
+                        .items_center()
+                        .gap(px(2.))
+                        .child(
+                            div()
+                                .id("ai-header-new-chat")
+                                .size(px(28.))
+                                .rounded_full()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(glass_btn_hover))
+                                .child(icon("delete_sweep", 15.0, tokens.text.secondary))
+                                .on_click(move |_, _, cx| {
+                                    let _ = clear_ed.update(cx, |this, cx| {
+                                        if let Some(ai) = this.ai.as_mut() {
+                                            ai.messages.clear();
+                                            ai.queued_messages.clear();
+                                            ai.busy = false;
+                                        }
+                                        cx.notify();
+                                    });
+                                }),
+                        )
+                        .child(
+                            div()
+                                .id("ai-header-sign-out")
+                                .size(px(28.))
+                                .rounded_full()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(glass_btn_hover))
+                                .child(icon("logout", 14.0, tokens.text.secondary))
+                                .on_click(move |_, _, cx| {
+                                    let _ = signout_ed.update(cx, |this, cx| this.ai_sign_out(cx));
+                                }),
+                        )
+                        .child(title_button("sidebar-close", "close", "_shell.close", Some(close), &editor)),
+                );
+
+            // Zone 2: Floating Apple Liquid Glass Content Surface
+            let content_zone = v_flex()
+                .w_full()
+                .flex_1()
+                .min_h_0()
+                .rounded(px(20.))
+                .bg(ai_glass_bg)
+                .border_style(glass_style)
+                .border_1()
+                .border_color(ai_glass_rim)
+                .shadow(ai_glass_shadow)
+                .overflow_hidden()
+                .children(header.map(panel::panel_header_host))
+                .child(panel::panel_contents(
+                    panel.body,
+                    None,
+                    footer,
+                    sidebar_scroll,
+                    self.sidebar_layout.clone(),
+                    editor.clone(),
+                    PANEL_FILL.with(|f| f.replace(false)),
+                ));
+
+            // Transparent 3-zone vertical stack (Header · Content · Composer)
+            v_flex()
+                .relative()
+                .w(px(sidebar_width))
+                .h_full()
+                .flex_shrink_0()
+                .gap(px(8.))
+                .child(header_zone)
+                .child(content_zone)
+                .when_some(pinned, |d, p| {
+                    // Zone 3: Floating Apple Liquid Glass Composer (styled directly in ai_panel::composer)
+                    d.child(div().id("sidebar-pinned").w_full().flex_none().child(p))
+                })
+                .child(sidebar_width_handle(drag_editor, self.splitter_mark(), cx))
+                .when(pane_blocked, |d| d.child(div().absolute().inset_0().occlude()
+                    .on_mouse_down(MouseButton::Left, |_,_,cx| cx.stop_propagation())
+                    .on_mouse_down(MouseButton::Right, |_,_,cx| cx.stop_propagation())
+                    .on_mouse_up(MouseButton::Left, |_,_,cx| cx.stop_propagation())
+                    .on_scroll_wheel(|_,_,cx| cx.stop_propagation())))
+                .into_any_element()
+        } else {
+            v_flex()
                 .relative()
                 .w(px(sidebar_width))
                 .h_full()
@@ -3038,27 +3233,12 @@ impl SlideEditor {
                         .pr(px(10.))
                         .items_center()
                         .justify_between()
-                        .when(ai_motion.is_none(), |d| d.border_b_1().border_color(tokens.borders.hairline))
+                        .border_b_1()
+                        .border_color(tokens.borders.hairline)
                         .child(
                             h_flex()
                                 .items_center()
                                 .gap(px(7.))
-                                .when(ai_motion.is_some(), |d| {
-                                    d.child(
-                                        div()
-                                            .size(px(24.))
-                                            .rounded(px(8.))
-                                            .bg(gpui::linear_gradient(
-                                                135.0,
-                                                gpui::linear_color_stop(gpui::rgb(0x007AFF), 0.0),
-                                                gpui::linear_color_stop(gpui::rgb(0x7655FF), 1.0),
-                                            ))
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .child(icon("auto_awesome", 14.0, gpui::white().into())),
-                                    )
-                                })
                                 .child(
                                     div()
                                         .text_size(px(13.5))
@@ -3071,47 +3251,6 @@ impl SlideEditor {
                             h_flex()
                                 .items_center()
                                 .gap(px(4.))
-                                .when(ai_motion.is_some(), |d| {
-                                    let clear_ed = editor.clone();
-                                    let signout_ed = editor.clone();
-                                    d.child(
-                                        div()
-                                            .id("ai-header-new-chat")
-                                            .size(px(28.))
-                                            .rounded_full()
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .cursor_pointer()
-                                            .hover(move |s| s.bg(glass_btn_hover))
-                                            .child(icon("delete_sweep", 15.0, tokens.text.secondary))
-                                            .on_click(move |_, _, cx| {
-                                                let _ = clear_ed.update(cx, |this, cx| {
-                                                    if let Some(ai) = this.ai.as_mut() {
-                                                        ai.messages.clear();
-                                                        ai.queued_messages.clear();
-                                                        ai.busy = false;
-                                                    }
-                                                    cx.notify();
-                                                });
-                                            }),
-                                    )
-                                    .child(
-                                        div()
-                                            .id("ai-header-sign-out")
-                                            .size(px(28.))
-                                            .rounded_full()
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .cursor_pointer()
-                                            .hover(move |s| s.bg(glass_btn_hover))
-                                            .child(icon("logout", 14.0, tokens.text.secondary))
-                                            .on_click(move |_, _, cx| {
-                                                let _ = signout_ed.update(cx, |this, cx| this.ai_sign_out(cx));
-                                            }),
-                                    )
-                                })
                                 .child(title_button("sidebar-close", "close", "_shell.close", Some(close), &editor)),
                         ),
                 )
@@ -3124,7 +3263,8 @@ impl SlideEditor {
                     .on_mouse_down(MouseButton::Right, |_,_,cx| cx.stop_propagation())
                     .on_mouse_up(MouseButton::Left, |_,_,cx| cx.stop_propagation())
                     .on_scroll_wheel(|_,_,cx| cx.stop_propagation())))
-                .into_any_element();
+                .into_any_element()
+        };
         let (drawer_id, open): (SharedString, bool) = if let Some(open) = ai_motion {
             ("gearoffice-ai-drawer".into(), open)
         } else {

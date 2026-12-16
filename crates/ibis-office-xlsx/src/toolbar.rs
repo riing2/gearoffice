@@ -818,7 +818,17 @@ impl SlideEditor {
         }
         self.commit_cell_edit(cx);
         let Some((_, sheet)) = self.current_sheet() else { return };
-        let end = (sheet.columns.len().max(1) as u32 - 1, sheet.rows.len().max(1) as u32 - 1);
+        let max_col = sheet
+            .columns
+            .len()
+            .saturating_sub(1)
+            .max(sheet.cells.iter().map(|c| c.column as usize).max().unwrap_or(0)) as u32;
+        let max_row = sheet
+            .rows
+            .len()
+            .saturating_sub(1)
+            .max(sheet.cells.iter().map(|c| c.row as usize).max().unwrap_or(0)) as u32;
+        let end = (max_col, max_row);
         let slide = self.current_slide;
         self.selection = None;
         let state = self.wb_mut();

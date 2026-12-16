@@ -1,0 +1,6 @@
+id = "editing.summarize"
+name = "Tóm tắt tài liệu"
+version = "1.0.0"
+category = "editing"
+description = "Tóm lược ngắn gọn các ý chính, số liệu và nhiệm vụ của tài liệu đang mở."
+triggers = ["tóm tắt", "rút gọn", "ý chính", "summarize"]
