@@ -3876,6 +3876,8 @@ impl SlideEditor {
             .on_action(cx.listener(|this, _: &CellBackspace, window, cx| {
                 if this.cells_take_typing(window, cx) {
                     this.cell_delete(false, cx);
+                } else if this.selection.is_some() && this.editing.is_none() {
+                    this.delete_selection(&crate::shell::actions::DeleteSelection, window, cx);
                 } else {
                     cx.propagate();
                 }
@@ -3962,6 +3964,8 @@ impl SlideEditor {
             .on_action(cx.listener(|this, _: &CellDelete, window, cx| {
                 if this.cells_take_typing(window, cx) {
                     this.cell_delete(true, cx);
+                } else if this.selection.is_some() && this.editing.is_none() {
+                    this.delete_selection(&crate::shell::actions::DeleteSelection, window, cx);
                 } else {
                     cx.propagate();
                 }

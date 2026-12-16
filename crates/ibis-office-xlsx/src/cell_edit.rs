@@ -917,7 +917,7 @@ impl SlideEditor {
             .cells
             .iter()
             .filter(|c| ranges.iter().any(|range| (range.first_row..=range.last_row).contains(&c.row) && (range.first_column..=range.last_column).contains(&c.column)))
-            .filter(|c| !c.value.is_empty() || c.formula.is_some())
+            .filter(|c| !c.value.is_empty() || !c.text.is_empty() || c.formula.is_some())
             .map(|c| ModelEdit { row: c.row, column: c.column, input: CellInput::Clear })
             .collect();
         if edits.is_empty() {

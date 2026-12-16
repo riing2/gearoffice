@@ -273,11 +273,20 @@ impl SlideEditor {
         let ctrl = m.control || m.platform;
         let key = keystroke.key.as_str();
 
-        // Direct Delete / Backspace when cells are selected (including after Ctrl+A) —
-        // ensures Delete/Backspace always clears selected cells even if focus is on SlideEditor.
-        if !ctrl && !m.alt && !m.shift && matches!(key, "delete" | "backspace") && self.cells_take_typing(window, cx) {
-            self.cell_delete(key == "delete", cx);
-            return true;
+        // Direct Delete / Backspace in Excel:
+        // - When cells are selected (including after Ctrl+A): clear selected cell contents.
+        // - When an object (picture, shape, chart, text box, SmartArt) is selected: delete the object
+        //   (matches right-click → Delete, which previously failed because SHEET_CONTEXT intercepted
+        //   Delete/Backspace as CellDelete/CellBackspace and never dispatched DeleteSelection).
+        if !ctrl && !m.alt && !m.shift && matches!(key, "delete" | "backspace") {
+            if self.cells_take_typing(window, cx) {
+                self.cell_delete(key == "delete", cx);
+                return true;
+            }
+            if self.selection.is_some() && self.editing.is_none() {
+                self.delete_selection(&crate::shell::actions::DeleteSelection, window, cx);
+                return true;
+            }
         }
 
         // Ctrl+Shift+... shortcuts
