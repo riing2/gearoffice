@@ -2042,10 +2042,31 @@ fn parse_artistic_effect(blip: Node) -> Option<ibis_doc_model::ArtisticEffect> {
     fn picture(&mut self, ctx: &SlideCtx<'d, 'i, '_>, node: Node<'d, 'i>, rels: &Rels, level: Level, transform: Transform) -> Option<Shape> {
         let inherited = self.inherited(ctx, node, level);
         let xfrm = path(node, &["spPr", "xfrm"]);
-        // A picture in a sheet's drawing may have no `a:xfrm` (other makers leave it out): the anchor's box is its frame.
-        let anchored = if xfrm.is_none_or(|x| child(x, "off").is_none()) { self.anchor.take() } else { None };
-        let (frame, rotation, flip_h, flip_v) = match anchored {
-            Some(rect) => (rect, 0, false, false),
+        // Always consume `self.anchor` (only set for XLSX worksheet drawings, NEVER for PPTX/DOCX)
+        // so it cannot leak to subsequent shapes.
+        let sheet_anchor = self.anchor.take();
+        // GearSheet 1.2.1: Embedded worksheet pictures exported by Excel / third-party tools often carry
+        // a valid `xdr:oneCellAnchor` / `xdr:twoCellAnchor` / `xdr:absoluteAnchor` rectangle while
+        // `a:xfrm` is absent, lacks `a:off`/`a:ext`, or has `cx <= 0` / `cy <= 0` (e.g. `cx="0" cy="0"`).
+        // Fall back to the positive worksheet anchor box while preserving `rot`, `flipH`, `flipV` from `a:xfrm`.
+        let use_anchor = sheet_anchor.filter(|rect| {
+            rect.width > 0
+                && rect.height > 0
+                && xfrm.is_none_or(|x| {
+                    child(x, "off").is_none()
+                        || child(x, "ext").is_none_or(|e| {
+                            let (cx, cy) = point(e, "cx", "cy");
+                            cx <= 0 || cy <= 0
+                        })
+                })
+        });
+        let (frame, rotation, flip_h, flip_v) = match use_anchor {
+            Some(rect) => {
+                let rotation = xfrm.and_then(|x| attr_i64(x, "rot")).unwrap_or(0) as i32;
+                let flip_h = xfrm.and_then(|x| attr_bool(x, "flipH")).unwrap_or(false);
+                let flip_v = xfrm.and_then(|x| attr_bool(x, "flipV")).unwrap_or(false);
+                (rect, rotation, flip_h, flip_v)
+            }
             None => self.placement(xfrm, inherited.as_ref(), transform)?,
         };
         let blip_fill = child(node, "blipFill")?;

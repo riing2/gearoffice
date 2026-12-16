@@ -1840,7 +1840,6 @@ pub(crate) fn render_window_controls(window: &Window, editor: &WeakEntity<SlideE
 
     let is_maximized = window.is_maximized();
     let tokens = crate::design_system::GearTheme::current();
-    let btn_h = px(tokens.spacing.titlebar_height);
     let foreground: Hsla = if colored_header { gpui::white() } else { tokens.text.primary };
     let hover_bg: Hsla = if colored_header { hsla(0.0, 0.0, 1.0, 0.12) } else { tokens.surfaces.pill_hover };
 
@@ -1848,7 +1847,7 @@ pub(crate) fn render_window_controls(window: &Window, editor: &WeakEntity<SlideE
     let min_btn = div()
         .id("window-control-minimize")
         .w(px(46.))
-        .h(btn_h)
+        .h_full()
         .flex()
         .items_center()
         .justify_center()
@@ -1869,7 +1868,7 @@ pub(crate) fn render_window_controls(window: &Window, editor: &WeakEntity<SlideE
     let max_btn = div()
         .id("window-control-maximize")
         .w(px(46.))
-        .h(btn_h)
+        .h_full()
         .flex()
         .items_center()
         .justify_center()
@@ -1884,12 +1883,12 @@ pub(crate) fn render_window_controls(window: &Window, editor: &WeakEntity<SlideE
     #[cfg(target_os = "windows")]
     let max_btn = max_btn.window_control_area(WindowControlArea::Max);
 
-    // Close button (✕, native Windows red on hover)
+    // Close button (✕, native Windows red on hover — flush to full height & top-right edge)
     let editor = editor.clone();
     let close_btn = div()
         .id("window-control-close")
         .w(px(46.))
-        .h(btn_h)
+        .h_full()
         .flex()
         .items_center()
         .justify_center()
@@ -1912,7 +1911,8 @@ pub(crate) fn render_window_controls(window: &Window, editor: &WeakEntity<SlideE
     Some(
         h_flex()
             .flex_none()
-            .items_center()
+            .h_full()
+            .items_stretch()
             .gap(px(0.))
             .text_color(foreground)
             .child(min_btn)
@@ -2035,7 +2035,6 @@ impl SlideEditor {
             .flex_shrink_0()
             .pl(px(TITLE_ROW_PADDING_LEFT))
             .pr(pr)
-            .pt(px(2.))
             .gap(px(8.))
             .items_center()
             .bg(header_bg)
