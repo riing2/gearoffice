@@ -10,10 +10,11 @@
 use std::sync::Arc;
 
 use ibis_doc_model::{
-    AutoFit, Block, BorderStyle, Emu, FlowAlign, FlowBorder, FlowCell, FlowDocument, FlowParagraph,
-    FlowRow, FlowRun, FlowRunKind, FlowStyles, FlowTable, LineHeight, PageSetup, ParaFormat,
-    PreferredWidth, Rgb, RunFormat,
+    AutoFit, Block, BorderStyle, Emu, EmuSize, FlowAlign, FlowBorder, FlowCell, FlowDocument,
+    FlowParagraph, FlowRow, FlowRun, FlowRunKind, FlowStyles, FlowTable, LineHeight, PageSetup,
+    ParaFormat, PreferredWidth, Rgb, RunFormat, SectionBreak, SectionSetup,
 };
+use ibis_doc_model::flow_command::SectionState;
 
 const PT: i64 = 12_700;
 const MM: i64 = 36_000;
@@ -263,6 +264,12 @@ pub enum DocBlock {
         space_after_pt: Option<f32>,
         font_size_pt: Option<f32>,
     },
+    /// Multi-recipient `Kính gửi:` block supporting 1 centered recipient or 2+ aligned bullet recipients
+    /// (matching Nghị định 30/2020/NĐ-CP & Giao Thủy Tờ trình golden layout).
+    Addressees {
+        label: String,
+        recipients: Vec<String>,
+    },
     /// Key-value form line (`Họ và tên: [Họ và tên]`, `Kính gửi: ...`) — ALWAYS left-aligned!
     FormField {
         label: String,
@@ -288,6 +295,17 @@ pub enum DocBlock {
         recipients_title: Option<String>,
         recipients: Vec<String>,
     },
+    /// Standalone Appendix section starting on a real OOXML `SectionBreak::NextPage`,
+    /// automatically selecting Portrait or Landscape based on table width, auto-linking
+    /// the parent document number/date/org, and restarting top-centered page numbering
+    /// (hidden on page 1 of the appendix, shown from page 2 onward).
+    AppendixSection {
+        label: String,
+        title: String,
+        ref_line: Option<String>,
+        landscape: Option<bool>,
+        blocks: Vec<DocBlock>,
+    },
     HorizontalRule,
     PageBreak,
 }
@@ -308,6 +326,12 @@ pub struct StructuredDocument {
     pub margins_mm: Option<PageMarginsMm>,
     pub header: Option<String>,
     pub footer: Option<String>,
+    /// Whether top-centered page numbers (hidden on page 1 via `w:titlePg`) are emitted.
+    /// `None` defaults to `true` for Vietnamese administrative documents (except PersonalApplication / LeaveCertificate).
+    pub show_page_numbers: Option<bool>,
+    /// Whether `Căn cứ ...;` paragraphs render italic (`true`, NĐ30 Quyết định/Nghị quyết)
+    /// or upright (`false`, Tờ trình Giao Thủy profile). `None` chooses by `doc_type`.
+    pub basis_italic: Option<bool>,
     pub blocks: Vec<DocBlock>,
 }
 
@@ -619,6 +643,8 @@ fn parse_tolerant_json_document(
     let font_size_pt = json_opt_f32(obj, "font_size_pt");
     let header = obj.get("header").and_then(|v| v.as_str()).map(str::to_string);
     let footer = obj.get("footer").and_then(|v| v.as_str()).map(str::to_string);
+    let show_page_numbers = obj.get("show_page_numbers").and_then(|v| v.as_bool());
+    let basis_italic = obj.get("basis_italic").and_then(|v| v.as_bool());
     let margins_mm = obj.get("margins_mm").and_then(|v| v.as_object()).map(|m| PageMarginsMm {
         top: json_opt_f32(m, "top"),
         bottom: json_opt_f32(m, "bottom"),
@@ -627,6 +653,24 @@ fn parse_tolerant_json_document(
     });
 
     let arr = obj.get("blocks")?.as_array()?;
+    let blocks = parse_json_blocks_array(arr);
+    if blocks.is_empty() {
+        return None;
+    }
+    Some(StructuredDocument {
+        doc_type,
+        font_family,
+        font_size_pt,
+        margins_mm,
+        header,
+        footer,
+        show_page_numbers,
+        basis_italic,
+        blocks,
+    })
+}
+
+fn parse_json_blocks_array(arr: &[serde_json::Value]) -> Vec<DocBlock> {
     let mut blocks = Vec::new();
     for item in arr {
         let Some(bobj) = item.as_object() else { continue };
@@ -822,6 +866,67 @@ fn parse_tolerant_json_document(
                     });
                 }
             }
+            "addressees" | "kinh_gui" => {
+                let label = json_opt_clean_str(bobj, "label")
+                    .unwrap_or_else(|| "Kính gửi:".to_string());
+                let recipients: Vec<String> = bobj
+                    .get("recipients")
+                    .and_then(|v| v.as_array())
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|v| v.as_str().map(strip_all_control_markers))
+                            .filter(|s| !s.is_empty())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if !recipients.is_empty() {
+                    blocks.push(DocBlock::Addressees { label, recipients });
+                }
+            }
+            "legal_basis" | "can_cu" => {
+                let items: Vec<String> = bobj
+                    .get("items")
+                    .and_then(|v| v.as_array())
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|v| v.as_str().map(strip_all_control_markers))
+                            .filter(|s| !s.is_empty())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                for it in items {
+                    blocks.push(DocBlock::Paragraph {
+                        runs: vec![TextRunSpec::plain(it)],
+                        align: Some(TextAlignSpec::Justify),
+                        first_line_indent_cm: Some(1.27),
+                        left_indent_cm: None,
+                        space_before_pt: None,
+                        space_after_pt: Some(4.0),
+                        font_size_pt: None,
+                    });
+                }
+            }
+            "appendix_section" | "appendix" => {
+                let label = json_opt_clean_str(bobj, "label")
+                    .unwrap_or_else(|| "Phụ lục".to_string());
+                let title = json_opt_clean_str(bobj, "title").unwrap_or_default();
+                let ref_line = json_opt_clean_str(bobj, "ref_line");
+                let landscape = bobj.get("landscape").and_then(|v| v.as_bool());
+                let inner_blocks = bobj
+                    .get("blocks")
+                    .and_then(|v| v.as_array())
+                    .map(|a| parse_json_blocks_array(a))
+                    .unwrap_or_default();
+                if !title.is_empty() || !inner_blocks.is_empty() {
+                    blocks.push(DocBlock::AppendixSection {
+                        label,
+                        title,
+                        ref_line,
+                        landscape,
+                        blocks: inner_blocks,
+                    });
+                }
+            }
             "horizontal_rule" | "hr" | "divider" => {
                 blocks.push(DocBlock::HorizontalRule);
             }
@@ -831,18 +936,7 @@ fn parse_tolerant_json_document(
             _ => {}
         }
     }
-    if blocks.is_empty() {
-        return None;
-    }
-    Some(StructuredDocument {
-        doc_type,
-        font_family,
-        font_size_pt,
-        margins_mm,
-        header,
-        footer,
-        blocks,
-    })
+    blocks
 }
 
 /// Converts legacy Markdown / bracket-tagged AI output into a clean [`StructuredDocument`],
@@ -896,10 +990,12 @@ fn parse_legacy_text_to_structured(raw_text: &str) -> StructuredDocument {
     StructuredDocument {
         doc_type,
         font_family: Some("Times New Roman".to_string()),
-        font_size_pt: Some(13.5),
+        font_size_pt: Some(if doc_type.uses_vn_admin_margins() { 14.0 } else { 13.5 }),
         margins_mm: None,
         header: None,
         footer: None,
+        show_page_numbers: None,
+        basis_italic: None,
         blocks,
     }
 }
@@ -1740,6 +1836,14 @@ fn infer_doc_type(blocks: &[DocBlock]) -> DocType {
         }
     }
     if blocks.iter().any(|b| matches!(b, DocBlock::NationalHeader { .. })) {
+        let has_kinh_gui = blocks.iter().any(|b| match b {
+            DocBlock::FormField { label, .. } => crate::legal::kb::fold_vietnamese(label).starts_with("kinh gui"),
+            DocBlock::Paragraph { runs, .. } => crate::legal::kb::fold_vietnamese(&runs_plain_text(runs)).trim_start().starts_with("kinh gui"),
+            _ => false,
+        });
+        if has_kinh_gui {
+            return DocType::OfficialDispatch;
+        }
         return DocType::Administrative;
     }
     DocType::General
@@ -1915,9 +2019,62 @@ pub fn normalize_and_deduplicate(doc: &mut StructuredDocument) {
         doc.doc_type = infer_doc_type(&doc.blocks);
     }
 
+    // Deduplicate any explicit `HorizontalRule` placed immediately after a level-1 administrative
+    // Heading with `subtitle`, since `build_flow_document_blocks` already renders the real short border.
+    if doc.doc_type.uses_vn_admin_margins() {
+        let mut idx = 1;
+        while idx < doc.blocks.len() {
+            if matches!(doc.blocks[idx], DocBlock::HorizontalRule)
+                && matches!(
+                    doc.blocks[idx - 1],
+                    DocBlock::Heading {
+                        level: 1,
+                        subtitle: Some(_),
+                        ..
+                    }
+                )
+            {
+                doc.blocks.remove(idx);
+                continue;
+            }
+            idx += 1;
+        }
+    }
+
+    // Absorb any standalone `DateLocation` (or date-location Paragraph) immediately following
+    // `NationalHeader` into `NationalHeader.date_location` so we NEVER render 2 date/location lines!
+    if let Some(nh_idx) = doc.blocks.iter().position(|b| matches!(b, DocBlock::NationalHeader { .. })) {
+        let mut scan = nh_idx + 1;
+        while scan < doc.blocks.len() && scan <= nh_idx + 2 {
+            let extracted_date = match &doc.blocks[scan] {
+                DocBlock::DateLocation { text, .. } => Some(text.trim().to_string()),
+                DocBlock::Paragraph { runs, .. } => {
+                    let plain = runs_plain_text(runs);
+                    let tr = plain.trim();
+                    is_date_location_line(tr).then(|| tr.to_string())
+                }
+                _ => None,
+            };
+            if let Some(dl_text) = extracted_date {
+                if let DocBlock::NationalHeader { date_location, .. } = &mut doc.blocks[nh_idx] {
+                    let existing_is_placeholder = date_location.as_deref().is_none_or(|s| {
+                        let st = s.trim();
+                        st.is_empty() || st.contains("[Địa danh]") || st.contains("...")
+                    });
+                    if existing_is_placeholder && !dl_text.is_empty() {
+                        *date_location = Some(dl_text);
+                    }
+                }
+                doc.blocks.remove(scan);
+                continue;
+            }
+            scan += 1;
+        }
+    }
+
     // Nghị định 30/2020/NĐ-CP Mẫu 1.5 (Công văn):
     // 1. NEVER emit a centered "CÔNG VĂN" heading.
-    // 2. Auto-promote any `V/v ...` / `Về việc ...` Heading or Paragraph immediately after
+    // 2. Auto-promote any `V/v ...` / `Về việc ...` Heading or Paragraph right after
     //    `NationalHeader` into `NationalHeader.dispatch_subject` (left column under Số/ký hiệu).
     if doc.doc_type == DocType::OfficialDispatch {
         let mut i = 0;
@@ -1931,12 +2088,9 @@ pub fn normalize_and_deduplicate(doc: &mut StructuredDocument) {
             i += 1;
         }
         if let Some(nh_idx) = doc.blocks.iter().position(|b| matches!(b, DocBlock::NationalHeader { .. })) {
-            let needs_subject = matches!(
-                doc.blocks.get(nh_idx),
-                Some(DocBlock::NationalHeader { dispatch_subject: None, .. })
-            );
-            if needs_subject && nh_idx + 1 < doc.blocks.len() {
-                let promoted = match &doc.blocks[nh_idx + 1] {
+            let mut scan = nh_idx + 1;
+            while scan < doc.blocks.len() && scan <= nh_idx + 2 {
+                let promoted = match &doc.blocks[scan] {
                     DocBlock::Heading { text, .. } => {
                         let t = text.trim();
                         let tl = t.to_lowercase();
@@ -1952,10 +2106,18 @@ pub fn normalize_and_deduplicate(doc: &mut StructuredDocument) {
                 };
                 if let Some(subj) = promoted {
                     if let DocBlock::NationalHeader { dispatch_subject, .. } = &mut doc.blocks[nh_idx] {
-                        *dispatch_subject = Some(subj);
+                        let existing_is_placeholder = dispatch_subject.as_deref().is_none_or(|s| {
+                            let st = s.trim();
+                            st.is_empty() || st.contains("[Trích yếu")
+                        });
+                        if existing_is_placeholder {
+                            *dispatch_subject = Some(subj);
+                        }
                     }
-                    doc.blocks.remove(nh_idx + 1);
+                    doc.blocks.remove(scan);
+                    break;
                 }
+                scan += 1;
             }
         }
     }
@@ -1989,6 +2151,270 @@ pub fn normalize_and_deduplicate(doc: &mut StructuredDocument) {
         }
     }
 
+    // NĐ30/2020: Ensure administrative two-column header is ALWAYS complete even when the LLM omitted
+    // `issuing_org`, `doc_number`, `dispatch_subject`, or `date_location` (never collapse to 1-col!),
+    // and convert standalone trailing `Nơi nhận:` paragraph + bullet list into a proper 2-column `SignatureBlock`.
+    if doc.doc_type.uses_vn_admin_margins() && doc.doc_type != DocType::Appendix {
+        let default_num = match doc.doc_type {
+            DocType::OfficialDispatch => "Số: .../[CQ]",
+            DocType::Proposal => "Số: .../TTr-[CQ]",
+            DocType::Decision | DocType::DecisionWithAttachment => "Số: .../QĐ-[CQ]",
+            DocType::Report => "Số: .../BC-[CQ]",
+            DocType::Plan => "Số: .../KH-[CQ]",
+            DocType::Notice => "Số: .../TB-[CQ]",
+            DocType::Invitation => "Số: .../GM-[CQ]",
+            DocType::LeaveCertificate => "Số: .../GNP-[CQ]",
+            DocType::Minutes => "Số: .../BB-[CQ]",
+            DocType::Resolution => "Số: .../NQ-[CQ]",
+            DocType::IntroductionLetter => "Số: .../GGT-[CQ]",
+            DocType::PowerOfAttorney => "Số: .../GUQ-[CQ]",
+            _ => "Số: .../[CQ]",
+        };
+        for b in &mut doc.blocks {
+            if let DocBlock::NationalHeader {
+                issuing_org,
+                doc_number,
+                dispatch_subject,
+                date_location,
+                ..
+            } = b
+            {
+                if issuing_org.as_deref().is_none_or(|s| s.trim().is_empty()) {
+                    *issuing_org = Some("[TÊN CƠ QUAN BAN HÀNH]".into());
+                }
+                if doc_number.as_deref().is_none_or(|s| s.trim().is_empty()) {
+                    *doc_number = Some(default_num.into());
+                }
+                if date_location.as_deref().is_none_or(|s| s.trim().is_empty()) {
+                    *date_location = Some("[Địa danh], ngày ... tháng ... năm 202...".into());
+                }
+                if doc.doc_type == DocType::OfficialDispatch
+                    && dispatch_subject.as_deref().is_none_or(|s| s.trim().is_empty())
+                {
+                    *dispatch_subject = Some("V/v [Trích yếu nội dung công văn]".into());
+                }
+            }
+        }
+
+        // Auto-style short numbered/Roman/subsection/point title paragraphs in administrative docs:
+        // - `I. ...`, `1. ...`, `2. ...`, `a) ...`, `b) ...`, `c) ...` → bold
+        // - `2.1. ...`, `2.2. ...` in Proposal (Tờ trình Giao Thủy profile) → italic
+        for b in &mut doc.blocks {
+            if let DocBlock::Paragraph { runs, .. } = b
+                && !runs.is_empty()
+                && runs.iter().all(|r| !r.bold && !r.italic)
+            {
+                let plain = runs_plain_text(runs);
+                let tr = plain.trim();
+                let char_len = tr.chars().count();
+                let bytes = tr.as_bytes();
+                let is_subsection = char_len >= 6
+                    && char_len <= 110
+                    && !tr.ends_with('.')
+                    && !tr.ends_with(';')
+                    && bytes.len() >= 5
+                    && bytes[0].is_ascii_digit()
+                    && bytes[1] == b'.'
+                    && bytes[2].is_ascii_digit()
+                    && bytes[3] == b'.'
+                    && bytes[4] == b' ';
+                let is_point_heading = char_len >= 5
+                    && char_len <= 110
+                    && !tr.ends_with('.')
+                    && !tr.ends_with(';')
+                    && bytes.len() >= 3
+                    && bytes[0].is_ascii_lowercase()
+                    && bytes[1] == b')'
+                    && bytes[2] == b' ';
+                let is_short_section_title = char_len >= 5
+                    && char_len <= 85
+                    && !tr.ends_with('.')
+                    && !tr.ends_with(';')
+                    && (tr.starts_with("I. ")
+                        || tr.starts_with("II. ")
+                        || tr.starts_with("III. ")
+                        || tr.starts_with("IV. ")
+                        || tr.starts_with("V. ")
+                        || (bytes.first().is_some_and(|c| c.is_ascii_digit())
+                            && tr.get(1..3) == Some(". ")));
+                if is_subsection && doc.doc_type == DocType::Proposal {
+                    for r in runs.iter_mut() {
+                        r.italic = true;
+                    }
+                } else if is_short_section_title || is_point_heading || is_subsection {
+                    for r in runs.iter_mut() {
+                        r.bold = true;
+                    }
+                }
+            }
+        }
+
+        // Ensure any existing SignatureBlock has at least one signer (never recipients-only!).
+        for b in &mut doc.blocks {
+            if let DocBlock::SignatureBlock { signers, .. } = b
+                && signers.is_empty()
+            {
+                signers.push(SignerSpec {
+                    role: "[CHỨC VỤ NGƯỜI KÝ]".into(),
+                    subtitle: None,
+                    instruction: None,
+                    date_location: None,
+                    name: Some("[Họ và tên]".into()),
+                    sign_space_pt: Some(54.0),
+                });
+            }
+        }
+
+        let has_sig_block = doc
+            .blocks
+            .iter()
+            .any(|b| matches!(b, DocBlock::SignatureBlock { .. }));
+        if !has_sig_block {
+            if let Some(nr_idx) = doc.blocks.iter().rposition(|b| match b {
+                DocBlock::Paragraph { runs, .. } => {
+                    let t = crate::legal::kb::fold_vietnamese(&runs_plain_text(runs));
+                    let tr = t.trim();
+                    tr == "noi nhan:" || tr == "noi nhan"
+                }
+                _ => false,
+            }) {
+                let mut recipients: Vec<String> = Vec::new();
+                let mut remove_end = nr_idx + 1;
+                while remove_end < doc.blocks.len() {
+                    match &doc.blocks[remove_end] {
+                        DocBlock::List { items, .. } => {
+                            for it in items {
+                                let txt = runs_plain_text(&it.runs).trim().trim_start_matches(['-', '•', '*', ' ']).to_string();
+                                if !txt.is_empty() {
+                                    recipients.push(txt);
+                                }
+                            }
+                            remove_end += 1;
+                        }
+                        DocBlock::Paragraph { runs, .. } => {
+                            let raw = runs_plain_text(runs);
+                            let trimmed = raw.trim();
+                            if trimmed.starts_with('-') || trimmed.starts_with('•') || trimmed.starts_with("Lưu:") || trimmed.starts_with("Như trên") {
+                                let clean = trimmed.trim_start_matches(['-', '•', '*', ' ']).to_string();
+                                if !clean.is_empty() {
+                                    recipients.push(clean);
+                                }
+                                remove_end += 1;
+                            } else {
+                                break;
+                            }
+                        }
+                        _ => break,
+                    }
+                }
+                doc.blocks.drain(nr_idx..remove_end);
+                if recipients.is_empty() {
+                    recipients = vec!["Như trên;".into(), "Lưu: VT.".into()];
+                }
+                doc.blocks.insert(
+                    nr_idx,
+                    DocBlock::SignatureBlock {
+                        signers: vec![SignerSpec {
+                            role: "[CHỨC VỤ NGƯỜI KÝ]".into(),
+                            subtitle: None,
+                            instruction: None,
+                            date_location: None,
+                            name: Some("[Họ và tên]".into()),
+                            sign_space_pt: Some(54.0),
+                        }],
+                        layout: SignatureLayout::Right,
+                        recipients_title: Some("Nơi nhận:".into()),
+                        recipients,
+                    },
+                );
+            } else if doc.doc_type == DocType::Minutes {
+                doc.blocks.push(DocBlock::SignatureBlock {
+                    signers: vec![
+                        SignerSpec {
+                            role: "THƯ KÝ".into(),
+                            subtitle: None,
+                            instruction: Some("(Ký, ghi rõ họ tên)".into()),
+                            date_location: None,
+                            name: Some("[Họ và tên]".into()),
+                            sign_space_pt: Some(48.0),
+                        },
+                        SignerSpec {
+                            role: "CHỦ TỌA".into(),
+                            subtitle: None,
+                            instruction: Some("(Ký, ghi rõ họ tên)".into()),
+                            date_location: None,
+                            name: Some("[Họ và tên]".into()),
+                            sign_space_pt: Some(48.0),
+                        },
+                    ],
+                    layout: SignatureLayout::Columns,
+                    recipients_title: None,
+                    recipients: Vec::new(),
+                });
+            } else {
+                // Guarantee EVERY state administrative document ends with a signer block!
+                doc.blocks.push(DocBlock::SignatureBlock {
+                    signers: vec![SignerSpec {
+                        role: "[CHỨC VỤ NGƯỜI KÝ]".into(),
+                        subtitle: None,
+                        instruction: None,
+                        date_location: None,
+                        name: Some("[Họ và tên]".into()),
+                        sign_space_pt: Some(54.0),
+                    }],
+                    layout: SignatureLayout::Right,
+                    recipients_title: Some("Nơi nhận:".into()),
+                    recipients: vec!["Như trên;".into(), "Lưu: VT.".into()],
+                });
+            }
+        }
+    }
+
+    // Also guarantee a signer block for PersonalApplication and Contract documents if omitted by AI.
+    if matches!(doc.doc_type, DocType::PersonalApplication | DocType::Contract)
+        && !doc.blocks.iter().any(|b| matches!(b, DocBlock::SignatureBlock { .. }))
+    {
+        if doc.doc_type == DocType::PersonalApplication {
+            doc.blocks.push(DocBlock::SignatureBlock {
+                signers: vec![SignerSpec {
+                    role: "NGƯỜI LÀM ĐƠN".into(),
+                    subtitle: None,
+                    instruction: Some("(Ký và ghi rõ họ tên)".into()),
+                    date_location: Some("[Địa danh], ngày ... tháng ... năm 202...".into()),
+                    name: Some("[Họ và tên]".into()),
+                    sign_space_pt: Some(48.0),
+                }],
+                layout: SignatureLayout::Right,
+                recipients_title: None,
+                recipients: Vec::new(),
+            });
+        } else {
+            doc.blocks.push(DocBlock::SignatureBlock {
+                signers: vec![
+                    SignerSpec {
+                        role: "ĐẠI DIỆN BÊN A".into(),
+                        subtitle: None,
+                        instruction: Some("(Ký, ghi rõ họ tên và đóng dấu)".into()),
+                        date_location: None,
+                        name: Some("[Họ và tên]".into()),
+                        sign_space_pt: Some(48.0),
+                    },
+                    SignerSpec {
+                        role: "ĐẠI DIỆN BÊN B".into(),
+                        subtitle: None,
+                        instruction: Some("(Ký, ghi rõ họ tên và đóng dấu)".into()),
+                        date_location: None,
+                        name: Some("[Họ và tên]".into()),
+                        sign_space_pt: Some(48.0),
+                    },
+                ],
+                layout: SignatureLayout::Columns,
+                recipients_title: None,
+                recipients: Vec::new(),
+            });
+        }
+    }
+
     // Enforce NĐ30/2020 Phụ lục I zero-padding on day < 10 and month 1..=2 in headers & dates.
     for b in &mut doc.blocks {
         match b {
@@ -2017,10 +2443,158 @@ pub fn normalize_and_deduplicate(doc: &mut StructuredDocument) {
 pub struct BuiltDocument {
     pub blocks: Vec<Block>,
     pub page_setup: Option<PageSetup>,
+    /// Optional complete section state (page margins, orientation, `w:titlePg` different first page,
+    /// centered top page numbers from page 2+, and Appendix `SectionBreak::NextPage` setups).
+    pub section_state: Option<SectionState>,
+}
+
+impl BuiltDocument {
+    /// Preserves one baseline top-level paragraph ID for incremental DOCX saver compatibility,
+    /// keeping `section_state.breaks` synchronized if the anchor paragraph carried a break.
+    pub fn preserve_first_para_id(&mut self, keep_id: u32) {
+        if let Some(Block::Paragraph(first_p)) = self
+            .blocks
+            .iter_mut()
+            .find(|b| matches!(b, Block::Paragraph(_)))
+        {
+            let old_id = first_p.id;
+            first_p.id = keep_id;
+            if let Some(ref mut ss) = self.section_state {
+                for (bid, _, _) in &mut ss.breaks {
+                    if *bid == old_id {
+                        *bid = keep_id;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Produces the ordered atomic `FlowCommand` list: replaces `Body` blocks first so all
+    /// section-break paragraph IDs exist, then applies `SetSections` (or `SetPage`).
+    pub fn into_flow_commands(self, old_count: usize) -> Vec<ibis_doc_model::FlowCommand> {
+        let mut cmds = Vec::with_capacity(2);
+        cmds.push(ibis_doc_model::FlowCommand::ReplaceBlockRange {
+            container: ibis_doc_model::Container::Body,
+            index: 0,
+            remove: old_count,
+            blocks: self.blocks,
+        });
+        if let Some(state) = self.section_state {
+            cmds.push(ibis_doc_model::FlowCommand::SetSections {
+                state: Box::new(state),
+            });
+        } else if let Some(page) = self.page_setup {
+            cmds.push(ibis_doc_model::FlowCommand::SetPage { page });
+        }
+        cmds
+    }
+}
+
+fn make_page_number_header(
+    font_family: &str,
+    size_pt: f32,
+    next_id: &mut u32,
+    styles: &FlowStyles,
+) -> Vec<Block> {
+    let pid = *next_id;
+    *next_id += 1;
+    let hp = (size_pt * 100.0).round() as u32;
+    let mut p = FlowParagraph {
+        id: pid,
+        direct: ParaFormat {
+            align: Some(FlowAlign::Center),
+            before: Some(0),
+            after: Some(0),
+            ..ParaFormat::default()
+        },
+        runs: vec![FlowRun {
+            kind: FlowRunKind::PageNumber,
+            format: RunFormat {
+                font: Some(font_family.to_string()),
+                east_asian_font: Some(font_family.to_string()),
+                h_ansi_font: Some(font_family.to_string()),
+                cs_font: Some(font_family.to_string()),
+                size: Some(hp),
+                cs_size: Some(hp),
+                ..RunFormat::default()
+            },
+            ..FlowRun::default()
+        }],
+        ..FlowParagraph::default()
+    };
+    p.resolve(styles);
+    vec![Block::Paragraph(p)]
+}
+
+fn make_short_center_rule_para(
+    content_width: i64,
+    side_ratio: f32,
+    after_pt: f32,
+    next_id: &mut u32,
+    styles: &FlowStyles,
+) -> FlowParagraph {
+    let pid = *next_id;
+    *next_id += 1;
+    let side_pad = snap_twip((content_width as f32 * side_ratio) as i64);
+    let mut p = FlowParagraph {
+        id: pid,
+        direct: ParaFormat {
+            align: Some(FlowAlign::Center),
+            left: Some(side_pad),
+            right: Some(side_pad),
+            before: Some(0),
+            after: Some(pt(after_pt)),
+            line: Some(LineHeight::Exact(pt(4.0))),
+            borders: [
+                None,
+                None,
+                Some(Some(FlowBorder {
+                    style: BorderStyle::Single,
+                    color: Rgb(0),
+                    width: pt(0.75),
+                    space: 0,
+                    art: None,
+                })),
+                None,
+            ],
+            ..ParaFormat::default()
+        },
+        ..FlowParagraph::default()
+    };
+    p.resolve(styles);
+    p
+}
+
+fn appendix_max_table_cols(blocks: &[DocBlock]) -> usize {
+    blocks
+        .iter()
+        .map(|b| match b {
+            DocBlock::Table { headers, rows, .. } => headers
+                .len()
+                .max(rows.iter().map(|r| r.len()).max().unwrap_or(0)),
+            _ => 0,
+        })
+        .max()
+        .unwrap_or(0)
+}
+
+fn doc_type_vn_label(dt: DocType) -> &'static str {
+    match dt {
+        DocType::Proposal => "Tờ trình",
+        DocType::Decision | DocType::DecisionWithAttachment => "Quyết định",
+        DocType::OfficialDispatch => "Công văn",
+        DocType::Report => "Báo cáo",
+        DocType::Plan => "Kế hoạch",
+        DocType::Notice => "Thông báo",
+        DocType::Resolution => "Nghị quyết",
+        DocType::Invitation => "Giấy mời",
+        DocType::Minutes => "Biên bản",
+        _ => "Văn bản",
+    }
 }
 
 /// Converts a [`StructuredDocument`] into native `ibis_doc_model::Block`s and optional
-/// updated [`PageSetup`], ready to commit atomically into `FlowDocument`.
+/// updated [`PageSetup`] / [`SectionState`], ready to commit atomically into `FlowDocument`.
 pub fn build_flow_document_blocks(
     doc: &StructuredDocument,
     base_page: &PageSetup,
@@ -2032,10 +2606,32 @@ pub fn build_flow_document_blocks(
         .as_deref()
         .filter(|s| !s.trim().is_empty())
         .unwrap_or("Times New Roman");
-    let default_size_pt = doc.font_size_pt.unwrap_or(13.5).clamp(9.0, 24.0);
+    let is_admin = doc.doc_type.uses_vn_admin_margins();
+    let default_size_pt = doc
+        .font_size_pt
+        .unwrap_or(if is_admin { 14.0 } else { 13.5 })
+        .clamp(9.0, 24.0);
+    let basis_italic = doc.basis_italic.unwrap_or(matches!(
+        doc.doc_type,
+        DocType::Decision | DocType::DecisionWithAttachment | DocType::Resolution
+    ));
+    let show_page_numbers = doc
+        .show_page_numbers
+        .unwrap_or(is_admin && doc.doc_type != DocType::LeaveCertificate);
 
     let mut page_setup = base_page.clone();
     let mut page_changed = false;
+    if is_admin {
+        // Ensure A4 portrait baseline (210mm x 297mm)
+        page_setup.size = EmuSize {
+            width: 210 * MM,
+            height: 297 * MM,
+        };
+        page_setup.header = 12 * MM;
+        page_setup.footer = 12 * MM;
+        page_setup.first_page = 1;
+        page_changed = true;
+    }
     if let Some(m) = &doc.margins_mm {
         if let Some(t) = m.top {
             page_setup.top = (t * MM as f32).round() as i64;
@@ -2053,7 +2649,7 @@ pub fn build_flow_document_blocks(
             page_setup.right = (r * MM as f32).round() as i64;
             page_changed = true;
         }
-    } else if doc.doc_type.uses_vn_admin_margins() {
+    } else if is_admin {
         // Nghị định 30/2020/NĐ-CP: Top 20mm, Bottom 20mm, Left 30mm, Right 20mm.
         page_setup.top = 20 * MM;
         page_setup.bottom = 20 * MM;
@@ -2062,11 +2658,295 @@ pub fn build_flow_document_blocks(
         page_changed = true;
     }
 
-    let content_width = (page_setup.size.width - page_setup.left - page_setup.right).max(4_500_000);
-    let mut blocks: Vec<Block> = Vec::with_capacity(doc.blocks.len() + 2);
+    // Capture parent document identity from NationalHeader so AppendixSection can auto-link cleanly.
+    let parent_meta = doc.blocks.iter().find_map(|b| {
+        if let DocBlock::NationalHeader {
+            issuing_org,
+            doc_number,
+            date_location,
+            ..
+        } = b
+        {
+            Some((
+                issuing_org.clone().unwrap_or_default(),
+                doc_number.clone().unwrap_or_default(),
+                date_location.clone().unwrap_or_default(),
+            ))
+        } else {
+            None
+        }
+    });
+
+    let main_content_width = (page_setup.size.width - page_setup.left - page_setup.right).max(4_500_000);
+    let mut blocks: Vec<Block> = Vec::with_capacity(doc.blocks.len() + 4);
+
+    // Track multi-section state cleanly: each AppendixSection ends the previous section via
+    // `SectionBreak::NextPage` and opens its own Portrait/Landscape section with restarted numbering.
+    let mut current_section_page = page_setup.clone();
+    let mut current_section_restart = false;
+    let mut current_section_title_page = show_page_numbers;
+    let mut current_section_has_page_nums = show_page_numbers;
+    let mut section_breaks: Vec<(u32, SectionBreak, Option<Arc<SectionSetup>>)> = Vec::new();
+    let mut has_any_appendix_section = false;
 
     for item in &doc.blocks {
-        match item {
+        if let DocBlock::AppendixSection {
+            label,
+            title,
+            ref_line,
+            landscape,
+            blocks: app_blocks,
+        } = item
+        {
+            has_any_appendix_section = true;
+            // Finalize the previous section on its last paragraph (inserting a compact paragraph if needed).
+            if !matches!(blocks.last(), Some(Block::Paragraph(_))) {
+                let pid = *next_id;
+                *next_id += 1;
+                let mut p = FlowParagraph {
+                    id: pid,
+                    ..FlowParagraph::default()
+                };
+                p.resolve(styles);
+                blocks.push(Block::Paragraph(p));
+            }
+            let prev_parts: [Option<Vec<Block>>; 6] = [
+                current_section_has_page_nums
+                    .then(|| make_page_number_header(font_family, 13.0, next_id, styles)),
+                Some(Vec::new()),
+                current_section_title_page.then(Vec::new),
+                Some(Vec::new()),
+                None,
+                None,
+            ];
+            let prev_setup = Arc::new(SectionSetup {
+                page: current_section_page.clone(),
+                restart_numbering: current_section_restart,
+                page_number_format: None,
+                page_chapter: None,
+                title_page: current_section_title_page,
+                parts: prev_parts,
+            });
+            if let Some(Block::Paragraph(last_p)) = blocks.last_mut() {
+                last_p.section_break = SectionBreak::NextPage;
+                last_p.section = Some(Arc::clone(&prev_setup));
+                section_breaks.push((last_p.id, SectionBreak::NextPage, Some(prev_setup)));
+            }
+
+            // Configure new Appendix section (auto Landscape if >= 6 columns, else Portrait).
+            let is_landscape = landscape.unwrap_or_else(|| appendix_max_table_cols(app_blocks) >= 6);
+            let mut app_page = page_setup.clone();
+            if is_landscape {
+                app_page.size = EmuSize {
+                    width: 297 * MM,
+                    height: 210 * MM,
+                };
+                app_page.top = 15 * MM;
+                app_page.bottom = 15 * MM;
+                app_page.left = 20 * MM;
+                app_page.right = 15 * MM;
+                app_page.header = 10 * MM;
+                app_page.footer = 10 * MM;
+            } else {
+                app_page.size = EmuSize {
+                    width: 210 * MM,
+                    height: 297 * MM,
+                };
+                app_page.top = 20 * MM;
+                app_page.bottom = 20 * MM;
+                app_page.left = 30 * MM;
+                app_page.right = 20 * MM;
+                app_page.header = 12 * MM;
+                app_page.footer = 12 * MM;
+            }
+            app_page.first_page = 1;
+            current_section_page = app_page;
+            current_section_restart = true;
+            current_section_title_page = true;
+            current_section_has_page_nums = true;
+
+            let app_content_width = (current_section_page.size.width
+                - current_section_page.left
+                - current_section_page.right)
+                .max(4_500_000);
+
+            // Render Appendix Label (`Phụ lục I`), Title, and auto-linked `(Kèm theo ...)` reference line.
+            if !label.trim().is_empty() {
+                blocks.push(Block::Paragraph(make_simple_para(
+                    label.trim(),
+                    font_family,
+                    14.0,
+                    true,
+                    false,
+                    false,
+                    FlowAlign::Center,
+                    0,
+                    pt(2.0),
+                    0,
+                    0,
+                    next_id,
+                    styles,
+                )));
+            }
+            if !title.trim().is_empty() {
+                blocks.push(Block::Paragraph(make_simple_para(
+                    &title.trim().to_uppercase(),
+                    font_family,
+                    13.0,
+                    true,
+                    false,
+                    false,
+                    FlowAlign::Center,
+                    0,
+                    pt(2.0),
+                    0,
+                    0,
+                    next_id,
+                    styles,
+                )));
+            }
+            let effective_ref = ref_line.clone().or_else(|| {
+                let (org, num, dl) = parent_meta.as_ref()?;
+                let num_clean = num
+                    .trim()
+                    .strip_prefix("Số:")
+                    .or_else(|| num.trim().strip_prefix("Số"))
+                    .unwrap_or(num.trim())
+                    .trim();
+                let num_part = if num_clean.is_empty() { ".../..." } else { num_clean };
+                let date_part = dl
+                    .split_once(',')
+                    .map(|(_, d)| d.trim())
+                    .filter(|d| !d.is_empty())
+                    .unwrap_or("ngày ... tháng ... năm 202...");
+                let org_single = org
+                    .lines()
+                    .map(str::trim)
+                    .filter(|l| !l.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let org_part = if org_single.is_empty() {
+                    "[Tên cơ quan ban hành]".to_string()
+                } else {
+                    org_single
+                };
+                Some(format!(
+                    "(Kèm theo {} số {} {} của {})",
+                    doc_type_vn_label(doc.doc_type),
+                    num_part,
+                    date_part,
+                    org_part
+                ))
+            });
+            if let Some(rl) = effective_ref {
+                blocks.push(Block::Paragraph(make_simple_para(
+                    rl.trim(),
+                    font_family,
+                    13.0,
+                    false,
+                    true,
+                    false,
+                    FlowAlign::Center,
+                    0,
+                    pt(8.0),
+                    0,
+                    0,
+                    next_id,
+                    styles,
+                )));
+            }
+            for inner in app_blocks {
+                emit_single_doc_block(
+                    inner,
+                    doc,
+                    font_family,
+                    13.0, // Appendix tables/notes use crisp 13pt
+                    is_admin,
+                    basis_italic,
+                    app_content_width,
+                    &mut blocks,
+                    next_id,
+                    styles,
+                );
+            }
+            continue;
+        }
+
+        emit_single_doc_block(
+            item,
+            doc,
+            font_family,
+            default_size_pt,
+            is_admin,
+            basis_italic,
+            main_content_width,
+            &mut blocks,
+            next_id,
+            styles,
+        );
+    }
+
+    // ECMA-376 requirement: document body MUST end with a paragraph.
+    if !matches!(blocks.last(), Some(Block::Paragraph(_))) {
+        let pid = *next_id;
+        *next_id += 1;
+        let mut p = FlowParagraph {
+            id: pid,
+            ..FlowParagraph::default()
+        };
+        p.resolve(styles);
+        blocks.push(Block::Paragraph(p));
+    }
+
+    let section_state = if show_page_numbers || has_any_appendix_section {
+        let last_header = if current_section_has_page_nums {
+            make_page_number_header(font_family, 13.0, next_id, styles)
+        } else {
+            Vec::new()
+        };
+        Some(SectionState {
+            breaks: section_breaks,
+            page: current_section_page,
+            parts: [
+                last_header,
+                Vec::new(),
+                Vec::new(), // HeaderFirst intentionally empty so page 1 has NO page number!
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+            ],
+            linked: [false; 6],
+            title_page: current_section_title_page,
+            even_and_odd: false,
+            page_number_format: None,
+            page_chapter: None,
+            restart_numbering: current_section_restart,
+        })
+    } else {
+        None
+    };
+
+    BuiltDocument {
+        blocks,
+        page_setup: page_changed.then_some(page_setup),
+        section_state,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_single_doc_block(
+    item: &DocBlock,
+    doc: &StructuredDocument,
+    font_family: &str,
+    default_size_pt: f32,
+    is_admin: bool,
+    basis_italic: bool,
+    content_width: i64,
+    blocks: &mut Vec<Block>,
+    next_id: &mut u32,
+    styles: &FlowStyles,
+) {
+    match item {
             DocBlock::NationalHeader {
                 parent_org,
                 issuing_org,
@@ -2098,7 +2978,7 @@ pub fn build_flow_document_blocks(
                     blocks.push(Block::Paragraph(make_simple_para(
                         motto_top,
                         font_family,
-                        13.0,
+                        12.0,
                         true,
                         false,
                         false,
@@ -2142,7 +3022,7 @@ pub fn build_flow_document_blocks(
                         blocks.push(Block::Paragraph(make_simple_para(
                             dl,
                             font_family,
-                            13.5,
+                            14.0,
                             false,
                             true,
                             false,
@@ -2161,7 +3041,7 @@ pub fn build_flow_document_blocks(
                 blocks.push(Block::Paragraph(make_simple_para(
                     text,
                     font_family,
-                    13.0,
+                    14.0,
                     false,
                     true,
                     false,
@@ -2180,23 +3060,48 @@ pub fn build_flow_document_blocks(
                 subtitle,
                 align,
             } => {
-                let (size_pt, default_align, before_pt, after_pt) = match level {
-                    1 => (15.0, FlowAlign::Center, 8.0, 6.0),
-                    2 => (14.0, FlowAlign::Left, 8.0, 4.0),
-                    _ => (13.5, FlowAlign::Left, 6.0, 3.0),
-                };
+                let (size_pt, default_align, before_pt, after_pt, bold, italic, first_indent) =
+                    if is_admin {
+                        match level {
+                            1 => (14.0, FlowAlign::Center, 10.0, 6.0, true, false, 0),
+                            2 => {
+                                let indent = if text.trim_start().starts_with("I.")
+                                    || text.trim_start().starts_with("II.")
+                                    || text.trim_start().starts_with("III.")
+                                    || text.trim_start().starts_with("IV.")
+                                    || text.trim_start().starts_with("V.")
+                                {
+                                    0
+                                } else {
+                                    cm(1.27)
+                                };
+                                (14.0, FlowAlign::Left, 6.0, 4.0, true, false, indent)
+                            }
+                            3 => {
+                                let is_prop_sub = doc.doc_type == DocType::Proposal;
+                                (14.0, FlowAlign::Left, 4.0, 3.0, !is_prop_sub, is_prop_sub, cm(1.27))
+                            }
+                            _ => (14.0, FlowAlign::Left, 4.0, 3.0, true, false, cm(1.27)),
+                        }
+                    } else {
+                        match level {
+                            1 => (15.0, FlowAlign::Center, 8.0, 6.0, true, false, 0),
+                            2 => (14.0, FlowAlign::Left, 8.0, 4.0, true, false, 0),
+                            _ => (13.5, FlowAlign::Left, 6.0, 3.0, true, false, 0),
+                        }
+                    };
                 blocks.push(Block::Paragraph(make_simple_para(
                     text,
                     font_family,
                     size_pt,
-                    true,
-                    false,
+                    bold,
+                    italic,
                     false,
                     align.map(FlowAlign::from).unwrap_or(default_align),
                     pt(before_pt),
                     pt(if subtitle.is_some() { 2.0 } else { after_pt }),
                     0,
-                    0,
+                    first_indent,
                     next_id,
                     styles,
                 )));
@@ -2204,15 +3109,104 @@ pub fn build_flow_document_blocks(
                     blocks.push(Block::Paragraph(make_simple_para(
                         sub,
                         font_family,
-                        13.0,
+                        if is_admin { 14.0 } else { 13.0 },
                         true,
                         false,
                         false,
                         align.map(FlowAlign::from).unwrap_or(default_align),
                         0,
-                        pt(after_pt),
+                        pt(if is_admin && *level == 1 { 2.0 } else { after_pt }),
                         0,
                         0,
+                        next_id,
+                        styles,
+                    )));
+                    // NĐ30 / Giao Thủy Tờ trình: real short centered bottom border under Trích yếu!
+                    if is_admin && *level == 1 {
+                        blocks.push(Block::Paragraph(make_short_center_rule_para(
+                            content_width,
+                            0.35,
+                            8.0,
+                            next_id,
+                            styles,
+                        )));
+                    }
+                }
+            }
+            DocBlock::Addressees { label, recipients } => {
+                if recipients.len() == 1 {
+                    let lbl = if label.trim_end().ends_with(':') {
+                        format!("{} ", label.trim())
+                    } else {
+                        format!("{}: ", label.trim())
+                    };
+                    let single_runs = vec![
+                        TextRunSpec::plain(lbl),
+                        TextRunSpec::plain(recipients[0].trim_start_matches(['-', '•', ' ']).to_string()),
+                    ];
+                    blocks.push(Block::Paragraph(make_runs_para(
+                        &single_runs,
+                        font_family,
+                        default_size_pt,
+                        FlowAlign::Center,
+                        pt(4.0),
+                        pt(6.0),
+                        0,
+                        0,
+                        next_id,
+                        styles,
+                    )));
+                } else {
+                    // Multi-recipient `Kính gửi:` aligned exactly like page 1 of TTr Giao Thủy PDF:
+                    // Left col (~42%) right-aligned `Kính gửi:`, Right col (~58%) left-aligned `- [Cơ quan]`
+                    let left_w = snap_twip((content_width as f32 * 0.42) as i64);
+                    let right_w = snap_twip(content_width - left_w);
+                    let lbl = if label.trim_end().ends_with(':') {
+                        label.trim().to_string()
+                    } else {
+                        format!("{}:", label.trim())
+                    };
+                    let left_blocks = vec![Block::Paragraph(make_simple_para(
+                        &lbl,
+                        font_family,
+                        default_size_pt,
+                        false,
+                        false,
+                        false,
+                        FlowAlign::Right,
+                        pt(4.0),
+                        pt(2.0),
+                        0,
+                        0,
+                        next_id,
+                        styles,
+                    ))];
+                    let mut right_blocks = Vec::with_capacity(recipients.len());
+                    for (idx, r) in recipients.iter().enumerate() {
+                        let line = if r.trim_start().starts_with('-') || r.trim_start().starts_with('•') {
+                            r.trim().to_string()
+                        } else {
+                            format!("- {}", r.trim())
+                        };
+                        right_blocks.push(Block::Paragraph(make_simple_para(
+                            &line,
+                            font_family,
+                            default_size_pt,
+                            false,
+                            false,
+                            false,
+                            FlowAlign::Left,
+                            if idx == 0 { pt(4.0) } else { 0 },
+                            if idx + 1 == recipients.len() { pt(6.0) } else { pt(2.0) },
+                            0,
+                            0,
+                            next_id,
+                            styles,
+                        )));
+                    }
+                    blocks.push(Block::Table(build_borderless_grid_table(
+                        vec![left_blocks, right_blocks],
+                        vec![left_w, right_w],
                         next_id,
                         styles,
                     )));
@@ -2232,15 +3226,14 @@ pub fn build_flow_document_blocks(
                 let resolved_align = align
                     .map(FlowAlign::from)
                     .unwrap_or_else(|| choose_smart_paragraph_align(trimmed_plain).into());
-                // NĐ 30/2020/NĐ-CP: legal basis lines (`Căn cứ ...;`, `Xét đề nghị ...`) in
-                // administrative documents are rendered in italic when the caller left them plain.
-                let is_admin_basis = doc.doc_type.uses_vn_admin_margins() && {
+                let is_admin_basis = is_admin && {
                     let folded = crate::legal::kb::fold_vietnamese(trimmed_plain);
                     folded.starts_with("can cu ")
                         || folded.starts_with("xet de nghi ")
                         || folded.starts_with("theo de nghi ")
                 };
                 let effective_runs: Vec<TextRunSpec> = if is_admin_basis
+                    && basis_italic
                     && !runs.is_empty()
                     && runs.iter().all(|r| !r.italic && !r.bold)
                 {
@@ -2253,6 +3246,16 @@ pub fn build_flow_document_blocks(
                 } else {
                     runs.clone()
                 };
+                // Default 1.27cm first-line indent for justified body & legal basis paragraphs in admin docs.
+                let effective_first_indent = first_line_indent_cm
+                    .map(cm)
+                    .unwrap_or_else(|| {
+                        if is_admin && (is_admin_basis || resolved_align == FlowAlign::Justify) {
+                            cm(1.27)
+                        } else {
+                            0
+                        }
+                    });
                 blocks.push(Block::Paragraph(make_runs_para(
                     &effective_runs,
                     font_family,
@@ -2261,7 +3264,7 @@ pub fn build_flow_document_blocks(
                     pt(space_before_pt.unwrap_or(0.0)),
                     pt(space_after_pt.unwrap_or(4.0)),
                     left_indent_cm.map(cm).unwrap_or(0),
-                    first_line_indent_cm.map(cm).unwrap_or(0),
+                    effective_first_indent,
                     next_id,
                     styles,
                 )));
@@ -2308,6 +3311,8 @@ pub fn build_flow_document_blocks(
                 for (idx, item) in items.iter().enumerate() {
                     let prefix = if *ordered {
                         format!("{}. ", idx + 1)
+                    } else if is_admin {
+                        "- ".to_string()
                     } else {
                         "• ".to_string()
                     };
@@ -2320,7 +3325,11 @@ pub fn build_flow_document_blocks(
                     } else {
                         FlowAlign::Left
                     };
-                    let level_indent = cm(0.75 + item.level as f32 * 0.5);
+                    let level_indent = if is_admin {
+                        cm(1.27 + item.level as f32 * 0.5)
+                    } else {
+                        cm(0.75 + item.level as f32 * 0.5)
+                    };
                     blocks.push(Block::Paragraph(make_runs_para(
                         &runs,
                         font_family,
@@ -2329,7 +3338,7 @@ pub fn build_flow_document_blocks(
                         0,
                         pt(3.0),
                         level_indent,
-                        -cm(0.35),
+                        if is_admin { 0 } else { -cm(0.35) },
                         next_id,
                         styles,
                     )));
@@ -2346,8 +3355,9 @@ pub fn build_flow_document_blocks(
                     rows,
                     col_widths_pct,
                     *bordered,
+                    is_admin,
                     font_family,
-                    (default_size_pt - 1.0).max(11.0),
+                    (default_size_pt - 1.5).clamp(11.0, 13.0),
                     content_width,
                     next_id,
                     styles,
@@ -2364,45 +3374,24 @@ pub fn build_flow_document_blocks(
                     *layout,
                     recipients_title.as_deref(),
                     recipients,
+                    is_admin,
                     font_family,
                     content_width,
                     next_id,
                     styles,
                 )));
             }
+            DocBlock::AppendixSection { .. } => {
+                // Handled at the top-level section loop above.
+            }
             DocBlock::HorizontalRule => {
-                // Real WordprocessingML centered short bottom border (~1/3 content width per NĐ30/2020),
-                // NEVER fake ASCII/Unicode underscore or box-drawing characters!
-                let pid = *next_id;
-                *next_id += 1;
-                let side_pad = snap_twip((content_width as f32 * 0.34) as i64);
-                let mut p = FlowParagraph {
-                    id: pid,
-                    direct: ParaFormat {
-                        align: Some(FlowAlign::Center),
-                        left: Some(side_pad),
-                        right: Some(side_pad),
-                        before: Some(0),
-                        after: Some(pt(6.0)),
-                        line: Some(LineHeight::Exact(pt(4.0))),
-                        borders: [
-                            None,
-                            None,
-                            Some(Some(FlowBorder {
-                                style: BorderStyle::Single,
-                                color: Rgb(0),
-                                width: pt(0.75),
-                                space: 0,
-                                art: None,
-                            })),
-                            None,
-                        ],
-                        ..ParaFormat::default()
-                    },
-                    ..FlowParagraph::default()
-                };
-                p.resolve(styles);
-                blocks.push(Block::Paragraph(p));
+                blocks.push(Block::Paragraph(make_short_center_rule_para(
+                    content_width,
+                    0.34,
+                    6.0,
+                    next_id,
+                    styles,
+                )));
             }
             DocBlock::PageBreak => {
                 let pid = *next_id;
@@ -2418,24 +3407,6 @@ pub fn build_flow_document_blocks(
                 p.resolve(styles);
                 blocks.push(Block::Paragraph(p));
             }
-        }
-    }
-
-    // ECMA-376 requirement: document body MUST end with a paragraph.
-    if !matches!(blocks.last(), Some(Block::Paragraph(_))) {
-        let pid = *next_id;
-        *next_id += 1;
-        let mut p = FlowParagraph {
-            id: pid,
-            ..FlowParagraph::default()
-        };
-        p.resolve(styles);
-        blocks.push(Block::Paragraph(p));
-    }
-
-    BuiltDocument {
-        blocks,
-        page_setup: page_changed.then_some(page_setup),
     }
 }
 
@@ -2554,7 +3525,9 @@ fn build_national_header_two_col(
     next_id: &mut u32,
     styles: &FlowStyles,
 ) -> FlowTable {
-    let left_w = snap_twip((content_width as f32 * 0.42) as i64);
+    // NĐ 30/2020/NĐ-CP Phụ lục I + Giao Thủy Tờ trình profile:
+    // Left 39% (issuing_org 13pt bold + Số 13pt), Right 61% (Quốc hiệu 12pt bold single line + Tiêu ngữ 14pt bold + ngày 14pt italic)
+    let left_w = snap_twip((content_width as f32 * 0.39) as i64);
     let right_w = snap_twip(content_width - left_w);
 
     let make_rule_para = |cell_w: i64, side_ratio: f32, next_id: &mut u32| -> FlowParagraph {
@@ -2614,7 +3587,7 @@ fn build_national_header_two_col(
             row1_left.push(Block::Paragraph(make_simple_para(
                 line,
                 font_family,
-                12.5,
+                13.0,
                 true,
                 false,
                 false,
@@ -2630,12 +3603,12 @@ fn build_national_header_two_col(
         row1_left.push(Block::Paragraph(make_rule_para(left_w, 0.28, next_id)));
     }
 
-    // Row 1 Right: Quốc hiệu + Tiêu ngữ + real rule matching Tiêu ngữ width
+    // Row 1 Right: Quốc hiệu (12pt bold, single line) + Tiêu ngữ (14pt bold) + real rule matching Tiêu ngữ width
     let row1_right = vec![
         Block::Paragraph(make_simple_para(
             motto_top,
             font_family,
-            12.5,
+            12.0,
             true,
             false,
             false,
@@ -2650,7 +3623,7 @@ fn build_national_header_two_col(
         Block::Paragraph(make_simple_para(
             motto_bottom,
             font_family,
-            13.5,
+            14.0,
             true,
             false,
             false,
@@ -2702,14 +3675,14 @@ fn build_national_header_two_col(
         )));
     }
 
-    // Row 2 Right: Địa danh, ngày tháng năm (13.5pt italic, aligned on the exact same row as Số!)
+    // Row 2 Right: Địa danh, ngày tháng năm (14pt italic, aligned on the exact same row as Số!)
     let mut row2_right = Vec::new();
     if let Some(dl) = date_location {
         let padded = crate::admin_templates::normalize_vn_date_zero_padding(dl);
         row2_right.push(Block::Paragraph(make_simple_para(
             &padded,
             font_family,
-            13.5,
+            14.0,
             false,
             true,
             false,
@@ -2808,18 +3781,20 @@ fn build_signature_block_table(
     layout: SignatureLayout,
     recipients_title: Option<&str>,
     recipients: &[String],
+    is_admin: bool,
     font_family: &str,
     content_width: i64,
     next_id: &mut u32,
     styles: &FlowStyles,
 ) -> FlowTable {
+    let sig_font_pt = if is_admin { 14.0 } else { 13.0 };
     let build_signer_col = |s: &SignerSpec, next_id: &mut u32| -> Vec<Block> {
         let mut col = Vec::new();
         if let Some(dl) = &s.date_location {
             col.push(Block::Paragraph(make_simple_para(
                 dl,
                 font_family,
-                13.0,
+                sig_font_pt,
                 false,
                 true,
                 false,
@@ -2836,7 +3811,7 @@ fn build_signature_block_table(
             col.push(Block::Paragraph(make_simple_para(
                 &s.role.to_uppercase(),
                 font_family,
-                13.0,
+                sig_font_pt,
                 true,
                 false,
                 false,
@@ -2851,9 +3826,9 @@ fn build_signature_block_table(
         }
         if let Some(sub) = &s.subtitle {
             col.push(Block::Paragraph(make_simple_para(
-                sub,
+                &sub.to_uppercase(),
                 font_family,
-                12.5,
+                sig_font_pt,
                 true,
                 false,
                 false,
@@ -2883,14 +3858,14 @@ fn build_signature_block_table(
                 styles,
             )));
         }
-        let sign_space = s.sign_space_pt.unwrap_or(48.0).clamp(24.0, 96.0);
+        let sign_space = s.sign_space_pt.unwrap_or(if is_admin { 56.0 } else { 48.0 }).clamp(24.0, 96.0);
         if let Some(name) = &s.name {
             let is_placeholder = name.starts_with('[') && name.ends_with(']');
             col.push(Block::Paragraph(make_simple_para(
                 name,
                 font_family,
-                13.0,
-                !is_placeholder,
+                sig_font_pt,
+                is_admin || !is_placeholder,
                 false,
                 false,
                 FlowAlign::Center,
@@ -2906,7 +3881,7 @@ fn build_signature_block_table(
             col.push(Block::Paragraph(make_simple_para(
                 "",
                 font_family,
-                13.0,
+                sig_font_pt,
                 false,
                 false,
                 false,
@@ -2941,8 +3916,13 @@ fn build_signature_block_table(
             styles,
         )));
         for r in recipients {
+            let item_txt = if r.trim_start().starts_with('-') || r.trim_start().starts_with('•') {
+                r.trim().to_string()
+            } else {
+                format!("- {}", r.trim())
+            };
             rec_blocks.push(Block::Paragraph(make_simple_para(
-                r,
+                &item_txt,
                 font_family,
                 11.0,
                 false,
@@ -3085,12 +4065,64 @@ fn build_borderless_grid_table(
     table
 }
 
+fn is_numeric_or_count_cell(txt: &str) -> bool {
+    let t = txt.trim();
+    if t.is_empty() {
+        return false;
+    }
+    if t == "-" || t == "–" {
+        return true;
+    }
+    let has_digit = t.chars().any(|c| c.is_ascii_digit());
+    if !has_digit {
+        return false;
+    }
+    // Pure formatted numbers / currency (e.g. `02`, `28`, `960.000`, `29.760.000`, `100%`)
+    if t.chars().all(|c| c.is_ascii_digit() || matches!(c, '.' | ',' | '%' | ' ' | '-' | '+')) {
+        return true;
+    }
+    // Vietnamese count units (`1 tháng`, `31 người`, `05 trẻ`, `11 lượt`)
+    let low = crate::legal::kb::fold_vietnamese(t);
+    low.ends_with(" thang")
+        || low.ends_with(" nguoi")
+        || low.ends_with(" tre")
+        || low.ends_with(" luot")
+        || low.ends_with(" dong")
+}
+
+fn is_currency_amount_cell(txt: &str) -> bool {
+    let t = txt.trim();
+    t.len() >= 5
+        && (t.contains('.') || t.contains(','))
+        && t.chars().all(|c| c.is_ascii_digit() || matches!(c, '.' | ',' | ' ' | '-'))
+}
+
+fn is_total_row(row: &[String]) -> bool {
+    row.iter().take(2).any(|c| {
+        let low = crate::legal::kb::fold_vietnamese(c);
+        let tr = low.trim();
+        tr.starts_with("tong cong") || tr.starts_with("cong ") || tr == "cong"
+    })
+}
+
+fn is_group_header_row(row: &[String], col_count: usize) -> bool {
+    if col_count < 3 || row.len() < 2 {
+        return false;
+    }
+    let c0 = row[0].trim();
+    let c1 = row[1].trim();
+    let is_group_key = matches!(c0, "A" | "B" | "C" | "D" | "I" | "II" | "III" | "IV" | "V");
+    let rest_empty = row.iter().skip(2).all(|c| c.trim().is_empty());
+    is_group_key && !c1.is_empty() && rest_empty
+}
+
 #[allow(clippy::too_many_arguments)]
 fn build_data_table(
     headers: &[String],
     rows: &[Vec<String>],
     col_widths_pct: &[f32],
     bordered: bool,
+    is_admin: bool,
     font_family: &str,
     size_pt: f32,
     content_width: i64,
@@ -3158,15 +4190,16 @@ fn build_data_table(
             cells.push(FlowCell {
                 id: cid,
                 span: 1,
-                margins: [60 * TWIP, 90 * TWIP, 60 * TWIP, 90 * TWIP],
-                shading: bordered.then_some(Rgb(0xF1F5F9)),
+                margins: [55 * TWIP, 75 * TWIP, 55 * TWIP, 75 * TWIP],
+                // NĐ30 / Giao Thủy administrative tables use crisp white headers with black borders.
+                shading: (bordered && !is_admin).then_some(Rgb(0xF1F5F9)),
                 blocks: vec![Block::Paragraph(p)],
                 ..FlowCell::default()
             });
         }
         flow_rows.push(FlowRow {
             id: rid,
-            header: true,
+            header: true, // Serializes as `w:tblHeader` so headers repeat across page breaks!
             cant_split: true,
             cells,
             ..FlowRow::default()
@@ -3177,17 +4210,101 @@ fn build_data_table(
     for r in rows {
         let rid = *next_id;
         *next_id += 1;
+        let total_row = is_total_row(r);
+        let group_row = !total_row && is_group_header_row(r, col_count);
+
+        if group_row {
+            let c0_txt = r.first().map(String::as_str).unwrap_or("");
+            let c1_txt = r.get(1).map(String::as_str).unwrap_or("");
+            let p0 = make_simple_para(
+                c0_txt,
+                font_family,
+                size_pt,
+                true,
+                false,
+                false,
+                FlowAlign::Center,
+                pt(2.0),
+                pt(2.0),
+                0,
+                0,
+                next_id,
+                styles,
+            );
+            let p1 = make_simple_para(
+                c1_txt,
+                font_family,
+                size_pt,
+                true,
+                false,
+                false,
+                FlowAlign::Left,
+                pt(2.0),
+                pt(2.0),
+                0,
+                0,
+                next_id,
+                styles,
+            );
+            let cid0 = *next_id;
+            let cid1 = *next_id + 1;
+            *next_id += 2;
+            let span_rest = (col_count - 1) as u32;
+            let rest_w: i64 = widths.iter().skip(1).sum();
+            flow_rows.push(FlowRow {
+                id: rid,
+                cant_split: true,
+                cells: vec![
+                    FlowCell {
+                        id: cid0,
+                        span: 1,
+                        margins: [50 * TWIP, 75 * TWIP, 50 * TWIP, 75 * TWIP],
+                        blocks: vec![Block::Paragraph(p0)],
+                        ..FlowCell::default()
+                    },
+                    FlowCell {
+                        id: cid1,
+                        span: span_rest,
+                        margins: [50 * TWIP, 75 * TWIP, 50 * TWIP, 75 * TWIP],
+                        blocks: vec![Block::Paragraph(p1)],
+                        ..FlowCell::default()
+                    },
+                ],
+                ..FlowRow::default()
+            });
+            autofit_cells.push(vec![
+                PreferredWidth::Fixed(widths[0]),
+                PreferredWidth::Fixed(rest_w),
+            ]);
+            continue;
+        }
+
         let mut cells = Vec::with_capacity(col_count);
         for c in 0..col_count {
             let txt = r.get(c).map(String::as_str).unwrap_or("");
+            let is_tt_col = c == 0 && headers.first().is_some_and(|h| {
+                let hl = h.trim().to_ascii_uppercase();
+                hl == "TT" || hl == "STT"
+            });
+            let align = if total_row && c <= 1 && !is_numeric_or_count_cell(txt) {
+                FlowAlign::Center
+            } else if is_tt_col {
+                FlowAlign::Center
+            } else if is_currency_amount_cell(txt) {
+                FlowAlign::Right
+            } else if is_numeric_or_count_cell(txt) {
+                FlowAlign::Center
+            } else {
+                FlowAlign::Left
+            };
             let p = make_simple_para(
                 txt,
                 font_family,
                 size_pt,
+                total_row,
                 false,
                 false,
-                false,
-                FlowAlign::Left,
+                align,
                 pt(2.0),
                 pt(2.0),
                 0,
@@ -3200,7 +4317,7 @@ fn build_data_table(
             cells.push(FlowCell {
                 id: cid,
                 span: 1,
-                margins: [50 * TWIP, 90 * TWIP, 50 * TWIP, 90 * TWIP],
+                margins: [45 * TWIP, 75 * TWIP, 45 * TWIP, 75 * TWIP],
                 blocks: vec![Block::Paragraph(p)],
                 ..FlowCell::default()
             });
@@ -3216,7 +4333,7 @@ fn build_data_table(
 
     let thin = FlowBorder {
         width: PT / 2,
-        color: Rgb(0x94A3B8),
+        color: if is_admin { Rgb(0) } else { Rgb(0x94A3B8) },
         style: BorderStyle::Single,
         space: 0,
         art: None,
@@ -3801,6 +4918,21 @@ pub fn structured_doc_plain_preview(doc: &StructuredDocument) -> String {
                     if let Some(n) = &s.name {
                         lines.push(n.clone());
                     }
+                }
+            }
+            DocBlock::Addressees { label, recipients } => {
+                lines.push(label.clone());
+                for r in recipients {
+                    lines.push(format!("- {r}"));
+                }
+            }
+            DocBlock::AppendixSection { label, title, ref_line, .. } => {
+                lines.push(label.clone());
+                if !title.is_empty() {
+                    lines.push(title.clone());
+                }
+                if let Some(rl) = ref_line {
+                    lines.push(rl.clone());
                 }
             }
             DocBlock::HorizontalRule | DocBlock::PageBreak => {}

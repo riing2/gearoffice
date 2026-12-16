@@ -238,4 +238,18 @@ fn writer_5_stage_progress_snapshot_never_fabricates_completion() {
     assert_eq!(s5.completed_count, 5);
     assert_eq!(s5.progress_ratio, 100);
     assert_eq!(s5.headline, "Bản thảo sẵn sàng");
+
+    // Chat-only turn with NO valid Word draft must NEVER report 5/5!
+    let s_no_draft = WriterProgressSnapshot::from_runtime(
+        false,
+        false,
+        false,
+        true,
+        &[],
+        false,
+        false,
+        None,
+    );
+    assert!(s_no_draft.completed_count < 5, "Must never report 5/5 without a valid Word draft");
+    assert_ne!(s_no_draft.headline, "Bản thảo sẵn sàng");
 }

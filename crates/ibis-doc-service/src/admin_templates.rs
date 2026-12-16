@@ -527,6 +527,8 @@ pub fn build_admin_template(
                 margins_mm: Some(nd30_margins()),
                 header: None,
                 footer: None,
+                show_page_numbers: Some(true),
+                basis_italic: Some(false),
                 blocks: vec![
                     std_national_header(profile, None, Some(subj)),
                     DocBlock::FormField {
@@ -555,6 +557,8 @@ pub fn build_admin_template(
             margins_mm: Some(nd30_margins()),
             header: None,
             footer: None,
+            show_page_numbers: Some(true),
+            basis_italic: Some(true),
             blocks: vec![
                 std_national_header(profile, Some("QĐ"), None),
                 DocBlock::Heading {
@@ -563,7 +567,6 @@ pub fn build_admin_template(
                     subtitle: Some(format!("Về việc {topic}")),
                     align: Some(TextAlignSpec::Center),
                 },
-                DocBlock::HorizontalRule,
                 DocBlock::Paragraph {
                     runs: vec![TextRunSpec {
                         text: format!("{} {}", profile.default_signer_role.to_uppercase(), profile.issuing_org.to_uppercase()),
@@ -612,6 +615,8 @@ pub fn build_admin_template(
             margins_mm: Some(nd30_margins()),
             header: None,
             footer: None,
+            show_page_numbers: Some(true),
+            basis_italic: Some(true),
             blocks: vec![
                 std_national_header(profile, Some("QĐ"), None),
                 DocBlock::Heading {
@@ -620,7 +625,6 @@ pub fn build_admin_template(
                     subtitle: Some(format!("Về việc ban hành {topic}")),
                     align: Some(TextAlignSpec::Center),
                 },
-                DocBlock::HorizontalRule,
                 DocBlock::Paragraph {
                     runs: vec![TextRunSpec {
                         text: format!("{} {}", profile.default_signer_role.to_uppercase(), profile.issuing_org.to_uppercase()),
@@ -798,6 +802,8 @@ pub fn build_admin_template(
                 margins_mm: Some(nd30_margins()),
                 header: None,
                 footer: None,
+                show_page_numbers: Some(false),
+                basis_italic: Some(false),
                 blocks,
             }
         }
@@ -810,6 +816,8 @@ pub fn build_admin_template(
             margins_mm: Some(nd30_margins()),
             header: None,
             footer: None,
+            show_page_numbers: Some(false),
+            basis_italic: Some(false),
             blocks: vec![
                 std_national_header(profile, Some("GNP"), None),
                 DocBlock::Heading {
@@ -861,6 +869,8 @@ pub fn build_admin_template(
             margins_mm: Some(nd30_margins()),
             header: None,
             footer: None,
+            show_page_numbers: Some(true),
+            basis_italic: Some(false),
             blocks: vec![
                 std_national_header(profile, Some("GM"), None),
                 DocBlock::Heading {
@@ -919,6 +929,8 @@ pub fn build_admin_template(
             margins_mm: Some(nd30_margins()),
             header: None,
             footer: None,
+            show_page_numbers: Some(true),
+            basis_italic: Some(false),
             blocks: vec![
                 std_national_header(profile, Some("TB"), None),
                 DocBlock::Heading {
@@ -927,7 +939,6 @@ pub fn build_admin_template(
                     subtitle: Some(topic.to_string()),
                     align: Some(TextAlignSpec::Center),
                 },
-                DocBlock::HorizontalRule,
                 body_para(format!("{} thông báo đến các cơ quan, đơn vị, tổ chức và cá nhân liên quan nội dung về {topic} như sau:", profile.issuing_org)),
                 body_para("1. [Nội dung thông báo cụ thể]."),
                 body_para("2. [Thời gian, địa điểm hoặc hướng dẫn tổ chức thực hiện]."),
@@ -936,7 +947,7 @@ pub fn build_admin_template(
             ],
         },
 
-        // E3. Tờ trình — Mẫu 1.4 Phụ lục III NĐ 30/2020/NĐ-CP
+        // E3. Tờ trình — Mẫu 1.4 Phụ lục III NĐ 30/2020/NĐ-CP & Profile Tờ trình Giao Thủy
         DocType::Proposal => {
             let topic_fold = fold_vietnamese(topic);
             let is_public_consultation = topic_fold.contains("lay y kien nhan dan")
@@ -957,71 +968,109 @@ pub fn build_admin_template(
                     subtitle: Some(format!("Về việc {clean_subject}")),
                     align: Some(TextAlignSpec::Center),
                 },
-                DocBlock::HorizontalRule,
-                DocBlock::FormField {
+                DocBlock::Addressees {
                     label: "Kính gửi:".into(),
-                    value: "[Cơ quan, cấp có thẩm quyền xem xét, phê duyệt]".into(),
-                    bold_label: bold_kinh_gui,
-                    indent_cm: Some(1.27),
+                    recipients: vec![
+                        "[Ủy ban nhân dân cấp trên có thẩm quyền phê duyệt]".into(),
+                        "[Sở/Ngành hoặc cơ quan chuyên môn phối hợp (nếu có)]".into(),
+                    ],
                 },
-                italic_basis_para("Căn cứ Luật Tổ chức chính quyền địa phương số 72/2025/QH15 ngày 16 tháng 6 năm 2025;"),
+                // Profile Tờ trình Giao Thủy: Căn cứ trình bày từng đoạn riêng, chữ đứng 14pt, thụt đầu dòng 1,27cm, căn đều.
+                body_para("Căn cứ Luật Tổ chức chính quyền địa phương số 72/2025/QH15 ngày 16 tháng 6 năm 2025;"),
             ];
             if is_public_consultation {
-                blocks.push(italic_basis_para(
+                blocks.push(body_para(
                     "Căn cứ Luật Thực hiện dân chủ ở cơ sở số 10/2022/QH15 ngày 10 tháng 11 năm 2022;",
                 ));
             }
-            blocks.push(italic_basis_para(
-                "Căn cứ [văn bản pháp lý chuyên ngành, chủ trương đầu tư hoặc hồ sơ kỹ thuật có liên quan — cần xác minh];",
+            blocks.push(body_para(
+                "Căn cứ [văn bản pháp lý chuyên ngành, quyết định hoặc hồ sơ thẩm định liên quan — cần xác minh];",
             ));
             blocks.push(body_para(format!(
-                "{} kính trình [Cơ quan có thẩm quyền] xem xét, cho ý kiến và phê duyệt nội dung về {clean_subject} với các nội dung chủ yếu sau:",
+                "{} kính trình [Cơ quan có thẩm quyền] xem xét, phê duyệt nội dung về {clean_subject} như sau:",
                 profile.issuing_org
             )));
             blocks.push(DocBlock::Heading {
                 level: 2,
-                text: "I. SỰ CẦN THIẾT VÀ CƠ SỞ ĐỀ XUẤT".into(),
+                text: "1. Kết quả rà soát, thẩm định".into(),
                 subtitle: None,
                 align: Some(TextAlignSpec::Left),
             });
             blocks.push(body_para(
-                "[Trình bày hiện trạng, yêu cầu thực tiễn tại địa phương và lý do cần trình phê duyệt phương án].",
+                "[Trình bày hiện trạng, kết quả rà soát, thẩm định hồ sơ và yêu cầu thực tiễn tại địa phương].",
             ));
             blocks.push(DocBlock::Heading {
                 level: 2,
-                text: "II. NỘI DUNG CHỦ YẾU TRÌNH XEM XÉT, PHÊ DUYỆT".into(),
+                text: "2. Nội dung chủ yếu đề nghị phê duyệt".into(),
                 subtitle: None,
                 align: Some(TextAlignSpec::Left),
             });
             if is_public_consultation {
+                blocks.push(DocBlock::Heading {
+                    level: 3,
+                    text: "2.1. Đối tượng, phạm vi và nội dung lấy ý kiến Nhân dân".into(),
+                    subtitle: None,
+                    align: Some(TextAlignSpec::Left),
+                });
                 blocks.push(body_para(
-                    "1. Đối tượng và phạm vi lấy ý kiến: [Nhân dân, hộ gia đình, đại diện thôn/xóm/tổ dân phố chịu tác động trực tiếp trên địa bàn].",
+                    "[Nhân dân, hộ gia đình, đại diện thôn/xóm/tổ dân phố chịu tác động trực tiếp; quy mô, địa điểm và phương án tổ chức thực hiện].",
                 ));
+                blocks.push(DocBlock::Heading {
+                    level: 3,
+                    text: "2.2. Hình thức, thời gian và tổ chức tổng hợp kết quả".into(),
+                    subtitle: None,
+                    align: Some(TextAlignSpec::Left),
+                });
                 blocks.push(body_para(
-                    "2. Nội dung lấy ý kiến: [Quy mô, địa điểm, thiết kế sơ bộ, phạm vi ảnh hưởng và phương án tổ chức thực hiện công trình].",
-                ));
-                blocks.push(body_para(
-                    "3. Hình thức, thời gian và quy trình tổ chức: [Họp thôn/tổ dân phố, phát phiếu lấy ý kiến, niêm yết công khai tại trụ sở UBND và nhà văn hóa; thời gian dự kiến từ ngày ... đến ngày ...].",
-                ));
-                blocks.push(body_para(
-                    "4. Phân công trách nhiệm và tổng hợp kết quả: [Đơn vị chủ trì lập phiếu, tổng hợp biên bản, báo cáo kết quả lấy ý kiến Nhân dân trình cấp có thẩm quyền].",
+                    "[Họp thôn/tổ dân phố, phát phiếu lấy ý kiến, niêm yết công khai tại trụ sở UBND và nhà văn hóa; thời gian dự kiến từ ngày ... đến ngày ...].",
                 ));
             } else {
+                blocks.push(DocBlock::Heading {
+                    level: 3,
+                    text: "2.1. Danh sách đối tượng / hạng mục đề nghị phê duyệt".into(),
+                    subtitle: None,
+                    align: Some(TextAlignSpec::Left),
+                });
                 blocks.push(body_para(
-                    "1. Mục tiêu, quy mô và phạm vi thực hiện: [Nêu cụ thể hạng mục, địa điểm, quy mô].",
+                    "[Nêu cụ thể số lượng đối tượng, đơn vị hoặc hạng mục đề nghị phê duyệt. Cụ thể:]",
                 ));
-                blocks.push(body_para(
-                    "2. Nguồn kinh phí và tiến độ dự kiến: [Nguồn vốn, dự toán nếu có và mốc thời gian thực hiện].",
-                ));
+                blocks.push(DocBlock::Table {
+                    headers: vec![
+                        "TT".into(),
+                        "Đơn vị / Hạng mục".into(),
+                        "Số lượng".into(),
+                        "Mức hỗ trợ / Đơn giá (đồng)".into(),
+                        "Kinh phí đề nghị (đồng)".into(),
+                    ],
+                    rows: vec![
+                        vec!["1".into(), "[Đơn vị / Hạng mục 1]".into(), "[SL]".into(), "[Đơn giá]".into(), "[Thành tiền]".into()],
+                        vec!["".into(), "Tổng cộng".into(), "[Tổng SL]".into(), "".into(), "[Tổng kinh phí]".into()],
+                    ],
+                    col_widths_pct: vec![8.0, 36.0, 14.0, 21.0, 21.0],
+                    bordered: true,
+                });
             }
             blocks.push(DocBlock::Heading {
                 level: 2,
-                text: "III. ĐỀ XUẤT, KIẾN NGHỊ".into(),
+                text: "3. Đề xuất, kiến nghị và tổ chức thực hiện".into(),
+                subtitle: None,
+                align: Some(TextAlignSpec::Left),
+            });
+            blocks.push(DocBlock::Heading {
+                level: 4,
+                text: "a) Phương án kinh phí / nguồn lực thực hiện".into(),
+                subtitle: None,
+                align: Some(TextAlignSpec::Left),
+            });
+            blocks.push(body_para("[Nêu rõ tổng kinh phí (bằng số và bằng chữ), nguồn vốn và phân bổ theo đơn vị nếu có]."));
+            blocks.push(DocBlock::Heading {
+                level: 4,
+                text: "b) Kiến nghị xem xét, phê duyệt".into(),
                 subtitle: None,
                 align: Some(TextAlignSpec::Left),
             });
             blocks.push(body_para(format!(
-                "{} kính trình [Cơ quan có thẩm quyền] xem xét, quyết định để làm cơ sở tổ chức triển khai thực hiện theo đúng quy định./.",
+                "{} kính trình [Cơ quan có thẩm quyền] xem xét, phê duyệt./.",
                 profile.issuing_org
             )));
             blocks.push(std_signature_block(profile, true));
@@ -1033,6 +1082,8 @@ pub fn build_admin_template(
                 margins_mm: Some(nd30_margins()),
                 header: None,
                 footer: None,
+                show_page_numbers: Some(true),
+                basis_italic: Some(false),
                 blocks,
             }
         }
@@ -1045,6 +1096,8 @@ pub fn build_admin_template(
             margins_mm: Some(nd30_margins()),
             header: None,
             footer: None,
+            show_page_numbers: Some(true),
+            basis_italic: Some(false),
             blocks: vec![
                 std_national_header(profile, Some("BC"), None),
                 DocBlock::Heading {
@@ -1053,7 +1106,6 @@ pub fn build_admin_template(
                     subtitle: Some(topic.to_string()),
                     align: Some(TextAlignSpec::Center),
                 },
-                DocBlock::HorizontalRule,
                 DocBlock::FormField {
                     label: "Kính gửi:".into(),
                     value: "[Cơ quan nhận báo cáo]".into(),
@@ -1084,6 +1136,8 @@ pub fn build_admin_template(
             margins_mm: Some(nd30_margins()),
             header: None,
             footer: None,
+            show_page_numbers: Some(true),
+            basis_italic: Some(false),
             blocks: vec![
                 std_national_header(profile, Some("KH"), None),
                 DocBlock::Heading {
@@ -1092,7 +1146,6 @@ pub fn build_admin_template(
                     subtitle: Some(topic.to_string()),
                     align: Some(TextAlignSpec::Center),
                 },
-                DocBlock::HorizontalRule,
                 DocBlock::Heading { level: 2, text: "I. MỤC ĐÍCH, YÊU CẦU".into(), subtitle: None, align: Some(TextAlignSpec::Left) },
                 body_para("[Nêu rõ mục đích, yêu cầu cần đạt được]."),
                 DocBlock::Heading { level: 2, text: "II. NỘI DUNG VÀ TIẾN ĐỘ THỰC HIỆN".into(), subtitle: None, align: Some(TextAlignSpec::Left) },
@@ -1116,6 +1169,8 @@ pub fn build_admin_template(
             margins_mm: Some(nd30_margins()),
             header: None,
             footer: None,
+            show_page_numbers: Some(true),
+            basis_italic: Some(false),
             blocks: vec![
                 std_national_header(profile, Some("BB"), None),
                 DocBlock::Heading {
@@ -1172,6 +1227,8 @@ pub fn build_admin_template(
             margins_mm: Some(nd30_margins()),
             header: None,
             footer: None,
+            show_page_numbers: Some(true),
+            basis_italic: Some(true),
             blocks: vec![
                 std_national_header(profile, Some("NQ"), None),
                 DocBlock::Heading {
@@ -1180,8 +1237,7 @@ pub fn build_admin_template(
                     subtitle: Some(topic.to_string()),
                     align: Some(TextAlignSpec::Center),
                 },
-                DocBlock::HorizontalRule,
-                italic_basis_para("Căn cứ Luật Tổ chức chính quyền địa phương [số/năm — cần xác minh];"),
+                italic_basis_para("Căn cứ Luật Tổ chức chính quyền địa phương số 72/2025/QH15 ngày 16 tháng 6 năm 2025;"),
                 italic_basis_para("Xét Tờ trình số .../TTr-... và ý kiến thảo luận tại kỳ họp."),
                 DocBlock::Paragraph {
                     runs: vec![TextRunSpec { text: "QUYẾT NGHỊ:".into(), bold: true, italic: false, underline: false, font_size_pt: Some(14.0) }],
@@ -1206,6 +1262,8 @@ pub fn build_admin_template(
             margins_mm: Some(nd30_margins()),
             header: None,
             footer: None,
+            show_page_numbers: Some(false),
+            basis_italic: Some(false),
             blocks: vec![
                 std_national_header(profile, Some("GGT"), None),
                 DocBlock::Heading {
@@ -1232,6 +1290,8 @@ pub fn build_admin_template(
             margins_mm: Some(nd30_margins()),
             header: None,
             footer: None,
+            show_page_numbers: Some(true),
+            basis_italic: Some(false),
             blocks: vec![
                 std_national_header(profile, Some("GUQ"), None),
                 DocBlock::Heading {
@@ -1256,6 +1316,8 @@ pub fn build_admin_template(
             margins_mm: Some(nd30_margins()),
             header: None,
             footer: None,
+            show_page_numbers: Some(true),
+            basis_italic: Some(false),
             blocks: vec![
                 DocBlock::Heading {
                     level: 1,
@@ -1283,6 +1345,8 @@ pub fn build_admin_template(
             margins_mm: Some(nd30_margins()),
             header: None,
             footer: None,
+            show_page_numbers: None,
+            basis_italic: None,
             blocks: vec![
                 std_national_header(profile, None, None),
                 DocBlock::Heading {

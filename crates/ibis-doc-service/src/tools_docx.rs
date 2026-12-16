@@ -1013,25 +1013,14 @@ fn create_structured_document(service: &mut Service, args: &Value) -> Result<Val
         built.blocks.push(Block::Paragraph(p));
     }
     // Preserve one baseline paragraph ID for incremental DOCX saver compatibility.
-    if let Some(keep_id) = keep_first_para_id
-        && let Some(Block::Paragraph(first_p)) = built.blocks.iter_mut().find(|b| matches!(b, Block::Paragraph(_)))
-    {
-        first_p.id = keep_id;
+    if let Some(keep_id) = keep_first_para_id {
+        built.preserve_first_para_id(keep_id);
     }
 
     let para_count = built.blocks.iter().filter(|b| matches!(b, Block::Paragraph(_))).count();
     let table_count = built.blocks.iter().filter(|b| matches!(b, Block::Table(_))).count();
 
-    let mut commands = Vec::new();
-    if let Some(page) = built.page_setup {
-        commands.push(FlowCommand::SetPage { page });
-    }
-    commands.push(FlowCommand::ReplaceBlockRange {
-        container: ibis_doc_model::Container::Body,
-        index: 0,
-        remove: old_count,
-        blocks: built.blocks,
-    });
+    let commands = built.into_flow_commands(old_count);
     execute(open, vec![Command::Flow(FlowCommand::Many(commands))])?;
 
     let warnings: Vec<Value> = quality_report

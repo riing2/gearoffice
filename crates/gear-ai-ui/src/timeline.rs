@@ -226,6 +226,7 @@ impl WriterProgressSnapshot {
 
         let checked_legal = executed_tools.iter().any(|t| t.starts_with("legal_"));
         let ran_word_tool = executed_tools.iter().any(|t| t.starts_with("docx_"));
+        let has_valid_draft = has_edit_preview || ran_word_tool;
         let phase_low = phase_hint.unwrap_or("").to_lowercase();
 
         if !is_streaming {
@@ -243,12 +244,18 @@ impl WriterProgressSnapshot {
                 } else {
                     s[1].state = term_state;
                 }
+            } else if !has_valid_draft {
+                // NEVER report 5/5 ("Bản thảo sẵn sàng") when no valid Word draft was produced!
+                s[0].state = WriterStageState::Done;
+                if checked_legal {
+                    s[1].state = WriterStageState::Done;
+                }
             } else {
                 s[0].state = WriterStageState::Done;
                 s[1].state = WriterStageState::Done;
                 s[2].state = WriterStageState::Done;
                 s[3].state = WriterStageState::Done;
-                s[4].state = if has_edit_preview || !has_warnings_or_incomplete {
+                s[4].state = if !has_warnings_or_incomplete {
                     WriterStageState::Done
                 } else {
                     WriterStageState::Running

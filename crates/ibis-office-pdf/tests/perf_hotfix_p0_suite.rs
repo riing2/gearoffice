@@ -495,3 +495,26 @@ fn pdf_cache_hotfix_1_2_zoom_race_and_unsupported_1000x_no_loop() {
 
     eprintln!("[PDF CACHE HOTFIX 1.2] Zoom race (100->150->200->100) + Unsupported 1,000x (tasks=1) + Backoff cap PASS");
 }
+
+#[test]
+fn pdf_repro_user_kanji_page1_analysis() {
+    let path = std::path::Path::new(
+        r"C:\Users\Admin\.gemini\antigravity\brain\509e0595-1118-438c-a2da-e78aa13d3928\.user_uploaded\media_1797340426879_2212dc17.pdf",
+    );
+    if !path.exists() {
+        return;
+    }
+    let bytes = std::fs::read(path).expect("read kanji pdf");
+    let mut viewer = PdfViewerState::open(bytes.clone()).expect("open kanji pdf");
+
+    let scene = viewer.page_scene(0).expect("interpret page 0");
+    let stream_info = ibis_office_pdf::stream_edit::extract_page_stream_info_from_bytes(&bytes, 0)
+        .expect("extract stream info page 0");
+    let layer = PdfEditSession::build_page_edit_layer(0, &scene, &stream_info);
+    assert!(!layer.text_blocks.is_empty(), "Expected editable text blocks on Kanji page 1");
+    eprintln!(
+        "[KANJI PDF REPRO] Page 1 analyzed cleanly: {} text blocks, {} images",
+        layer.text_blocks.len(),
+        layer.stamps.len()
+    );
+}

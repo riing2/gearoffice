@@ -204,9 +204,9 @@
 ## 8. Bản Build Release `GearOffice.exe` mới nhất
 
 - **Đường dẫn:** [target/release/GearOffice.exe](file:///c:/Users/Admin/Desktop/office/target/release/GearOffice.exe)
-- **Kích thước:** `117.98 MB` (`123,712,000` bytes)
-- **Thời gian build + benchmark Release:** `650.66s` (`BENCH_EXIT=0`, `BUILD_EXIT=0`)
-- **SHA-256:** `C0ED0AEB87694CE70A53CB6DDE6248AE6A544326FBFD8BCDA8A110FFFE4AC0CD`
+- **Kích thước:** `118.29 MB` (`124,034,560` bytes)
+- **Thời gian build Release:** `8m 16s` (`BUILD_EXIT=0`)
+- **SHA-256:** `9DB70817D08BC374A11B081B2D5121AADFE87BB51E7AA7EA5DF592381852A7E0`
 - **Icon nhúng (`RT_GROUP_ICON #1`):** [GearOffice.ico](file:///c:/Users/Admin/Desktop/office/crates/ibis-office-app/windows/GearOffice.ico) (Gear-G xanh chống răng cưa 7 lớp 16–256px)
 
 ---

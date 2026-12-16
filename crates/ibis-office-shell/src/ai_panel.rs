@@ -250,12 +250,20 @@ pub struct AiPanel {
     pub writer_pending_replace: Option<PendingWriterTemplate>,
     /// Compact `⋯` overflow menu state for GearAI Writer (houses Basic/VIP/ProMax, agency input, templates & API).
     pub writer_menu_open: bool,
+    /// Unified bottom composer `+` actions/templates popover state (shared across Word, Excel, PowerPoint & PDF).
+    pub composer_actions_open: bool,
+    /// Unified bottom composer inline Model/Mode picker popover state (shared across all 4 apps).
+    pub composer_model_menu_open: bool,
     /// Authoritative modular `gear-ai-ui` ChatStore (stable TurnId/MessageId/StepId + incremental Markdown).
     pub chat_store: gear_ai_ui::ChatStore,
     /// True when the user manually scrolled up to read earlier messages (pauses auto-scroll).
     pub user_scrolled_up: bool,
     /// True when new streaming deltas arrived while `user_scrolled_up == true` (shows "Về tin nhắn mới").
     pub has_unread_below: bool,
+    /// Previous known scroll `max_offset().y` so content growth is NEVER mistaken for user scroll-up.
+    pub last_known_max_y: f32,
+    /// Post-layout bottom-snap ticks remaining so newly rendered bubbles always scroll 100% to the bottom.
+    pub pending_scroll_bottom_ticks: u8,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -494,9 +502,13 @@ impl SlideEditor {
             writer_formatting_mode: saved_writer_mode,
             writer_pending_replace: None,
             writer_menu_open: false,
+            composer_actions_open: false,
+            composer_model_menu_open: false,
             chat_store: gear_ai_ui::ChatStore::new(),
             user_scrolled_up: false,
             has_unread_below: false,
+            last_known_max_y: 0.0,
+            pending_scroll_bottom_ticks: 0,
             _subscriptions: vec![sub_chat, sub_key, sub_commune, sub_writer_org],
         });
         self.sidebar_open = true;
@@ -1205,6 +1217,16 @@ impl SlideEditor {
             with_format!(self, view_from_model(self));
             self.fix_selection();
             self.sync_peers(cx);
+            if expected_kind == Kind::Document
+                && records.iter().any(|r| {
+                    r.tool == "docx_create_structured_document"
+                        && r.status == ExecutionStatus::Succeeded
+                })
+                && let Some(final_flow) = self.presentation().flow.clone()
+                && let Some(active_doc_id) = self.ai.as_ref().map(|a| a.active_document_id.clone())
+            {
+                self.ai_animate_styled_flow_reveal(active_doc_id, final_flow, cx);
+            }
             window.refresh();
         }
         cx.notify();
@@ -1625,11 +1647,20 @@ impl SlideEditor {
                     pdf_citations: Vec::new(),
                     pdf_export_tsv: None,
                 });
+                let local_msg = match kind {
+                    Kind::Document => format!(
+                        "Bạn đang bật chế độ **Chỉ cục bộ (Local-Only)** nên mình không gửi nội dung văn bản ra ngoài.\n\nNếu muốn tiếp tục chat & soạn thảo bằng AI trực tuyến, bạn bấm vào chip **Cục bộ** ở góc trên (hoặc mở menu `⋯`) để chuyển về **Tiêu chuẩn** nhé.\n\nCòn ở chế độ cục bộ, mình vẫn hỗ trợ ngay trên máy:\n- **Rà soát pháp lý & Thể thức** (theo NĐ 30/2020/NĐ-CP)\n- **Sửa thể thức an toàn** (khổ A4, căn lề, Times New Roman)\n- **Tra cứu Kho pháp luật Việt Nam** (vd: *tra cứu 72/2025/QH15*, *kiểm tra 65/2025/QH15*)"
+                    ),
+                    Kind::Workbook => format!(
+                        "{block_reason}\n\nNếu muốn dùng lại AI trực tuyến, hãy chuyển chế độ bảo mật về **Tiêu chuẩn**. Ở chế độ cục bộ bạn vẫn có thể phân tích bảng tính và tìm dòng trùng lặp ngay trên máy."
+                    ),
+                    _ => format!(
+                        "{block_reason}\n\nHãy chuyển chế độ bảo mật về **Tiêu chuẩn** nếu bạn muốn tiếp tục trò chuyện với AI trực tuyến."
+                    ),
+                };
                 ai.messages.push(AiMessage {
                     from_user: false,
-                    text: format!(
-                        "{block_reason}\n\nCác tác vụ cục bộ vẫn hoạt động ngay trên máy (không cần gửi dữ liệu ra ngoài):\n- **Rà soát pháp lý & Thể thức** (văn bản Word theo Nghị định 30/2020/NĐ-CP)\n- **Sửa thể thức an toàn** (khổ A4, căn lề, Times New Roman)\n- **Tra cứu Kho tri thức pháp luật Việt Nam** (ví dụ: *tra cứu Nghị định 30/2020/NĐ-CP*, *kiểm tra 110/2004/NĐ-CP*)\n- **Phân tích bảng tính / tìm dòng trùng lặp** cục bộ bằng Rust trên Excel"
-                    ),
+                    text: local_msg,
                     revealed_chars: usize::MAX,
                     revealing: false,
                     note: Some("Chế độ bảo vệ dữ liệu cục bộ (Local-Only)".into()),
@@ -2362,25 +2393,48 @@ impl SlideEditor {
                     read_only_nudges += 1;
                     if dup_read_skips > 0 && read_only_nudges >= 2 {
                         let doc_id_clone = turn_doc_id.clone();
-                        let stop_msg = "Hệ thống đã dừng để tránh lặp vô hạn cùng một lệnh đọc dữ liệu. Tài liệu chưa bị chỉnh sửa.".to_string();
-                        let _ = this.update_in(cx, |this, _, cx| {
-                            if let Some(ai) = this.ai.as_mut() {
-                                if let Some(msg) = ai.message_for_doc_mut(&doc_id_clone, reply_index) {
-                                    if msg.text.trim().is_empty() {
-                                        msg.text = stop_msg.clone();
-                                    } else {
-                                        msg.note = Some(stop_msg.clone());
+                        if modified_by_agent {
+                            let ok_msg = "Mình đã soạn và đưa lên trang Word rồi nhé — bạn xem thử, cần chỉnh thêm đoạn nào cứ bảo mình.".to_string();
+                            let _ = this.update_in(cx, |this, _, cx| {
+                                if let Some(ai) = this.ai.as_mut() {
+                                    if let Some(msg) = ai.message_for_doc_mut(&doc_id_clone, reply_index) {
+                                        if msg.text.trim().is_empty() {
+                                            msg.text = ok_msg.clone();
+                                        }
+                                        msg.status_badge = Some("Hoàn thành".into());
                                     }
+                                    ai.chat_store.reduce(gear_ai_ui::ChatEvent::Completed {
+                                        doc_id: gear_ai_ui::DocumentId::new(doc_id_clone.clone()),
+                                        turn_id,
+                                        status_badge: Some("Hoàn thành".into()),
+                                        total_duration_ms: turn_started.elapsed().as_millis() as u64,
+                                    });
                                 }
-                                ai.chat_store.reduce(gear_ai_ui::ChatEvent::Failed {
-                                    doc_id: gear_ai_ui::DocumentId::new(doc_id_clone.clone()),
-                                    turn_id,
-                                    error_message: stop_msg.clone(),
-                                    total_duration_ms: turn_started.elapsed().as_millis() as u64,
-                                });
-                            }
-                            cx.notify();
-                        });
+                                cx.notify();
+                            });
+                        } else {
+                            let stop_msg = "Mình bị kẹt khi đọc lại dữ liệu nên đã dừng sớm cho an toàn, tài liệu gốc vẫn còn nguyên. Bạn nói rõ hơn đoạn cần sửa hoặc bấm Tiếp tục nhé.".to_string();
+                            let _ = this.update_in(cx, |this, _, cx| {
+                                if let Some(ai) = this.ai.as_mut() {
+                                    if let Some(msg) = ai.message_for_doc_mut(&doc_id_clone, reply_index) {
+                                        if msg.text.trim().is_empty() {
+                                            msg.text = stop_msg.clone();
+                                        } else {
+                                            msg.note = Some(stop_msg.clone());
+                                        }
+                                        msg.error = true;
+                                        msg.status_badge = Some("Chưa hoàn tất".into());
+                                    }
+                                    ai.chat_store.reduce(gear_ai_ui::ChatEvent::Failed {
+                                        doc_id: gear_ai_ui::DocumentId::new(doc_id_clone.clone()),
+                                        turn_id,
+                                        error_message: stop_msg.clone(),
+                                        total_duration_ms: turn_started.elapsed().as_millis() as u64,
+                                    });
+                                }
+                                cx.notify();
+                            });
+                        }
                         break;
                     }
                     continue;
@@ -2785,6 +2839,10 @@ impl SlideEditor {
                     this.ai_apply_response_actions(&doc_id_done, reply_index, Some(original_user_prompt.clone()), cx);
                 }
 
+                if on_origin_doc && this.ai.as_ref().is_some_and(|a| !a.user_scrolled_up) {
+                    this.ai_scroll_to_bottom(cx);
+                }
+
                 if on_origin_doc && let Some(queued_prompt) = next_queued.take() {
                     this.ai_send(AiAction::Ask, queued_prompt, window, cx);
                 } else {
@@ -2879,7 +2937,7 @@ impl SlideEditor {
             if had_special_block {
                 let trimmed = cleaned_final.trim().to_string();
                 msg.text = if trimmed.is_empty() && has_word_edits {
-                    "Đã soạn thảo và cập nhật nội dung vào tài liệu Word.".to_string()
+                    "Mình đã cập nhật xong lên trang Word rồi nhé — bạn xem qua xem ổn chưa.".to_string()
                 } else {
                     trimmed
                 };
@@ -2973,7 +3031,7 @@ impl SlideEditor {
             );
             if ok {
                 doc_modified = true;
-                notes.push("Đã dựng và áp dụng hoàn chỉnh văn bản Word (1 bước hoàn tác)".to_string());
+                notes.push("Đã đưa lên trang Word (Ctrl+Z để hoàn tác)".to_string());
             }
             quality_report = report;
         }
@@ -2994,10 +3052,15 @@ impl SlideEditor {
         }
 
         let edit_preview = if doc_modified {
-            self.presentation().flow.clone().map(|after_flow| AiEditPreview {
-                before_flow: before_flow.clone(),
-                after_flow,
-                showing_after: true,
+            self.presentation().flow.clone().map(|after_flow| {
+                if replace_doc.is_some() {
+                    self.ai_animate_styled_flow_reveal(turn_doc_id.clone(), after_flow.clone(), cx);
+                }
+                AiEditPreview {
+                    before_flow: before_flow.clone(),
+                    after_flow,
+                    showing_after: true,
+                }
             })
         } else {
             None
@@ -3055,6 +3118,79 @@ impl SlideEditor {
             }
         }
         cx.notify();
+    }
+
+    /// Pure visual progressive reveal of an ALREADY-COMMITTED, 100%-formatted `FlowDocument`:
+    /// - Keeps the Undo stack as a single atomic step (zero extra commands pushed).
+    /// - Reveals blocks sequentially (2-col header -> title -> italic legal bases -> sections ->
+    ///   body paragraphs -> 2-col signature block) with full real NĐ30 styling from frame 1!
+    /// - Always restores the exact `final_flow` Arc at the end; respects Reduce Motion & tab isolation.
+    fn ai_animate_styled_flow_reveal(
+        &mut self,
+        turn_doc_id: String,
+        final_flow: std::sync::Arc<ibis_doc_model::FlowDocument>,
+        cx: &mut Context<Self>,
+    ) {
+        if GearTheme::effective_reduce_motion(cx.reduce_motion()) || final_flow.body.len() < 2 {
+            return;
+        }
+        let total_blocks = final_flow.body.len();
+        // Aim for a crisp, cinematic ~0.9s–1.3s reveal (16..=26 frames at ~48ms/frame)
+        let target_frames = total_blocks.clamp(6, 26);
+        let frame_ms = (1_150u64 / target_frames as u64).clamp(36, 72);
+
+        // Immediately show frame 1 (just the first block — e.g. 2-col NationalHeader)
+        {
+            let mut first_flow = (*final_flow).clone();
+            first_flow.body.truncate(1);
+            self.document.presentation_mut().flow = Some(std::sync::Arc::new(first_flow));
+            with_format!(self, view_from_model(self));
+            cx.notify();
+        }
+
+        cx.spawn(async move |this, cx| {
+            for step in 2..=target_frames {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(frame_ms))
+                    .await;
+                let visible_blocks = if step == target_frames {
+                    total_blocks
+                } else {
+                    ((step * total_blocks) / target_frames).clamp(1, total_blocks)
+                };
+                let is_last = visible_blocks >= total_blocks;
+                let flow_for_step = if is_last {
+                    final_flow.clone()
+                } else {
+                    let mut partial = (*final_flow).clone();
+                    partial.body.truncate(visible_blocks);
+                    std::sync::Arc::new(partial)
+                };
+                let keep_going = this
+                    .update(cx, |this, cx| {
+                        let on_origin = this
+                            .ai
+                            .as_ref()
+                            .is_some_and(|ai| ai.active_document_id == turn_doc_id);
+                        if !on_origin {
+                            return false;
+                        }
+                        this.document.presentation_mut().flow = Some(flow_for_step);
+                        with_format!(this, view_from_model(this));
+                        if is_last {
+                            this.fix_selection();
+                            this.sync_peers(cx);
+                        }
+                        cx.notify();
+                        !is_last
+                    })
+                    .unwrap_or(false);
+                if !keep_going {
+                    break;
+                }
+            }
+        })
+        .detach();
     }
 
     /// Switches the open Word document live between the unedited original (`show_after = false`)
@@ -3155,22 +3291,15 @@ impl SlideEditor {
         }
         // Preserve one original top-level paragraph ID so the incremental DOCX saver (`save/docx.rs`)
         // always has an anchored baseline paragraph and never fails with "all paragraphs replaced".
-        if let Some(keep_id) = keep_first_para_id
-            && let Some(Block::Paragraph(first_p)) = built.blocks.iter_mut().find(|b| matches!(b, Block::Paragraph(_)))
-        {
-            first_p.id = keep_id;
+        if let Some(keep_id) = keep_first_para_id {
+            built.preserve_first_para_id(keep_id);
         }
 
-        let mut cmds: Vec<Command> = Vec::new();
-        if let Some(page) = built.page_setup {
-            cmds.push(Command::Flow(FlowCommand::SetPage { page }));
-        }
-        cmds.push(Command::Flow(FlowCommand::ReplaceBlockRange {
-            container: Container::Body,
-            index: 0,
-            remove: old_count,
-            blocks: built.blocks,
-        }));
+        let cmds: Vec<Command> = built
+            .into_flow_commands(old_count)
+            .into_iter()
+            .map(Command::Flow)
+            .collect();
         if self.document.execute(cmds).is_err() {
             return (false, Some(quality_report));
         }
@@ -3212,65 +3341,89 @@ impl SlideEditor {
         false
     }
 
-    /// Responsive per-frame bottom follow during active streaming (fast exponential lerp without resetting spring velocity).
+    /// Responsive bottom follow during active streaming.
+    /// Compares `cur_y` against the *previous* `last_known_max_y` so a tall incoming chunk
+    /// (+60..300px) is NEVER misclassified as the user scrolling up!
     fn ai_follow_bottom(&mut self) {
-        let max_y = self.sidebar_scroll.max_offset().y;
-        if max_y <= px(0.0) {
-            return;
-        }
-        let target_y = -f32::from(max_y);
-        let cur_y = f32::from(self.sidebar_scroll.offset().y);
-        let diff = target_y - cur_y;
-        // Smart auto-scroll: if the user scrolled up (>48px above bottom), preserve their reading
-        // position and show the floating "Về tin nhắn mới" pill instead of yanking them down!
-        if diff < -48.0 {
+        let max_y = f32::from(self.sidebar_scroll.max_offset().y);
+        if max_y <= 0.0 {
             if let Some(ai) = self.ai.as_mut() {
-                ai.user_scrolled_up = true;
-                ai.has_unread_below = true;
+                ai.last_known_max_y = 0.0;
             }
             return;
         }
+        let cur_y = f32::from(self.sidebar_scroll.offset().y);
+        let prev_max_y = self.ai.as_ref().map_or(max_y, |a| a.last_known_max_y);
+        // Only treat as user-scrolled-up if the user actually moved ABOVE the previous bottom by >40px
+        let scrolled_above_prev_bottom = prev_max_y > 0.0 && cur_y > (-prev_max_y + 40.0);
+        if let Some(ai) = self.ai.as_mut() {
+            ai.last_known_max_y = max_y;
+            if scrolled_above_prev_bottom {
+                ai.user_scrolled_up = true;
+                ai.has_unread_below = true;
+                return;
+            }
+            ai.user_scrolled_up = false;
+            ai.has_unread_below = false;
+            ai.pending_scroll_bottom_ticks = ai.pending_scroll_bottom_ticks.max(2);
+        }
+        let snapped = point(px(0.0), px(-max_y));
+        self.smooth_sidebar_scroll.cancel(snapped);
+        self.sidebar_scroll.set_offset(snapped);
+    }
+
+    /// Scrolls the AI chat container ALL THE WAY to the bottom, including post-layout re-snaps
+    /// so newly added bubbles, Markdown blocks, and action bars never get clipped below the fold.
+    fn ai_scroll_to_bottom(&mut self, cx: &mut Context<Self>) {
         if let Some(ai) = self.ai.as_mut() {
             ai.user_scrolled_up = false;
             ai.has_unread_below = false;
+            ai.pending_scroll_bottom_ticks = 3;
         }
-        if diff.abs() <= 2.0 {
-            let snapped = point(px(0.0), px(target_y));
-            self.smooth_sidebar_scroll.cancel(snapped);
-            self.sidebar_scroll.set_offset(snapped);
-        } else {
-            let next_y = cur_y + diff * 0.45;
-            let next = point(px(0.0), px(next_y));
-            self.smooth_sidebar_scroll.cancel(next);
-            self.sidebar_scroll.set_offset(next);
-        }
-    }
-
-    /// Smoothly glides the AI chat scroll container to the latest message at the bottom.
-    fn ai_scroll_to_bottom(&mut self, cx: &mut Context<Self>) {
         let max_y = self.sidebar_scroll.max_offset().y;
-        if max_y <= px(0.0) {
-            return;
-        }
-        let target = point(px(0.0), -max_y);
-        if GearTheme::effective_reduce_motion(cx.reduce_motion()) {
+        if max_y > px(0.0) {
+            let target = point(px(0.0), -max_y);
             self.smooth_sidebar_scroll.cancel(target);
             self.sidebar_scroll.set_offset(target);
-            cx.notify();
-            return;
+            if let Some(ai) = self.ai.as_mut() {
+                ai.last_known_max_y = f32::from(max_y);
+            }
         }
-        let current = self.sidebar_scroll.offset();
-        let delta_y = target.y - current.y;
-        if delta_y.abs() > px(0.5) {
-            self.smooth_sidebar_scroll.cancel(current);
-            self.smooth_sidebar_scroll.add_delta(
-                current,
-                point(px(0.0), delta_y),
-                point(px(0.0), -max_y),
-                point(px(0.0), px(0.0)),
-            );
-            cx.notify();
-        }
+        cx.notify();
+
+        // Schedule 2 lightweight post-layout snaps (after GPUI measures the newly rendered bubble height)
+        cx.spawn(async move |this, cx| {
+            for delay_ms in [18u64, 65u64] {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(delay_ms))
+                    .await;
+                let keep_going = this
+                    .update(cx, |this, cx| {
+                        let Some(ai) = this.ai.as_mut() else {
+                            return false;
+                        };
+                        if ai.user_scrolled_up {
+                            ai.pending_scroll_bottom_ticks = 0;
+                            return false;
+                        }
+                        let max_y = this.sidebar_scroll.max_offset().y;
+                        if max_y > px(0.0) {
+                            let target = point(px(0.0), -max_y);
+                            this.smooth_sidebar_scroll.cancel(target);
+                            this.sidebar_scroll.set_offset(target);
+                            ai.last_known_max_y = f32::from(max_y);
+                        }
+                        ai.pending_scroll_bottom_ticks = ai.pending_scroll_bottom_ticks.saturating_sub(1);
+                        cx.notify();
+                        ai.pending_scroll_bottom_ticks > 0
+                    })
+                    .unwrap_or(false);
+                if !keep_going {
+                    break;
+                }
+            }
+        })
+        .detach();
     }
 
     /// Replaces matching `(find, replace)` spans directly in the open Word `FlowDocument` (Undoable),
@@ -4094,25 +4247,15 @@ impl SlideEditor {
             &before_flow_arc.styles,
             &mut next_id,
         );
-        if let Some(keep_id) = keep_first_para_id
-            && let Some(ibis_doc_model::Block::Paragraph(first_p)) =
-                built.blocks.iter_mut().find(|b| matches!(b, ibis_doc_model::Block::Paragraph(_)))
-        {
-            first_p.id = keep_id;
+        if let Some(keep_id) = keep_first_para_id {
+            built.preserve_first_para_id(keep_id);
         }
         let old_count = before_flow_arc.body.len();
-        let mut cmds: Vec<ibis_doc_model::Command> = Vec::new();
-        if let Some(ps) = built.page_setup {
-            cmds.push(ibis_doc_model::Command::Flow(ibis_doc_model::FlowCommand::SetPage { page: ps }));
-        }
-        cmds.push(ibis_doc_model::Command::Flow(
-            ibis_doc_model::FlowCommand::ReplaceBlockRange {
-                container: ibis_doc_model::Container::Body,
-                index: 0,
-                remove: old_count,
-                blocks: built.blocks,
-            },
-        ));
+        let cmds: Vec<ibis_doc_model::Command> = built
+            .into_flow_commands(old_count)
+            .into_iter()
+            .map(ibis_doc_model::Command::Flow)
+            .collect();
         let mark = self.document.begin_gesture();
         let _ = self.document.execute(cmds);
         self.document.commit_gesture(mark);
@@ -6037,277 +6180,8 @@ fn chat_body(ai: &AiPanel, kind: Kind, tier: &str, _plan: Option<&str>, _server_
                 .child(quick_row),
         );
     } else if kind == Kind::Document {
-        // Redesigned ChatGPT/iMessage Liquid Glass Writer Header (48-52 dp) + compact chips + `⋯` overflow menu
-        let mode_label = if ai.writer_formatting_mode == ibis_doc_service::admin_templates::FormattingMode::Nd30Strict {
-            "NĐ30"
-        } else {
-            "Mẫu CQ"
-        };
-        let is_nd30 = ai.writer_formatting_mode == ibis_doc_service::admin_templates::FormattingMode::Nd30Strict;
-        let org_raw = ai.writer_org_input.read(cx).value().trim().to_string();
-        let org_short: String = if org_raw.is_empty() {
-            "Hồ sơ CQ".to_string()
-        } else {
-            let first = org_raw.lines().next().unwrap_or(&org_raw);
-            let chars: Vec<char> = first.chars().collect();
-            if chars.len() > 16 {
-                format!("{}…", chars[..15].iter().collect::<String>())
-            } else {
-                first.to_string()
-            }
-        };
-        let header_bg: Hsla = gpui::rgba(if is_dark { 0x1E2636_CC } else { 0xF8FAFC_D9 }).into();
-        let header_rim: Hsla = gpui::rgba(if is_dark { 0xFFFFFF_1A } else { 0x0F172A_12 }).into();
-
-        body = body.child(
-            h_flex()
-                .w_full()
-                .min_h(px(48.))
-                .px(px(10.))
-                .py(px(6.))
-                .gap(px(6.))
-                .rounded(px(14.))
-                .bg(header_bg)
-                .border_1()
-                .border_color(header_rim)
-                .items_center()
-                .justify_between()
-                .child(
-                    h_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .gap(px(6.))
-                        .items_center()
-                        .child(
-                            div()
-                                .size(px(24.))
-                                .rounded(px(8.))
-                                .bg(gpui::rgba(if is_dark { 0x06B6D4_2E } else { 0x06B6D4_1C }))
-                                .border_1()
-                                .border_color(gpui::rgba(0x06B6D4_40))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .flex_shrink_0()
-                                .child(Icon::new(Material("auto_awesome")).size(px(13.)).text_color(gpui::rgb(0x0891B2))),
-                        )
-                        .child(
-                            v_flex()
-                                .flex_1()
-                                .min_w_0()
-                                .gap(px(2.))
-                                .child(
-                                    div()
-                                        .text_size(px(13.))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(if is_dark { tokens.text.primary } else { gpui::rgb(GlassTheme::TEXT_PRIMARY_LIGHT).into() })
-                                        .truncate()
-                                        .child("GearAI Writer"),
-                                )
-                                .child(
-                                    h_flex()
-                                        .gap(px(4.))
-                                        .items_center()
-                                        .child(
-                                            div()
-                                                .id("writer-header-org-chip")
-                                                .px(px(6.))
-                                                .py(px(1.))
-                                                .rounded_full()
-                                                .cursor_pointer()
-                                                .bg(gpui::rgba(if is_dark { 0xFFFFFF_12 } else { 0x0F172A_0A }))
-                                                .text_size(px(9.5))
-                                                .text_color(tokens.text.secondary)
-                                                .hover(|s| s.opacity(0.84))
-                                                .on_click(cx.listener(|this, _, _, cx| {
-                                                    if let Some(ai) = this.ai.as_mut() {
-                                                        ai.writer_menu_open = !ai.writer_menu_open;
-                                                    }
-                                                    cx.notify();
-                                                }))
-                                                .child(SharedString::from(org_short)),
-                                        )
-                                        .child(
-                                            div()
-                                                .id("writer-formatting-mode-toggle")
-                                                .px(px(6.))
-                                                .py(px(1.))
-                                                .rounded_full()
-                                                .cursor_pointer()
-                                                .bg(if is_nd30 { gpui::rgba(0x06B6D4_22) } else { gpui::rgba(0x059669_22) })
-                                                .text_size(px(9.5))
-                                                .font_weight(FontWeight::SEMIBOLD)
-                                                .text_color(if is_nd30 { gpui::rgb(0x0891B2) } else { gpui::rgb(0x059669) })
-                                                .hover(|s| s.opacity(0.84))
-                                                .on_click(cx.listener(|this, _, _, cx| this.ai_writer_toggle_formatting_mode(cx)))
-                                                .child(SharedString::new_static(mode_label)),
-                                        ),
-                                ),
-                        ),
-                )
-                .child(
-                    h_flex()
-                        .flex_shrink_0()
-                        .gap(px(3.))
-                        .items_center()
-                        .child(
-                            div()
-                                .id("writer-overflow-menu-btn")
-                                .size(px(26.))
-                                .rounded(px(8.))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .cursor_pointer()
-                                .when(ai.writer_menu_open, |d| d.bg(gpui::rgba(0x06B6D4_26)))
-                                .hover(move |s| s.bg(gpui::rgba(if is_dark { 0xFFFFFF_14 } else { 0x0F172A_0D })))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    if let Some(ai) = this.ai.as_mut() {
-                                        ai.writer_menu_open = !ai.writer_menu_open;
-                                    }
-                                    cx.notify();
-                                }))
-                                .child(Icon::new(Material("more_horiz")).size(px(16.)).text_color(tokens.text.secondary)),
-                        )
-                        .child(
-                            div()
-                                .id("writer-header-close-btn")
-                                .size(px(26.))
-                                .rounded(px(8.))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .cursor_pointer()
-                                .hover(move |s| s.bg(gpui::rgba(if is_dark { 0xFFFFFF_14 } else { 0x0F172A_0D })))
-                                .on_click(cx.listener(|this, _, window, cx| this.hide_ai_panel(window, cx)))
-                                .child(Icon::new(Material("close")).size(px(15.)).text_color(tokens.text.secondary)),
-                        ),
-                ),
-        );
-
-        // Compact `⋯` Overflow Drawer (houses Basic/VIP/ProMax, Agency Profile, Admin Templates & API settings)
-        if ai.writer_menu_open {
-            let tpl_specs: [(ibis_doc_service::structured_doc::DocType, Option<&'static str>, &'static str, &'static str); 5] = [
-                (ibis_doc_service::structured_doc::DocType::Proposal, None, "description", "Tờ trình"),
-                (ibis_doc_service::structured_doc::DocType::OfficialDispatch, None, "description", "Công văn"),
-                (ibis_doc_service::structured_doc::DocType::Decision, None, "notes", "Quyết định"),
-                (ibis_doc_service::structured_doc::DocType::PersonalApplication, Some("Đơn xin nghỉ phép"), "bookmark", "Đơn nghỉ phép"),
-                (ibis_doc_service::structured_doc::DocType::Invitation, None, "checklist", "Giấy mời"),
-            ];
-            let mut tpl_row = h_flex().w_full().flex_wrap().gap(px(5.));
-            for (dt, topic_opt, ic, lbl) in tpl_specs {
-                tpl_row = tpl_row.child(glass_action_chip(
-                    SharedString::from(format!("writer-tpl-{}", dt.as_str())),
-                    ic,
-                    lbl,
-                    is_dark,
-                    cx.listener(move |this, _, window, cx| {
-                        if let Some(ai) = this.ai.as_mut() {
-                            ai.writer_menu_open = false;
-                        }
-                        this.ai_writer_create_template(dt, topic_opt, window, cx);
-                    }),
-                ));
-            }
-            tpl_row = tpl_row
-                .child(glass_action_chip(
-                    SharedString::new_static("writer-nd30-review"),
-                    "checklist",
-                    "Rà soát NĐ30",
-                    is_dark,
-                    cx.listener(|this, _, window, cx| {
-                        if let Some(ai) = this.ai.as_mut() {
-                            ai.writer_menu_open = false;
-                        }
-                        this.ai_run_local_legal_review(window, cx);
-                    }),
-                ))
-                .child(glass_action_chip(
-                    SharedString::new_static("writer-nd30-autofix"),
-                    "auto_fix_high",
-                    "Chuẩn hóa NĐ30",
-                    is_dark,
-                    cx.listener(|this, _, window, cx| {
-                        if let Some(ai) = this.ai.as_mut() {
-                            ai.writer_menu_open = false;
-                        }
-                        this.ai_run_local_legal_autofix(usize::MAX, window, cx);
-                    }),
-                ));
-
-            let active_tier = GearAiRouter::global().writer().config().adaptive_tier;
-            body = body.child(
-                v_flex()
-                    .w_full()
-                    .gap(px(8.))
-                    .p(px(10.))
-                    .rounded(px(14.))
-                    .bg(header_bg)
-                    .border_1()
-                    .border_color(header_rim)
-                    .child(tier_segmented_pill(tier, ai.preferred_mode.as_deref(), &tokens, cx))
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .items_center()
-                            .gap(px(6.))
-                            .child(
-                                div()
-                                    .text_size(px(10.5))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(tokens.text.secondary)
-                                    .whitespace_nowrap()
-                                    .child("Cơ quan:"),
-                            )
-                            .child(div().flex_1().min_w_0().child(Input::new(&ai.writer_org_input).small())),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(10.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(tokens.text.tertiary)
-                            .child("Mẫu hành chính & NĐ30"),
-                    )
-                    .child(tpl_row)
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .flex_wrap()
-                            .items_center()
-                            .justify_between()
-                            .gap(px(5.))
-                            .pt(px(4.))
-                            .border_t_1()
-                            .border_color(header_rim)
-                            .child(
-                                h_flex()
-                                    .gap(px(5.))
-                                    .child(glass_action_chip(
-                                        SharedString::new_static("writer-menu-privacy"),
-                                        "security",
-                                        ai.privacy_mode.short_badge_vi(),
-                                        is_dark,
-                                        cx.listener(|this, _, _, cx| this.ai_cycle_privacy_mode(cx)),
-                                    ))
-                                    .child(glass_action_chip(
-                                        SharedString::new_static("writer-menu-tier"),
-                                        "tune",
-                                        active_tier.label_vi(),
-                                        is_dark,
-                                        cx.listener(|this, _, _, cx| this.ai_cycle_adaptive_tier(cx)),
-                                    )),
-                            )
-                            .child(glass_action_chip(
-                                SharedString::new_static("writer-menu-api-signout"),
-                                "lock",
-                                "Cấu hình API",
-                                is_dark,
-                                cx.listener(|this, _, _, cx| this.ai_sign_out(cx)),
-                            )),
-                    ),
-            );
-        }
-
+        // Top of GearAI Writer chat is 100% clean conversation space (removed top chip bar & overflow drawer);
+        // admin templates, NĐ30 actions, privacy & API controls live right at the bottom composer.
         if let Some(pending) = ai.writer_pending_replace.clone() {
             body = body.child(
                 v_flex()
@@ -6374,43 +6248,102 @@ fn chat_body(ai: &AiPanel, kind: Kind, tier: &str, _plan: Option<&str>, _server_
             );
         }
     } else {
-        body = body.child(tier_segmented_pill(tier, ai.preferred_mode.as_deref(), &tokens, cx));
+        // Unified clean conversation space across Excel & PowerPoint too
+        // (Model/Tier, Privacy, and Quick Actions now live in the sleek bottom composer).
     }
 
-    if ai.messages.is_empty() && kind == Kind::Document {
-        // Minimal ChatGPT-style empty state for GearAI Writer (disappears as soon as chat begins)
-        let suggestions: [(&'static str, &'static str, &'static str); 4] = [
-            ("writer-sug-proposal", "Soạn tờ trình", "Soạn tờ trình về tổ chức lấy ý kiến Nhân dân đối với phương án xây dựng công trình tại xã Giao Thủy."),
-            ("writer-sug-dispatch", "Soạn công văn", "Soạn công văn góp ý dự thảo kế hoạch phát triển kinh tế - xã hội năm 2026."),
-            ("writer-sug-nd30", "Chuẩn hóa NĐ30", "Chuẩn hóa thể thức Nghị định 30/2020/NĐ-CP cho văn bản đang mở, giữ nguyên toàn bộ nội dung."),
-            ("writer-sug-review", "Rà soát pháp lý", "Rà soát căn cứ pháp lý, hiệu lực văn bản và thể thức cho tài liệu đang mở."),
-        ];
-        let mut chip_wrap = h_flex().w_full().flex_wrap().justify_center().gap(px(6.));
-        for (cid, clabel, cprompt) in suggestions {
-            chip_wrap = chip_wrap.child(
-                div()
+    if ai.messages.is_empty() {
+        // Unified 1-directional vertical empty state across ALL 4 apps (Word, Excel, PowerPoint, PDF).
+        // Clean, balanced single-column list that disappears immediately when chat starts.
+        let (empty_headline, suggestions): (&'static str, [(&'static str, &'static str, &'static str, &'static str); 4]) = match kind {
+            Kind::Document => (
+                "Bạn cần soạn hay sửa gì trong văn bản này?",
+                [
+                    ("sug-doc-proposal", "description", "Soạn tờ trình", "Soạn tờ trình về tổ chức lấy ý kiến Nhân dân đối với phương án xây dựng công trình tại xã Giao Thủy."),
+                    ("sug-doc-dispatch", "description", "Soạn công văn", "Soạn công văn góp ý dự thảo kế hoạch phát triển kinh tế - xã hội năm 2026."),
+                    ("sug-doc-nd30", "auto_fix_high", "Chuẩn hóa NĐ30", "Chuẩn hóa thể thức Nghị định 30/2020/NĐ-CP cho văn bản đang mở, giữ nguyên toàn bộ nội dung."),
+                    ("sug-doc-review", "checklist", "Rà soát pháp lý", "Rà soát căn cứ pháp lý, hiệu lực văn bản và thể thức cho tài liệu đang mở."),
+                ],
+            ),
+            Kind::Workbook => (
+                "Bạn muốn phân tích hay xử lý gì trong bảng tính?",
+                [
+                    ("sug-xls-analyze", "analytics", "Phân tích dữ liệu & số liệu chính", "Phân tích bảng tính đang mở, tóm tắt các chỉ tiêu chính và điểm bất thường nếu có."),
+                    ("sug-xls-dedup", "checklist", "Tìm dòng trùng lặp", "Kiểm tra và liệt kê các dòng dữ liệu trùng lặp trong sheet đang mở."),
+                    ("sug-xls-formula", "auto_fix_high", "Kiểm tra & sửa lỗi công thức", "Rà soát toàn bộ công thức trong bảng tính đang mở và phát hiện các ô lỗi."),
+                    ("sug-xls-summary", "description", "Tổng hợp báo cáo nhanh", "Tổng hợp số liệu theo nhóm và đề xuất bảng tóm tắt cho sheet đang mở."),
+                ],
+            ),
+            Kind::Presentation => (
+                "Bạn cần hỗ trợ gì cho bài thuyết trình này?",
+                [
+                    ("sug-ppt-outline", "description", "Tạo dàn ý bài thuyết trình", "Lập dàn ý chi tiết các slide mạch lạc, chuyên nghiệp cho bài thuyết trình này."),
+                    ("sug-ppt-improve", "auto_fix_high", "Cải thiện nội dung slide hiện tại", "Viết lại nội dung slide đang mở cho súc tích, rõ ý và dễ trình bày hơn."),
+                    ("sug-ppt-layout", "tune", "Chuẩn hóa bố cục & trình bày", "Rà soát bố cục, mật độ chữ và đề xuất cách trình bày trực quan hơn cho các slide."),
+                    ("sug-ppt-summary", "checklist", "Tóm tắt toàn bộ bài thuyết trình", "Tóm tắt các luận điểm chính của toàn bộ bài thuyết trình đang mở."),
+                ],
+            ),
+            Kind::Pdf => (
+                "Bạn cần đọc hiểu hay trích xuất gì từ PDF này?",
+                [
+                    ("sug-pdf-summary", "description", "Tóm tắt nội dung tài liệu PDF", "Tóm tắt đầy đủ các nội dung chính, số liệu và kết luận của tài liệu PDF đang mở kèm số trang."),
+                    ("sug-pdf-region", "analytics", "Phân tích theo địa bàn / đơn vị", "Tìm và tổng hợp toàn bộ nội dung, nhiệm vụ, số liệu liên quan đến địa bàn đang chọn kèm trích dẫn trang."),
+                    ("sug-pdf-table", "checklist", "Trích xuất bảng biểu & số liệu", "Trích xuất các bảng số liệu, kinh phí và chỉ tiêu quan trọng trong tài liệu PDF này."),
+                    ("sug-pdf-tasks", "auto_fix_high", "Lọc nhiệm vụ & thời hạn thực hiện", "Liệt kê các nhiệm vụ được giao, đơn vị thực hiện và mốc thời hạn trong văn bản PDF này."),
+                ],
+            ),
+        };
+
+        let row_bg: Hsla = gpui::rgba(if is_dark { 0x1E2636_CC } else { 0xFFFFFF_D9 }).into();
+        let row_hover: Hsla = gpui::rgba(if is_dark { 0x06B6D4_26 } else { 0xE0F2FE_EB }).into();
+        let row_rim: Hsla = gpui::rgba(if is_dark { 0xFFFFFF_16 } else { 0x0F172A_12 }).into();
+
+        let mut list_col = v_flex().w_full().gap(px(6.));
+        for (cid, icon_name, clabel, cprompt) in suggestions {
+            list_col = list_col.child(
+                h_flex()
                     .id(SharedString::new_static(cid))
-                    .px(px(11.))
-                    .py(px(6.))
-                    .rounded_full()
-                    .bg(gpui::rgba(if is_dark { 0x1E2636_CC } else { 0xFFFFFF_CC }))
+                    .w_full()
+                    .px(px(12.))
+                    .py(px(9.))
+                    .gap(px(9.))
+                    .rounded(px(12.))
+                    .bg(row_bg)
                     .border_1()
-                    .border_color(gpui::rgba(if is_dark { 0xFFFFFF_1A } else { 0x0F172A_14 }))
-                    .text_size(px(12.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(if is_dark { tokens.text.primary } else { gpui::rgb(GlassTheme::TEXT_PRIMARY_LIGHT).into() })
+                    .border_color(row_rim)
+                    .items_center()
                     .when(!busy, |d| {
                         d.cursor_pointer()
-                            .hover(move |s| s.bg(gpui::rgba(if is_dark { 0x06B6D4_28 } else { 0xE0F2FE_E6 })))
+                            .hover(move |s| s.bg(row_hover))
+                            .active(|s| s.opacity(0.86))
                             .on_click(cx.listener(move |this, _, window, cx| {
-                                if cid == "writer-sug-review" {
+                                if cid == "sug-doc-review" {
                                     this.ai_run_local_legal_review(window, cx);
                                 } else {
                                     this.ai_send(AiAction::Ask, cprompt.to_string(), window, cx);
                                 }
                             }))
                     })
-                    .child(SharedString::new_static(clabel)),
+                    .child(
+                        Icon::new(Material(icon_name))
+                            .size(px(15.))
+                            .text_color(gpui::rgb(if is_dark { 0x38BDF8 } else { 0x0284C7 })),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(px(12.5))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(if is_dark { tokens.text.primary } else { gpui::rgb(GlassTheme::TEXT_PRIMARY_LIGHT).into() })
+                            .truncate()
+                            .child(SharedString::new_static(clabel)),
+                    )
+                    .child(
+                        Icon::new(Material("chevron_right"))
+                            .size(px(14.))
+                            .text_color(tokens.text.tertiary),
+                    ),
             );
         }
 
@@ -6419,207 +6352,25 @@ fn chat_body(ai: &AiPanel, kind: Kind, tier: &str, _plan: Option<&str>, _server_
                 .w_full()
                 .items_center()
                 .pt(px(28.))
-                .pb(px(14.))
-                .gap(px(12.))
+                .pb(px(12.))
+                .px(px(2.))
+                .gap(px(14.))
                 .child(
                     div()
-                        .text_size(px(15.))
+                        .w_full()
+                        .text_size(px(14.5))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(if is_dark { tokens.text.primary } else { gpui::rgb(GlassTheme::TEXT_PRIMARY_LIGHT).into() })
-                        .child("Tôi có thể giúp gì cho văn bản hôm nay?"),
+                        .child(SharedString::new_static(empty_headline)),
                 )
-                .child(chip_wrap),
+                .child(list_col),
         );
-    } else if ai.messages.is_empty() {
-        // Apple Liquid Glass 3D Welcome Logo + 2x2 Quick Action Glass Grid
-        let orb_gradient = GlassTheme::primary_cyan_gradient();
-        let orb_shadow = vec![
-            gpui::BoxShadow {
-                color: gpui::rgba(0x007AFF_47).into(),
-                offset: point(px(0.), px(8.)),
-                blur_radius: px(20.),
-                spread_radius: px(0.),
-                inset: false,
-            },
-            gpui::BoxShadow {
-                color: gpui::rgba(0xFFFFFF_80).into(),
-                offset: point(px(0.), px(1.5)),
-                blur_radius: px(2.),
-                spread_radius: px(0.),
-                inset: true,
-            },
-        ];
-
-        body = body
-            .child(
-                v_flex()
-                    .w_full()
-                    .items_center()
-                    .pt(px(18.))
-                    .pb(px(10.))
-                    .gap(px(10.))
-                    .child(
-                        div()
-                            .size(px(54.))
-                            .rounded(px(18.))
-                            .bg(orb_gradient)
-                            .border_1()
-                            .border_color(gpui::rgba(0xFFFFFF_8C))
-                            .shadow(orb_shadow)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(Icon::new(Material("auto_awesome")).size(px(26.)).text_color(gpui::white())),
-                    )
-                    .child(
-                        v_flex()
-                            .items_center()
-                            .gap(px(3.))
-                            .child(
-                                div()
-                                    .text_size(px(15.5))
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(if is_dark { tokens.text.primary } else { gpui::rgb(GlassTheme::TEXT_PRIMARY_LIGHT).into() })
-                                    .child(SharedString::new_static(welcome_title)),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(if is_dark { tokens.text.secondary } else { gpui::rgb(GlassTheme::TEXT_SECONDARY_LIGHT).into() })
-                                    .child(SharedString::new_static(welcome_subtitle)),
-                            ),
-                    ),
-            )
-            .child(
-                v_flex()
-                    .w_full()
-                    .gap(px(8.))
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .gap(px(8.))
-                            .child(div().flex_1().min_w_0().child(quick_action_card(
-                                AiAction::Summarize,
-                                kind,
-                                gpui::rgba(0x007AFF_1F).into(),
-                                gpui::rgb(GlassTheme::PRIMARY).into(),
-                                busy,
-                                cx,
-                            )))
-                            .child(div().flex_1().min_w_0().child(quick_action_card(
-                                AiAction::KeyPoints,
-                                kind,
-                                gpui::rgba(0x7655FF_1F).into(),
-                                gpui::rgb(GlassTheme::ACCENT).into(),
-                                busy,
-                                cx,
-                            ))),
-                    )
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .gap(px(8.))
-                            .child(div().flex_1().min_w_0().child(quick_action_card(
-                                AiAction::Rewrite,
-                                kind,
-                                gpui::rgba(0x059669_1F).into(),
-                                gpui::rgb(0x059669).into(),
-                                busy,
-                                cx,
-                            )))
-                            .child(div().flex_1().min_w_0().child(quick_action_card(
-                                AiAction::ExpandWithSources,
-                                kind,
-                                gpui::rgba(0xEA580C_1F).into(),
-                                gpui::rgb(0xEA580C).into(),
-                                busy,
-                                cx,
-                            ))),
-                    )
-                    .when(kind == Kind::Document, |d| {
-                        let card_bg: Hsla = gpui::rgba(if is_dark { 0x222B3D_A6 } else { 0xFFFFFF_8C }).into();
-                        let card_hover: Hsla = gpui::rgba(if is_dark { 0x2F384B_DB } else { 0xFFFFFF_CF }).into();
-                        let card_rim: Hsla = gpui::rgba(if is_dark { GlassTheme::CARD_BORDER_DARK } else { 0xFFFFFF_9E }).into();
-                        d.child(
-                            h_flex()
-                                .id("ai-quick-legal-review")
-                                .w_full()
-                                .px(px(12.))
-                                .py(px(9.))
-                                .gap(px(9.))
-                                .rounded(px(14.))
-                                .bg(card_bg)
-                                .border_1()
-                                .border_color(card_rim)
-                                .shadow(GlassTheme::card_shadow(is_dark))
-                                .items_center()
-                                .when(!busy, |el| {
-                                    el.cursor_pointer()
-                                        .hover(move |s| s.bg(card_hover))
-                                        .active(|s| s.opacity(0.86))
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.ai_run_local_legal_review(window, cx);
-                                        }))
-                                })
-                                .child(
-                                    div()
-                                        .size(px(28.))
-                                        .rounded(px(9.))
-                                        .bg(gpui::rgba(0x0D9488_1F))
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .child(Icon::new(Material("fact_check")).size(px(16.)).text_color(gpui::rgb(0x0D9488))),
-                                )
-                                .child(
-                                    v_flex()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .gap(px(1.))
-                                        .child(
-                                            div()
-                                                .text_size(px(12.))
-                                                .font_weight(FontWeight::SEMIBOLD)
-                                                .text_color(if is_dark { tokens.text.primary } else { gpui::rgb(GlassTheme::TEXT_PRIMARY_LIGHT).into() })
-                                                .child("Rà soát pháp lý & Thể thức"),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_size(px(10.5))
-                                                .text_color(if is_dark { tokens.text.secondary } else { gpui::rgb(GlassTheme::TEXT_SECONDARY_LIGHT).into() })
-                                                .child("Kiểm tra Nghị định 30 & hiệu lực căn cứ cục bộ"),
-                                        ),
-                                )
-                                .child(Icon::new(Material("chevron_right")).size(px(15.)).text_color(tokens.text.tertiary)),
-                        )
-                    }),
-            );
     }
 
     for (index, message) in ai.messages.iter().enumerate() {
         let reduce_motion = GearTheme::effective_reduce_motion(cx.reduce_motion());
         let anim_key = SharedString::from(format!("ai-msg-enter-{}-{index}", ai.active_document_id));
         if message.from_user {
-            let is_writer = kind == Kind::Document;
-            let user_bubble_bg: Hsla = if is_writer {
-                gpui::rgba(if is_dark { 0x0369A1_48 } else { 0xE0F2FE_E6 }).into()
-            } else {
-                gpui::rgb(GlassTheme::PRIMARY).into()
-            };
-            let user_bubble_rim: Hsla = if is_writer {
-                gpui::rgba(if is_dark { 0x38BDF8_44 } else { 0x06B6D4_40 }).into()
-            } else {
-                gpui::rgba(0xFFFFFF_55).into()
-            };
-            let user_bubble_fg: Hsla = if is_writer {
-                if is_dark {
-                    tokens.text.primary
-                } else {
-                    gpui::rgb(GlassTheme::TEXT_PRIMARY_LIGHT).into()
-                }
-            } else {
-                gpui::white().into()
-            };
             let user_row = v_flex()
                 .id(SharedString::from(format!("ai-user-msg-{index}")))
                 .w_full()
@@ -6628,31 +6379,28 @@ fn chat_body(ai: &AiPanel, kind: Kind, tier: &str, _plan: Option<&str>, _server_
                 .gap(px(4.))
                 .child(
                     div()
-                        .max_w(relative(0.85))
-                        .px(px(13.))
-                        .py(px(10.))
+                        .max_w(relative(0.84))
+                        .px(px(14.))
+                        .py(px(9.5))
                         .rounded_tl(px(18.))
                         .rounded_tr(px(18.))
                         .rounded_bl(px(18.))
-                        .rounded_br(px(6.))
-                        .when(is_writer, |d| d.bg(user_bubble_bg))
-                        .when(!is_writer, |d| d.bg(GlassTheme::primary_cyan_gradient()))
+                        .rounded_br(px(5.))
+                        .bg(GlassTheme::primary_cyan_gradient())
                         .border_1()
-                        .border_color(user_bubble_rim)
-                        .text_color(user_bubble_fg)
+                        .border_color(gpui::rgba(0xFFFFFF_40))
+                        .shadow(vec![gpui::BoxShadow {
+                            color: gpui::rgba(0x007AFF_26).into(),
+                            offset: point(px(0.), px(3.)),
+                            blur_radius: px(10.),
+                            spread_radius: px(0.),
+                            inset: false,
+                        }])
+                        .text_color(gpui::white())
                         .text_size(px(13.5))
                         .line_height(px(19.5))
                         .child(SharedString::from(message.text.clone())),
-                )
-                .when_some(message.note.clone().filter(|n| !n.is_empty()), |d, note| {
-                    d.child(
-                        div()
-                            .px(px(4.))
-                            .text_size(px(10.))
-                            .text_color(if is_dark { tokens.text.tertiary } else { gpui::rgb(GlassTheme::TEXT_SECONDARY_LIGHT).into() })
-                            .child(SharedString::from(note)),
-                    )
-                });
+                );
             if reduce_motion {
                 body = body.child(user_row);
             } else {
@@ -6673,21 +6421,30 @@ fn chat_body(ai: &AiPanel, kind: Kind, tier: &str, _plan: Option<&str>, _server_
             clean_visible
         };
 
-        // Single-layer refined ChatGPT/iMessage Liquid Glass AI Response Bubble (left-aligned, max 92% width)
-        let ai_bubble_bg: Hsla = gpui::rgba(if is_dark { 0x1E2636_D6 } else { 0xFFFFFF_D9 }).into();
-        let ai_bubble_rim: Hsla = gpui::rgba(if is_dark { 0xFFFFFF_1C } else { 0x0F172A_12 }).into();
+        // Sleek Apple iMessage / ChatGPT Pro Liquid Glass AI Response Bubble (left-aligned, max 92% width)
+        let ai_bubble_bg: Hsla = gpui::rgba(if is_dark { 0x1E2636_E0 } else { 0xFFFFFF_E8 }).into();
+        let ai_bubble_rim: Hsla = gpui::rgba(if is_dark { 0xFFFFFF_1A } else { 0x0F172A_10 }).into();
+        let ai_bubble_shadow = vec![gpui::BoxShadow {
+            color: gpui::rgba(if is_dark { 0x000000_33 } else { 0x0F172A_0C }).into(),
+            offset: point(px(0.), px(3.)),
+            blur_radius: px(14.),
+            spread_radius: px(0.),
+            inset: false,
+        }];
         let mut reply_card = v_flex()
             .id(SharedString::from(format!("ai-reply-msg-{index}")))
             .max_w(relative(if kind == Kind::Document { 0.92 } else { 1.0 }))
-            .w_full()
+            .when(is_thinking && kind == Kind::Document, |d| d.w_auto())
+            .when(!(is_thinking && kind == Kind::Document), |d| d.w_full())
             .min_w_0()
-            .px(px(13.))
+            .px(px(14.))
             .py(px(11.))
             .gap(px(8.))
-            .rounded_tl(px(6.))
+            .rounded_tl(px(5.))
             .rounded_tr(px(18.))
             .rounded_bl(px(18.))
             .rounded_br(px(18.))
+            .shadow(ai_bubble_shadow)
             .when(message.error, |d| {
                 d.bg(hsla(0.0, 0.85, 0.55, 0.10))
                     .border_1()
@@ -6699,22 +6456,6 @@ fn chat_body(ai: &AiPanel, kind: Kind, tier: &str, _plan: Option<&str>, _server_
                     .border_color(ai_bubble_rim)
             });
 
-        // Typing dots indicator (`•••`) while waiting for first visible token (transitions smoothly into response)
-        if is_thinking {
-            let dot_color = gpui::rgb(if kind == Kind::Document { 0x0891B2 } else { GlassTheme::ACCENT });
-            reply_card = reply_card.child(
-                h_flex()
-                    .gap(px(5.))
-                    .py(px(4.))
-                    .items_center()
-                    .child(div().size(px(6.)).rounded_full().bg(dot_color).opacity(0.45))
-                    .child(div().size(px(6.)).rounded_full().bg(dot_color).opacity(0.72))
-                    .child(div().size(px(6.)).rounded_full().bg(dot_color).opacity(0.95)),
-            );
-        }
-
-        // Independent 5-Stage Progress Card for GearAI Writer (real runtime events, zero fabricated steps,
-        // updates in place without layout jump, collapsible step checklist!)
         let is_active_reply = message.streaming && index + 1 == ai.messages.len();
         let has_process_panel = is_active_reply
             || is_thinking
@@ -6722,186 +6463,99 @@ fn chat_body(ai: &AiPanel, kind: Kind, tier: &str, _plan: Option<&str>, _server_
             || !message.warnings.is_empty()
             || (!message.streaming && message.total_duration_ms > 0);
 
-        if kind == Kind::Document && has_process_panel {
-            let tool_names: Vec<&str> = message.executed_actions.iter().map(|a| a.tool.as_str()).collect();
-            let is_cancelled = message.status_badge.as_deref() == Some("Đã dừng");
-            let has_warn_or_inc = !message.warnings.is_empty()
-                || matches!(
-                    message.status_badge.as_deref(),
-                    Some("Cần bổ sung" | "Chưa hoàn tất" | "Có cảnh báo")
-                );
-            let phase_hint = if is_active_reply {
-                ai.live_reasoning_summary
-                    .as_deref()
-                    .or_else(|| ai.agent_phase.as_ref().map(|_| "kiểm định"))
-            } else {
-                None
-            };
-            let snap = gear_ai_ui::WriterProgressSnapshot::from_runtime(
-                is_active_reply || message.streaming,
-                message.error,
-                is_cancelled,
-                !display_text.is_empty(),
-                &tool_names,
-                message.edit_preview.is_some(),
-                has_warn_or_inc,
-                phase_hint,
-            );
-            let expanded = is_active_reply || message.process_expanded;
-            let chevron_icon = if expanded { "expand_more" } else { "chevron_right" };
-            let bar_fill = (snap.progress_ratio as f32 / 100.0).clamp(0.05, 1.0);
-            let bar_color = if message.error {
-                gpui::rgb(0xDC2626)
-            } else if is_cancelled || has_warn_or_inc {
-                gpui::rgb(0xD97706)
-            } else if snap.completed_count == 5 {
-                gpui::rgb(0x16A34A)
-            } else {
-                gpui::rgb(0x0891B2)
-            };
-
-            let mut progress_card = v_flex()
-                .w_full()
-                .rounded(px(12.))
-                .bg(gpui::rgba(if is_dark { 0xFFFFFF_0A } else { 0x0F172A_06 }))
-                .border_1()
-                .border_color(gpui::rgba(if is_dark { 0xFFFFFF_16 } else { 0x0F172A_10 }))
-                .child(
+        if kind == Kind::Document {
+            // Minimal, pro iMessage/ChatGPT experience for Writer:
+            // - While working/thinking: ONLY 3 smooth bouncing wave dots (`• • •`) — zero bloated 5-step box!
+            // - After completion: clean chat reply only; optional subtle warnings/details stay collapsed!
+            if is_thinking || is_active_reply {
+                let dot_color = gpui::rgb(if is_dark { 0x38BDF8 } else { 0x0284C7 });
+                let make_dot = |dot_i: usize, phase: f32| -> AnyElement {
+                    let base = div().size(px(6.5)).rounded_full().bg(dot_color);
+                    if reduce_motion {
+                        base.opacity(0.45 + 0.25 * dot_i as f32).into_any_element()
+                    } else {
+                        base.with_animation(
+                            SharedString::from(format!("ai-wave-dot-{index}-{dot_i}")),
+                            Animation::new(std::time::Duration::from_millis(900)).repeat(),
+                            move |el, t| {
+                                let angle = (t + phase) * std::f32::consts::TAU;
+                                let wave = ((angle.sin() + 1.0) * 0.5).powi(2);
+                                el.opacity(0.32 + 0.68 * wave)
+                                    .mb(px(wave * 5.0))
+                                    .mt(px((1.0 - wave) * 5.0))
+                            },
+                        )
+                        .into_any_element()
+                    }
+                };
+                reply_card = reply_card.child(
                     h_flex()
-                        .id(SharedString::from(format!("ai-proc-toggle-{index}")))
-                        .w_full()
-                        .px(px(10.))
-                        .py(px(7.))
-                        .gap(px(6.))
+                        .h(px(18.))
+                        .gap(px(5.))
+                        .px(px(2.))
                         .items_center()
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(gpui::rgba(if is_dark { 0xFFFFFF_0E } else { 0x0F172A_0A })))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if let Some(ai) = this.ai.as_mut()
-                                && let Some(msg) = ai.messages.get_mut(index)
-                            {
-                                msg.process_expanded = !msg.process_expanded;
-                            }
-                            cx.notify();
-                        }))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .text_size(px(11.5))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(if is_dark { tokens.text.primary } else { gpui::rgb(GlassTheme::TEXT_PRIMARY_LIGHT).into() })
-                                .truncate()
-                                .child(SharedString::from(snap.headline.clone())),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(10.5))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(tokens.text.secondary)
-                                .child(SharedString::from(format!("{}/{}", snap.completed_count, snap.total_stages))),
-                        )
-                        .child(Icon::new(Material(chevron_icon)).size(px(14.)).text_color(tokens.text.tertiary)),
-                )
-                .child(
-                    // In-place smooth progress bar (fixed height 4px, zero layout jump)
-                    div()
-                        .w_full()
-                        .px(px(10.))
-                        .pb(px(7.))
-                        .child(
-                            div()
-                                .w_full()
-                                .h(px(4.))
-                                .rounded_full()
-                                .bg(gpui::rgba(if is_dark { 0xFFFFFF_16 } else { 0x0F172A_12 }))
-                                .overflow_hidden()
-                                .child(div().h_full().w(relative(bar_fill)).rounded_full().bg(bar_color)),
-                        ),
+                        .child(make_dot(0, 0.0))
+                        .child(make_dot(1, 0.22))
+                        .child(make_dot(2, 0.44)),
                 );
-
-            if expanded {
-                let mut stage_list = v_flex()
+            } else if !message.warnings.is_empty() {
+                // Only show a compact, single-line collapsible toggle if there are actual warnings/missing slots
+                let expanded = message.process_expanded;
+                let warn_count = message.warnings.len();
+                let mut warn_box = v_flex()
                     .w_full()
-                    .px(px(10.))
-                    .pb(px(8.))
-                    .pt(px(5.))
-                    .gap(px(4.))
-                    .border_t_1()
-                    .border_color(gpui::rgba(if is_dark { 0xFFFFFF_12 } else { 0x0F172A_0D }));
-                for st in &snap.stages {
-                    let (mark, mark_fg, text_fg) = match st.state {
-                        gear_ai_ui::WriterStageState::Done => (
-                            "✓",
-                            gpui::rgb(0x16A34A),
-                            if is_dark { tokens.text.primary } else { gpui::rgb(GlassTheme::TEXT_PRIMARY_LIGHT).into() },
-                        ),
-                        gear_ai_ui::WriterStageState::Running => (
-                            "•",
-                            gpui::rgb(0x0891B2),
-                            if is_dark { tokens.text.primary } else { gpui::rgb(GlassTheme::TEXT_PRIMARY_LIGHT).into() },
-                        ),
-                        gear_ai_ui::WriterStageState::Failed => (
-                            "×",
-                            gpui::rgb(0xDC2626),
-                            gpui::rgb(0xDC2626).into(),
-                        ),
-                        gear_ai_ui::WriterStageState::Cancelled => (
-                            "■",
-                            gpui::rgb(0xD97706),
-                            gpui::rgb(0xB45309).into(),
-                        ),
-                        gear_ai_ui::WriterStageState::Pending => (
-                            "○",
-                            gpui::rgb(0x94A3B8),
-                            tokens.text.tertiary,
-                        ),
-                    };
-                    stage_list = stage_list.child(
+                    .rounded(px(10.))
+                    .bg(gpui::rgba(if is_dark { 0xF59E0B_14 } else { 0xFEF3C7_88 }))
+                    .border_1()
+                    .border_color(gpui::rgba(0xF59E0B_38))
+                    .child(
                         h_flex()
+                            .id(SharedString::from(format!("ai-proc-toggle-{index}")))
                             .w_full()
-                            .gap(px(6.))
+                            .px(px(9.))
+                            .py(px(5.))
+                            .gap(px(5.))
                             .items_center()
-                            .child(
-                                div()
-                                    .w(px(12.))
-                                    .text_size(px(11.))
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(mark_fg)
-                                    .child(SharedString::new_static(mark)),
-                            )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .text_size(px(11.))
-                                    .text_color(text_fg)
-                                    .child(SharedString::new_static(st.label)),
-                            ),
-                    );
-                }
-                for warn in &message.warnings {
-                    stage_list = stage_list.child(
-                        h_flex()
-                            .w_full()
-                            .pt(px(2.))
-                            .items_start()
-                            .gap(px(6.))
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if let Some(ai) = this.ai.as_mut()
+                                    && let Some(msg) = ai.messages.get_mut(index)
+                                {
+                                    msg.process_expanded = !msg.process_expanded;
+                                }
+                                cx.notify();
+                            }))
                             .child(Icon::new(Material("warning")).size(px(12.)).text_color(gpui::rgb(0xD97706)))
                             .child(
                                 div()
                                     .flex_1()
                                     .min_w_0()
-                                    .text_size(px(10.5))
-                                    .line_height(px(14.))
+                                    .text_size(px(11.))
+                                    .font_weight(FontWeight::MEDIUM)
                                     .text_color(gpui::rgb(0xB45309))
-                                    .child(SharedString::from(warn.clone())),
+                                    .child(SharedString::from(format!("Lưu ý cần xem ({warn_count})"))),
+                            )
+                            .child(
+                                Icon::new(Material(if expanded { "expand_more" } else { "chevron_right" }))
+                                    .size(px(14.))
+                                    .text_color(gpui::rgb(0xB45309)),
                             ),
                     );
+                if expanded {
+                    let mut list = v_flex().w_full().px(px(9.)).pb(px(7.)).gap(px(4.));
+                    for warn in &message.warnings {
+                        list = list.child(
+                            div()
+                                .text_size(px(10.5))
+                                .line_height(px(14.5))
+                                .text_color(gpui::rgb(0xB45309))
+                                .child(SharedString::from(format!("• {warn}"))),
+                        );
+                    }
+                    warn_box = warn_box.child(list);
                 }
-                progress_card = progress_card.child(stage_list);
+                reply_card = reply_card.child(warn_box);
             }
-            reply_card = reply_card.child(progress_card);
         } else if has_process_panel {
             let expanded = message.process_expanded;
             let chevron_icon = if expanded { "expand_more" } else { "chevron_right" };
@@ -7713,188 +7367,382 @@ fn composer(ai: &AiPanel, kind: Kind, window: &Window, cx: &mut Context<SlideEdi
             }
             d.child(q_box)
         })
-        .child(
-            // Floating Liquid Glass Input Composer (rounded 22px, real GPU frost + specular rim + focus halo)
+        .when(ai.composer_actions_open, |d| {
+            // Compact floating `+` Actions & Templates tray (opens ONLY on click, auto-closes on selection)
+            let tray_bg: Hsla = gpui::rgba(if is_dark { 0x161D2B_F5 } else { 0xFFFFFF_F5 }).into();
+            let tray_rim: Hsla = gpui::rgba(if is_dark { 0xFFFFFF_1C } else { 0x0F172A_14 }).into();
+
+            let mut action_chips = h_flex().w_full().flex_wrap().gap(px(5.));
+            match kind {
+                Kind::Document => {
+                    let tpl_specs: [(ibis_doc_service::structured_doc::DocType, Option<&'static str>, &'static str, &'static str); 5] = [
+                        (ibis_doc_service::structured_doc::DocType::Proposal, None, "description", "Tờ trình"),
+                        (ibis_doc_service::structured_doc::DocType::OfficialDispatch, None, "description", "Công văn"),
+                        (ibis_doc_service::structured_doc::DocType::Decision, None, "notes", "Quyết định"),
+                        (ibis_doc_service::structured_doc::DocType::PersonalApplication, Some("Đơn xin nghỉ phép"), "bookmark", "Đơn nghỉ phép"),
+                        (ibis_doc_service::structured_doc::DocType::Invitation, None, "checklist", "Giấy mời"),
+                    ];
+                    for (dt, topic_opt, ic, lbl) in tpl_specs {
+                        action_chips = action_chips.child(glass_action_chip(
+                            SharedString::from(format!("cmp-tpl-{}", dt.as_str())),
+                            ic,
+                            lbl,
+                            is_dark,
+                            cx.listener(move |this, _, window, cx| {
+                                if let Some(a) = this.ai.as_mut() {
+                                    a.composer_actions_open = false;
+                                }
+                                this.ai_writer_create_template(dt, topic_opt, window, cx);
+                            }),
+                        ));
+                    }
+                    action_chips = action_chips
+                        .child(glass_action_chip(
+                            SharedString::new_static("cmp-nd30-review"),
+                            "checklist",
+                            "Rà soát NĐ30",
+                            is_dark,
+                            cx.listener(|this, _, window, cx| {
+                                if let Some(a) = this.ai.as_mut() {
+                                    a.composer_actions_open = false;
+                                }
+                                this.ai_run_local_legal_review(window, cx);
+                            }),
+                        ))
+                        .child(glass_action_chip(
+                            SharedString::new_static("cmp-nd30-autofix"),
+                            "auto_fix_high",
+                            "Chuẩn hóa NĐ30",
+                            is_dark,
+                            cx.listener(|this, _, window, cx| {
+                                if let Some(a) = this.ai.as_mut() {
+                                    a.composer_actions_open = false;
+                                }
+                                this.ai_run_local_legal_autofix(usize::MAX, window, cx);
+                            }),
+                        ));
+                }
+                Kind::Workbook => {
+                    for (cid, ic, lbl, prompt) in [
+                        ("cmp-xls-analyze", "analytics", "Phân tích bảng tính", "Phân tích bảng tính đang mở và tóm tắt các chỉ tiêu chính."),
+                        ("cmp-xls-dedup", "checklist", "Tìm trùng lặp", "Kiểm tra và liệt kê các dòng dữ liệu trùng lặp trong sheet đang mở."),
+                        ("cmp-xls-formula", "auto_fix_high", "Kiểm tra công thức", "Rà soát toàn bộ công thức và chỉ ra các ô lỗi trong bảng tính."),
+                        ("cmp-xls-summary", "description", "Tổng hợp số liệu", "Tổng hợp số liệu theo nhóm cho sheet đang mở."),
+                    ] {
+                        action_chips = action_chips.child(glass_action_chip(
+                            SharedString::new_static(cid),
+                            ic,
+                            lbl,
+                            is_dark,
+                            cx.listener(move |this, _, window, cx| {
+                                if let Some(a) = this.ai.as_mut() {
+                                    a.composer_actions_open = false;
+                                }
+                                this.ai_send(AiAction::Ask, prompt.to_string(), window, cx);
+                            }),
+                        ));
+                    }
+                }
+                Kind::Presentation => {
+                    for (cid, ic, lbl, prompt) in [
+                        ("cmp-ppt-outline", "description", "Tạo dàn ý slide", "Lập dàn ý chi tiết các slide chuyên nghiệp cho bài thuyết trình này."),
+                        ("cmp-ppt-improve", "auto_fix_high", "Cải thiện slide", "Viết lại nội dung slide đang mở cho súc tích và rõ ý hơn."),
+                        ("cmp-ppt-summary", "checklist", "Tóm tắt bài trình chiếu", "Tóm tắt các ý chính của toàn bộ bài thuyết trình đang mở."),
+                    ] {
+                        action_chips = action_chips.child(glass_action_chip(
+                            SharedString::new_static(cid),
+                            ic,
+                            lbl,
+                            is_dark,
+                            cx.listener(move |this, _, window, cx| {
+                                if let Some(a) = this.ai.as_mut() {
+                                    a.composer_actions_open = false;
+                                }
+                                this.ai_send(AiAction::Ask, prompt.to_string(), window, cx);
+                            }),
+                        ));
+                    }
+                }
+                Kind::Pdf => {
+                    for (cid, ic, lbl, prompt) in [
+                        ("cmp-pdf-sum", "description", "Tóm tắt PDF", "Tóm tắt nội dung chính, số liệu và kết luận của tài liệu PDF kèm trích dẫn trang."),
+                        ("cmp-pdf-region", "analytics", "Phân tích theo địa bàn", "Tổng hợp toàn bộ nội dung, nhiệm vụ và số liệu liên quan đến địa bàn đang chọn kèm số trang."),
+                        ("cmp-pdf-table", "checklist", "Trích xuất bảng biểu", "Trích xuất các bảng số liệu và kinh phí quan trọng trong tài liệu PDF."),
+                    ] {
+                        action_chips = action_chips.child(glass_action_chip(
+                            SharedString::new_static(cid),
+                            ic,
+                            lbl,
+                            is_dark,
+                            cx.listener(move |this, _, window, cx| {
+                                if let Some(a) = this.ai.as_mut() {
+                                    a.composer_actions_open = false;
+                                }
+                                this.ai_send(AiAction::Ask, prompt.to_string(), window, cx);
+                            }),
+                        ));
+                    }
+                }
+            }
+
+            d.child(
+                v_flex()
+                    .w_full()
+                    .rounded(px(16.))
+                    .bg(tray_bg)
+                    .border_1()
+                    .border_color(tray_rim)
+                    .shadow(GlassTheme::card_shadow(is_dark))
+                    .p(px(9.))
+                    .gap(px(7.))
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .flex_wrap()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(5.))
+                            .child(
+                                h_flex()
+                                    .gap(px(5.))
+                                    .child(glass_action_chip(
+                                        SharedString::new_static("cmp-upload-file"),
+                                        "attachment",
+                                        "Đính kèm tệp",
+                                        is_dark,
+                                        cx.listener(|this, _, window, cx| {
+                                            if let Some(a) = this.ai.as_mut() {
+                                                a.composer_actions_open = false;
+                                            }
+                                            this.ai_pick_upload_document(window, cx);
+                                        }),
+                                    ))
+                                    .child(glass_action_chip(
+                                        SharedString::new_static("cmp-attach-sel"),
+                                        "description",
+                                        "Đọc vùng chọn",
+                                        is_dark,
+                                        cx.listener(|this, _, window, cx| {
+                                            if let Some(a) = this.ai.as_mut() {
+                                                a.composer_actions_open = false;
+                                            }
+                                            this.ai_attach_selection(window, cx);
+                                        }),
+                                    )),
+                            )
+                            .child(glass_action_chip(
+                                SharedString::new_static("cmp-api-config"),
+                                "lock",
+                                "Cấu hình API",
+                                is_dark,
+                                cx.listener(|this, _, _, cx| {
+                                    if let Some(a) = this.ai.as_mut() {
+                                        a.composer_actions_open = false;
+                                    }
+                                    this.ai_sign_out(cx);
+                                }),
+                            )),
+                    )
+                    .child(div().w_full().h(px(1.)).bg(tray_rim))
+                    .child(action_chips),
+            )
+        })
+        .when(ai.composer_model_menu_open, |d| {
+            // Compact floating Model & Reasoning Mode picker right above the composer
+            let tray_bg: Hsla = gpui::rgba(if is_dark { 0x161D2B_F5 } else { 0xFFFFFF_F5 }).into();
+            let tray_rim: Hsla = gpui::rgba(if is_dark { 0xFFFFFF_1C } else { 0x0F172A_14 }).into();
+            let active_mode = ai.preferred_mode.as_deref().unwrap_or("basic");
+
+            let mut model_col = v_flex().w_full().gap(px(3.));
+            for (m_key, m_title, m_desc) in [
+                ("basic", "GearAI Basic", "Nhanh, gọn cho tác vụ hằng ngày"),
+                ("vip", "GearAI VIP", "Cân bằng độ sâu & tốc độ"),
+                ("promax", "GearAI ProMax", "Phân tích chuyên sâu & văn bản dài"),
+            ] {
+                let selected = active_mode.eq_ignore_ascii_case(m_key);
+                let mode_str = m_key.to_string();
+                model_col = model_col.child(
+                    h_flex()
+                        .id(SharedString::from(format!("cmp-model-{m_key}")))
+                        .w_full()
+                        .px(px(9.))
+                        .py(px(6.))
+                        .rounded(px(10.))
+                        .items_center()
+                        .justify_between()
+                        .cursor_pointer()
+                        .bg(if selected {
+                            gpui::rgba(if is_dark { 0x06B6D4_28 } else { 0xE0F2FE_E6 })
+                        } else {
+                            gpui::rgba(0x000000_00)
+                        })
+                        .hover(move |s| {
+                            s.bg(gpui::rgba(if is_dark { 0xFFFFFF_12 } else { 0x0F172A_0A }))
+                        })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if let Some(a) = this.ai.as_mut() {
+                                a.preferred_mode = Some(mode_str.clone());
+                                a.composer_model_menu_open = false;
+                            }
+                            cx.notify();
+                        }))
+                        .child(
+                            v_flex()
+                                .gap(px(1.))
+                                .child(
+                                    div()
+                                        .text_size(px(12.))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(tokens.text.primary)
+                                        .child(m_title),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(10.))
+                                        .text_color(tokens.text.tertiary)
+                                        .child(m_desc),
+                                ),
+                        )
+                        .when(selected, |row| {
+                            row.child(
+                                Icon::new(Material("check"))
+                                    .size(px(14.))
+                                    .text_color(gpui::rgb(if is_dark { 0x38BDF8 } else { 0x0284C7 })),
+                            )
+                        }),
+                );
+            }
+
+            let adaptive_label = match kind {
+                Kind::Document => Some(GearAiRouter::global().writer().config().adaptive_tier.label_vi()),
+                Kind::Workbook => Some(GearAiRouter::global().spreadsheet().config().adaptive_tier.label_vi()),
+                _ => None,
+            };
+
+            d.child(
+                v_flex()
+                    .w_full()
+                    .rounded(px(16.))
+                    .bg(tray_bg)
+                    .border_1()
+                    .border_color(tray_rim)
+                    .shadow(GlassTheme::card_shadow(is_dark))
+                    .p(px(8.))
+                    .gap(px(5.))
+                    .child(model_col)
+                    .when_some(adaptive_label, |col, a_lbl| {
+                        col.child(div().w_full().h(px(1.)).bg(tray_rim)).child(
+                            h_flex()
+                                .id("cmp-cycle-adaptive")
+                                .w_full()
+                                .px(px(9.))
+                                .py(px(5.))
+                                .rounded(px(9.))
+                                .items_center()
+                                .justify_between()
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(gpui::rgba(if is_dark { 0xFFFFFF_12 } else { 0x0F172A_0A })))
+                                .on_click(cx.listener(|this, _, _, cx| this.ai_cycle_adaptive_tier(cx)))
+                                .child(
+                                    h_flex()
+                                        .gap(px(5.))
+                                        .items_center()
+                                        .child(Icon::new(Material("tune")).size(px(13.)).text_color(tokens.text.secondary))
+                                        .child(
+                                            div()
+                                                .text_size(px(11.5))
+                                                .text_color(tokens.text.secondary)
+                                                .child("Chế độ xử lý"),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(11.5))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(gpui::rgb(if is_dark { 0x38BDF8 } else { 0x0284C7 }))
+                                        .child(SharedString::new_static(a_lbl)),
+                                ),
+                        )
+                    }),
+            )
+        })
+        .child({
+            let active_model_label = match ai.preferred_mode.as_deref().unwrap_or("basic") {
+                m if m.eq_ignore_ascii_case("promax") => "GearAI ProMax",
+                m if m.eq_ignore_ascii_case("vip") => "GearAI VIP",
+                _ => "GearAI",
+            };
+            let sub_mode_label = match kind {
+                Kind::Document => Some(GearAiRouter::global().writer().config().adaptive_tier.label_vi()),
+                Kind::Workbook => Some(GearAiRouter::global().spreadsheet().config().adaptive_tier.label_vi()),
+                _ => None,
+            };
+            let (priv_fg, priv_icon) = match ai.privacy_mode {
+                PrivacyMode::Standard => (tokens.text.secondary, "security"),
+                PrivacyMode::RedactSensitiveData => (gpui::rgb(0xB45309).into(), "security"),
+                PrivacyMode::LocalOnly => (gpui::rgb(0x047857).into(), "lock"),
+            };
+            let ghost_hover: Hsla = gpui::rgba(if is_dark { 0xFFFFFF_14 } else { 0x0F172A_0D }).into();
+
+            // Sleek Antigravity/ChatGPT-style Floating Liquid Glass Composer (unified across all 4 apps)
             v_flex()
                 .w_full()
-                .rounded(px(22.))
+                .rounded(px(20.))
                 .bg(composer_bg)
                 .border_style(GearTheme::nested_glass_border_style())
                 .border_1()
                 .border_color(composer_border)
                 .shadow(composer_shadow)
                 .px(px(12.))
-                .py(px(8.))
-                .gap(px(5.))
-                .child(
-                    // Subtle context bar + `+` upload 2nd document button inside top of composer
-                    h_flex()
-                        .w_full()
-                        .flex_wrap()
-                        .items_center()
-                        .justify_between()
-                        .gap_1()
-                        .child(
-                            h_flex()
-                                .flex_wrap()
-                                .items_center()
-                                .gap_1()
-                                .child(
-                                    // Refined paperclip / `+` button to upload a 2nd document
-                                    div()
-                                        .id("ai-upload-doc")
-                                        .size(px(22.))
-                                        .rounded_full()
-                                        .bg(tokens.surfaces.pill_hover)
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .when(!busy, |d| {
-                                            d.cursor_pointer().on_click(cx.listener(|this, _, window, cx| {
-                                                this.ai_pick_upload_document(window, cx);
-                                            }))
-                                        })
-                                        .when(busy, |d| d.opacity(0.5))
-                                        .child(
-                                            Icon::new(Material(if kind == Kind::Document { "attachment" } else { "add" }))
-                                                .size(px(13.5))
-                                                .text_color(tokens.text.secondary),
-                                        ),
-                                )
-                                .child(
-                                    h_flex()
-                                        .id("ai-attach-selection")
-                                        .px(px(7.))
-                                        .py(px(2.))
-                                        .rounded_full()
-                                        .bg(tokens.surfaces.pill_bg)
-                                        .gap(px(4.))
-                                        .items_center()
-                                        .cursor_pointer()
-                                        .hover(move |s| s.bg(tokens.surfaces.pill_hover))
-                                        .on_click(cx.listener(|this, _, window, cx| this.ai_attach_selection(window, cx)))
-                                        .child(Icon::new(Material("description")).size(px(12.)).text_color(gpui::rgb(if kind == Kind::Document { 0x0891B2 } else { GlassTheme::PRIMARY })))
-                                        .child(
-                                            div()
-                                                .text_size(px(10.))
-                                                .text_color(tokens.text.secondary)
-                                                .child(SharedString::from(if !ai.context_label.is_empty() {
-                                                    ai.context_label.clone()
-                                                } else if kind == Kind::Document {
-                                                    "Văn bản đang mở".to_string()
-                                                } else {
-                                                    "Đọc văn bản đang mở".to_string()
-                                                })),
-                                        ),
-                                )
-                                .when(kind != Kind::Document, |row| {
-                                    let (p_bg, p_fg, p_icon) = match ai.privacy_mode {
-                                        PrivacyMode::Standard => (
-                                            tokens.surfaces.pill_bg,
-                                            tokens.text.secondary,
-                                            "security",
-                                        ),
-                                        PrivacyMode::RedactSensitiveData => (
-                                            hsla(38.0 / 360.0, 0.90, 0.50, 0.16),
-                                            gpui::rgb(0xB45309).into(),
-                                            "security",
-                                        ),
-                                        PrivacyMode::LocalOnly => (
-                                            hsla(152.0 / 360.0, 0.72, 0.42, 0.16),
-                                            gpui::rgb(0x047857).into(),
-                                            "lock",
-                                        ),
-                                    };
-                                    row.child(
-                                        h_flex()
-                                            .id("ai-privacy-mode-pill")
-                                            .px(px(7.))
-                                            .py(px(2.))
+                .pt(px(8.))
+                .pb(px(7.))
+                .gap(px(6.))
+                .when_some(ai.uploaded_doc_name.clone(), |d, up_name| {
+                    d.child(
+                        h_flex()
+                            .w_full()
+                            .items_center()
+                            .child(
+                                h_flex()
+                                    .px(px(8.))
+                                    .py(px(2.5))
+                                    .rounded_full()
+                                    .bg(hsla(214.0 / 360.0, 0.85, 0.55, 0.14))
+                                    .border_1()
+                                    .border_color(hsla(214.0 / 360.0, 0.85, 0.55, 0.32))
+                                    .gap(px(4.))
+                                    .items_center()
+                                    .child(Icon::new(Material("attachment")).size(px(11.)).text_color(tokens.accents.primary))
+                                    .child(
+                                        div()
+                                            .max_w(px(160.))
+                                            .text_size(px(10.5))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(tokens.accents.primary)
+                                            .truncate()
+                                            .child(SharedString::from(up_name)),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("ai-clear-uploaded-doc")
+                                            .size(px(14.))
                                             .rounded_full()
-                                            .bg(p_bg)
-                                            .gap(px(3.))
+                                            .flex()
                                             .items_center()
+                                            .justify_center()
                                             .cursor_pointer()
-                                            .hover(|s| s.opacity(0.84))
-                                            .on_click(cx.listener(|this, _, _, cx| this.ai_cycle_privacy_mode(cx)))
-                                            .child(Icon::new(Material(p_icon)).size(px(11.)).text_color(p_fg))
-                                            .child(
-                                                div()
-                                                    .text_size(px(10.))
-                                                    .font_weight(FontWeight::MEDIUM)
-                                                    .text_color(p_fg)
-                                                    .child(ai.privacy_mode.short_badge_vi()),
-                                            ),
-                                    )
-                                })
-                                .when(kind == Kind::Workbook, |row| {
-                                    let active_tier = GearAiRouter::global().spreadsheet().config().adaptive_tier;
-                                    let accent_fg: Hsla = gpui::rgb(0x16834A).into();
-                                    row.child(
-                                        h_flex()
-                                            .id("ai-adaptive-tier-pill")
-                                            .px(px(7.))
-                                            .py(px(2.))
-                                            .rounded_full()
-                                            .bg(tokens.surfaces.pill_bg)
-                                            .gap(px(3.))
-                                            .items_center()
-                                            .cursor_pointer()
-                                            .hover(|s| s.opacity(0.84))
-                                            .on_click(cx.listener(|this, _, _, cx| this.ai_cycle_adaptive_tier(cx)))
-                                            .child(Icon::new(Material("tune")).size(px(11.)).text_color(accent_fg))
-                                            .child(
-                                                div()
-                                                    .text_size(px(10.))
-                                                    .font_weight(FontWeight::MEDIUM)
-                                                    .text_color(accent_fg)
-                                                    .child(SharedString::new_static(active_tier.label_vi())),
-                                            ),
-                                    )
-                                })
-                                .when_some(ai.uploaded_doc_name.clone(), |d, up_name| {
-                                    d.child(
-                                        h_flex()
-                                            .px(px(7.))
-                                            .py(px(2.))
-                                            .rounded_full()
-                                            .bg(hsla(214.0 / 360.0, 0.85, 0.55, 0.14))
-                                            .border_1()
-                                            .border_color(hsla(214.0 / 360.0, 0.85, 0.55, 0.35))
-                                            .gap(px(4.))
-                                            .items_center()
-                                            .child(Icon::new(Material("attachment")).size(px(11.)).text_color(tokens.accents.primary))
-                                            .child(
-                                                div()
-                                                    .max_w(px(110.))
-                                                    .text_size(px(10.))
-                                                    .font_weight(FontWeight::MEDIUM)
-                                                    .text_color(tokens.accents.primary)
-                                                    .truncate()
-                                                    .child(SharedString::from(up_name)),
-                                            )
-                                            .child(
-                                                div()
-                                                    .id("ai-clear-uploaded-doc")
-                                                    .size(px(14.))
-                                                    .rounded_full()
-                                                    .flex()
-                                                    .items_center()
-                                                    .justify_center()
-                                                    .cursor_pointer()
-                                                    .child(Icon::new(Material("close")).size(px(10.)).text_color(tokens.accents.primary))
-                                                    .on_click(cx.listener(|this, _, _, cx| {
-                                                        if let Some(ai) = this.ai.as_mut() {
-                                                            ai.uploaded_doc_name = None;
-                                                            ai.uploaded_doc_text.clear();
-                                                        }
-                                                        cx.notify();
-                                                    })),
-                                            ),
-                                    )
-                                }),
-                        ),
-                )
+                                            .child(Icon::new(Material("close")).size(px(10.)).text_color(tokens.accents.primary))
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                if let Some(ai) = this.ai.as_mut() {
+                                                    ai.uploaded_doc_name = None;
+                                                    ai.uploaded_doc_text.clear();
+                                                }
+                                                cx.notify();
+                                            })),
+                                    ),
+                            ),
+                    )
+                })
                 .child(
                     // Borderless, appearance-free textarea so there is zero double border!
                     Textarea::new(&ai.input)
@@ -7903,49 +7751,169 @@ fn composer(ai: &AiPanel, kind: Kind, window: &Window, cx: &mut Context<SlideEdi
                         .small(),
                 )
                 .child(
+                    // Single crisp bottom bar: [+] [✦ Model ▾]  ······  [🛡 Privacy ▾] [↑]
                     h_flex()
                         .w_full()
                         .items_center()
                         .justify_between()
+                        .gap(px(4.))
                         .child(
-                            div()
-                                .text_size(px(10.))
-                                .text_color(tokens.text.tertiary)
-                                .child("Enter gửi · Ctrl+Enter xuống dòng"),
+                            h_flex()
+                                .items_center()
+                                .gap(px(3.))
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .id("ai-composer-plus-btn")
+                                        .size(px(26.))
+                                        .rounded_full()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .cursor_pointer()
+                                        .bg(if ai.composer_actions_open {
+                                            ghost_hover
+                                        } else {
+                                            gpui::rgba(0x000000_00).into()
+                                        })
+                                        .hover(move |s| s.bg(ghost_hover))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            if let Some(a) = this.ai.as_mut() {
+                                                a.composer_actions_open = !a.composer_actions_open;
+                                                if a.composer_actions_open {
+                                                    a.composer_model_menu_open = false;
+                                                }
+                                            }
+                                            cx.notify();
+                                        }))
+                                        .child(
+                                            Icon::new(Material("add"))
+                                                .size(px(16.))
+                                                .text_color(tokens.text.secondary),
+                                        ),
+                                )
+                                .child(
+                                    h_flex()
+                                        .id("ai-composer-model-btn")
+                                        .px(px(7.))
+                                        .py(px(3.5))
+                                        .rounded(px(9.))
+                                        .gap(px(4.))
+                                        .items_center()
+                                        .cursor_pointer()
+                                        .bg(if ai.composer_model_menu_open {
+                                            ghost_hover
+                                        } else {
+                                            gpui::rgba(0x000000_00).into()
+                                        })
+                                        .hover(move |s| s.bg(ghost_hover))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            if let Some(a) = this.ai.as_mut() {
+                                                a.composer_model_menu_open = !a.composer_model_menu_open;
+                                                if a.composer_model_menu_open {
+                                                    a.composer_actions_open = false;
+                                                }
+                                            }
+                                            cx.notify();
+                                        }))
+                                        .child(
+                                            Icon::new(Material("auto_awesome"))
+                                                .size(px(13.))
+                                                .text_color(gpui::rgb(if is_dark { 0x38BDF8 } else { 0x0284C7 })),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(px(11.5))
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .text_color(tokens.text.primary)
+                                                .whitespace_nowrap()
+                                                .child(SharedString::new_static(active_model_label)),
+                                        )
+                                        .when_some(sub_mode_label, |row, sm| {
+                                            row.child(
+                                                div()
+                                                    .text_size(px(11.))
+                                                    .text_color(tokens.text.tertiary)
+                                                    .whitespace_nowrap()
+                                                    .child(SharedString::new_static(sm)),
+                                            )
+                                        })
+                                        .child(
+                                            Icon::new(Material("expand_more"))
+                                                .size(px(13.))
+                                                .text_color(tokens.text.tertiary),
+                                        ),
+                                ),
                         )
                         .child(
-                            div()
-                                .id("ai-send-btn")
-                                .size(px(30.))
-                                .rounded_full()
-                                .flex()
+                            h_flex()
+                                .flex_shrink_0()
                                 .items_center()
-                                .justify_center()
-                                .when(!busy, |d| {
-                                    d.bg(GlassTheme::primary_cyan_gradient()).shadow(vec![gpui::BoxShadow {
-                                        color: gpui::rgba(0x007AFF_40).into(),
-                                        offset: point(px(0.), px(3.)),
-                                        blur_radius: px(10.),
-                                        spread_radius: px(0.),
-                                        inset: false,
-                                    }])
-                                })
-                                .when(busy, |d| d.bg(gpui::rgb(0xEF4444)))
-                                .text_color(gpui::white())
-                                .cursor_pointer()
-                                .hover(|s| s.opacity(0.92))
-                                .active(|s| s.opacity(0.84))
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    if busy {
-                                        this.ai_stop_streaming(cx);
-                                    } else {
-                                        let text = this.ai.as_ref().map(|ai| ai.input.read(cx).value().to_string()).unwrap_or_default();
-                                        this.ai_send(AiAction::Ask, text, window, cx);
-                                    }
-                                }))
-                                .child(Icon::new(Material(if busy { "stop" } else { "arrow_upward" })).size(px(16.)).text_color(gpui::white())),
+                                .gap(px(4.))
+                                .child(
+                                    h_flex()
+                                        .id("ai-composer-privacy-btn")
+                                        .px(px(6.5))
+                                        .py(px(3.5))
+                                        .rounded(px(9.))
+                                        .gap(px(3.))
+                                        .items_center()
+                                        .cursor_pointer()
+                                        .hover(move |s| s.bg(ghost_hover))
+                                        .on_click(cx.listener(|this, _, _, cx| this.ai_cycle_privacy_mode(cx)))
+                                        .child(Icon::new(Material(priv_icon)).size(px(12.5)).text_color(priv_fg))
+                                        .child(
+                                            div()
+                                                .text_size(px(11.))
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .text_color(priv_fg)
+                                                .whitespace_nowrap()
+                                                .child(ai.privacy_mode.short_badge_vi()),
+                                        )
+                                        .child(
+                                            Icon::new(Material("expand_more"))
+                                                .size(px(12.))
+                                                .text_color(tokens.text.tertiary),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .id("ai-send-btn")
+                                        .size(px(28.))
+                                        .rounded_full()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .when(!busy, |d| {
+                                            d.bg(GlassTheme::primary_cyan_gradient()).shadow(vec![gpui::BoxShadow {
+                                                color: gpui::rgba(0x007AFF_40).into(),
+                                                offset: point(px(0.), px(2.)),
+                                                blur_radius: px(8.),
+                                                spread_radius: px(0.),
+                                                inset: false,
+                                            }])
+                                        })
+                                        .when(busy, |d| d.bg(gpui::rgb(0xEF4444)))
+                                        .text_color(gpui::white())
+                                        .cursor_pointer()
+                                        .hover(|s| s.opacity(0.92))
+                                        .active(|s| s.opacity(0.84))
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            if let Some(a) = this.ai.as_mut() {
+                                                a.composer_actions_open = false;
+                                                a.composer_model_menu_open = false;
+                                            }
+                                            if busy {
+                                                this.ai_stop_streaming(cx);
+                                            } else {
+                                                let text = this.ai.as_ref().map(|ai| ai.input.read(cx).value().to_string()).unwrap_or_default();
+                                                this.ai_send(AiAction::Ask, text, window, cx);
+                                            }
+                                        }))
+                                        .child(Icon::new(Material(if busy { "stop" } else { "arrow_upward" })).size(px(15.)).text_color(gpui::white())),
+                                ),
                         ),
-                ),
-        )
+                )
+        })
         .into_any_element()
 }

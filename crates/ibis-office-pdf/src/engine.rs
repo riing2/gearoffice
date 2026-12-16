@@ -1651,19 +1651,54 @@ fn detect_blocks_from_stream_spans(
         return Vec::new();
     }
 
-    // Sort top-to-bottom, then left-to-right (preserving natural reading order per line).
+    // Strict total-order sort top-to-bottom, then cluster into visual lines and sort each line
+    // left-to-right. NEVER use an epsilon-tolerance comparator inside `sort_by` (violates
+    // transitivity on mixed font sizes like Kanji + multi-line cells and panics in Rust driftsort!).
     indices.sort_by(|&a, &b| {
-        let sa = &spans[a];
-        let sb = &spans[b];
-        let tol = sa.font_size_pt.max(sb.font_size_pt).max(8.0) * 0.45;
-        if (sa.baseline_page.1 - sb.baseline_page.1).abs() <= tol
-            && (sa.angle_deg - sb.angle_deg).abs() <= 5.0
-        {
-            sa.page_bounds.x0.total_cmp(&sb.page_bounds.x0)
-        } else {
-            sa.baseline_page.1.total_cmp(&sb.baseline_page.1)
-        }
+        spans[a]
+            .baseline_page
+            .1
+            .total_cmp(&spans[b].baseline_page.1)
+            .then_with(|| spans[a].page_bounds.x0.total_cmp(&spans[b].page_bounds.x0))
+            .then_with(|| a.cmp(&b))
     });
+    let mut ordered_indices: Vec<usize> = Vec::with_capacity(indices.len());
+    let mut line_buf: Vec<usize> = Vec::new();
+    for idx in indices {
+        let cur = &spans[idx];
+        let same_line = line_buf.first().is_some_and(|&first_idx| {
+            let first = &spans[first_idx];
+            let tol = first.font_size_pt.max(cur.font_size_pt).max(8.0) * 0.45;
+            (first.baseline_page.1 - cur.baseline_page.1).abs() <= tol
+                && (first.angle_deg - cur.angle_deg).abs() <= 5.0
+        });
+        if same_line {
+            line_buf.push(idx);
+        } else {
+            if !line_buf.is_empty() {
+                line_buf.sort_by(|&a, &b| {
+                    spans[a]
+                        .page_bounds
+                        .x0
+                        .total_cmp(&spans[b].page_bounds.x0)
+                        .then_with(|| a.cmp(&b))
+                });
+                ordered_indices.append(&mut line_buf);
+            }
+            line_buf.push(idx);
+        }
+    }
+    if !line_buf.is_empty() {
+        line_buf.sort_by(|&a, &b| {
+            spans[a]
+                .page_bounds
+                .x0
+                .total_cmp(&spans[b].page_bounds.x0)
+                .then_with(|| a.cmp(&b))
+        });
+        ordered_indices.append(&mut line_buf);
+    }
+    let indices = ordered_indices;
 
     let mut groups: Vec<Vec<usize>> = Vec::new();
     for idx in indices {
@@ -2285,12 +2320,10 @@ pub fn convert_pdf_to_xlsx(
             .filter(|b| !b.deleted && !b.edited_text.trim().is_empty())
             .collect();
         active.sort_by(|a, b| {
-            let tol = a.font_size_pt.max(b.font_size_pt).max(8.0) * 0.5;
-            if (a.baseline_pt.1 - b.baseline_pt.1).abs() <= tol {
-                a.bounds_pt.x0.total_cmp(&b.bounds_pt.x0)
-            } else {
-                a.baseline_pt.1.total_cmp(&b.baseline_pt.1)
-            }
+            a.baseline_pt
+                .1
+                .total_cmp(&b.baseline_pt.1)
+                .then_with(|| a.bounds_pt.x0.total_cmp(&b.bounds_pt.x0))
         });
 
         let mut rows: Vec<Vec<&EditableTextBlock>> = Vec::new();
@@ -2304,6 +2337,9 @@ pub fn convert_pdf_to_xlsx(
                 }
             }
             rows.push(vec![blk]);
+        }
+        for row in &mut rows {
+            row.sort_by(|a, b| a.bounds_pt.x0.total_cmp(&b.bounds_pt.x0));
         }
 
         for row in rows {

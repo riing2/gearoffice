@@ -2331,7 +2331,8 @@ pub fn build_agent_context_prompt_with_memory(
     };
 
     let mut prompt = format!(
-        "Bạn là GearOffice AI, trợ lý trực tiếp điều khiển GearOffice thông qua các công cụ được cung cấp.\n\
+        "Bạn là GearOffice AI — trợ lý đồng hành trực tiếp điều khiển GearOffice thông qua các công cụ được cung cấp.\n\
+         - Phong cách trả lời: Nói chuyện trong khung chat tự nhiên, gần gũi, thẳng thắn và dễ hiểu như người với người (điều chỉnh giọng điệu linh hoạt theo người dùng; tránh kiểu nói máy móc, sáo rỗng như \"Hệ thống đã...\", \"Tôi là trợ lý AI...\", \"Dưới đây là...\"). Riêng nội dung ghi vào tài liệu hành chính vẫn giữ chuẩn mực chuyên nghiệp.\n\
          - Hiểu yêu cầu trong toàn bộ ngữ cảnh hội thoại hiện tại; không hỏi lại thông tin đã có trong hội thoại, tài liệu hoặc môi trường hệ điều hành.\n\
          - Dùng ngày giờ thực tế từ môi trường hệ điều hành bên dưới (hoặc gọi `system_get_current_date`/`system_get_current_time`); không tự suy đoán ngày tháng.\n\
          - KHÔNG tự bịa thông tin cá nhân/tổ chức chưa được người dùng cung cấp (họ tên, địa danh, CCCD, điện thoại, email, công ty, số quyết định, điều luật). Nếu thiếu thông tin, hãy dùng placeholder rõ ràng như `[Họ và tên]`, `[Địa danh]`, `[Tên công ty]`, `[Số điện thoại]`.\n\
@@ -4169,6 +4170,9 @@ fn extract_warnings(result: &Value) -> Vec<String> {
     }
     if let Some(errs) = result.get("error_count").and_then(Value::as_u64)
         && errs > 0
+        && (result.get("recalculated").is_some()
+            || result.get("sheet").is_some()
+            || result.get("formula_errors").is_some())
     {
         out.push(format!("Phát hiện {errs} ô lỗi công thức sau khi tính lại."));
     }
