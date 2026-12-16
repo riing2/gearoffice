@@ -287,6 +287,46 @@ pub struct SkillTokenMetrics {
     pub api_calls: u32,
 }
 
+/// Returns `true` when the user explicitly confirms ("chốt") or asks to write/export the
+/// finalized draft onto the Word document. Until confirmed, Writer `Create` turns stay in
+/// **Draft-First mode** inside the chat so Word is never spammed or overwritten prematurely.
+pub fn is_commit_confirmation(prompt: &str) -> bool {
+    let f = fold_vietnamese_ascii(prompt);
+    let trimmed = f.trim().trim_end_matches(['!', '?', '.', ',']);
+    if matches!(
+        trimmed,
+        "chot" | "ok chot" | "oke chot" | "chot nhe" | "chot di" | "chot luon"
+            | "chot ban nay" | "chot ban thao" | "chot van ban" | "duyet" | "ok duyet"
+            | "xuat word" | "xuat ra word" | "dua vao word" | "dua len word"
+            | "ghi vao word" | "ap dung vao word" | "gen ra word" | "gen vao word"
+    ) {
+        return true;
+    }
+    let has_any = |needles: &[&str]| needles.iter().any(|n| f.contains(n));
+    has_any(&[
+        "chot ban thao",
+        "chot van ban",
+        "chot bai",
+        "chot roi",
+        "chot nhe",
+        "chot di",
+        "chot luon",
+        "xuat ra word",
+        "xuat vao word",
+        "xuat word",
+        "dua vao word",
+        "dua len word",
+        "ghi vao word",
+        "ap dung vao word",
+        "chen vao word",
+        "gen ra word",
+        "gen vao word",
+        "tao luon vao word",
+        "chuan hoa nd30",
+        "format lai",
+    ])
+}
+
 /// Two-layer Intent + Skill Router.
 ///
 /// 1. Classifies `WriterIntent` (`Chat`, `Question`, `Create`, `Edit`, `Format`, `Review`).

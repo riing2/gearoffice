@@ -1,0 +1,26 @@
+[
+  {
+    "utterance": "Tìm các ô chứa Giao Thủy trên sheet hiện tại",
+    "expected_route": "NativeReady",
+    "parameters": {
+      "workbook_id": "fixture-workbook",
+      "sheet_id": "fixture-sheet-1",
+      "revision": 7,
+      "scope": "sheet",
+      "query": "Giao Thủy",
+      "look_in": "values",
+      "match_case": false,
+      "whole_cell": false,
+      "pattern": "literal",
+      "direction": "rows"
+    }
+  },
+  {
+    "utterance": "Tìm trong vùng chọn",
+    "expected_route": "NativeNeedsInput",
+    "missing_fields": [
+      "query"
+    ],
+    "must_not_mutate": true
+  }
+]

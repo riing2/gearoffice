@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Phân tích và giải thích số liệu",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "workbook_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "sheet_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "range": {
+      "type": "string",
+      "pattern": "^\\$?[A-Z]{1,3}\\$?[1-9][0-9]{0,6}(?::\\$?[A-Z]{1,3}\\$?[1-9][0-9]{0,6})?$"
+    },
+    "question": {
+      "type": "string",
+      "minLength": 1
+    },
+    "group_columns": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Z]{1,3}$"
+      },
+      "minItems": 0
+    },
+    "period_column": {
+      "type": "string",
+      "pattern": "^[A-Z]{1,3}$"
+    },
+    "value_columns": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Z]{1,3}$"
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    }
+  },
+  "required": [
+    "workbook_id",
+    "sheet_id",
+    "revision",
+    "range",
+    "question",
+    "group_columns",
+    "value_columns"
+  ]
+}

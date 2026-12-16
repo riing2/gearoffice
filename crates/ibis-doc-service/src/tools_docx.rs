@@ -436,12 +436,51 @@ pub(crate) fn edit_tools() -> Vec<Tool> {
                 object(
                     &[
                         document_id(),
-                        ("doc_type", json!({ "type": "string", "description": "Document category: personal_application, administrative, official_dispatch, decision, report, plan, proposal, minutes, contract, general." })),
+                        ("doc_type", json!({ "type": "string", "description": "Document category: news_article, personal_application, administrative, official_dispatch, decision, report, plan, proposal, minutes, contract, general." })),
                         ("font_family", string("Primary typeface (default Times New Roman).")),
                         ("font_size_pt", json!({ "type": "number", "description": "Default body font size in points (default 13.5)." })),
                         ("margins_mm", json!({ "type": "object", "properties": { "top": { "type": "number" }, "bottom": { "type": "number" }, "left": { "type": "number" }, "right": { "type": "number" } } })),
                         ("blocks", json!({ "type": "array", "description": "Ordered list of semantic document blocks (national_header, date_location, heading, paragraph, form_field, list, table, signature_block, horizontal_rule, page_break)." })),
-                        ("document", json!({ "type": "object", "description": "Alternative wrapper containing { doc_type, font_family, font_size_pt, margins_mm, blocks }." })),
+                        ("news_draft", json!({
+                            "type": "object",
+                            "description": "Structured NewsDraft payload for doc_type=\"news_article\" (validated by validate_news_draft BEFORE committing to Word).",
+                            "properties": {
+                                "skill_id": { "type": "string" },
+                                "title": { "type": "string" },
+                                "title_fact_ids": { "type": "array", "items": { "type": "string" } },
+                                "lead": { "type": "string" },
+                                "lead_fact_ids": { "type": "array", "items": { "type": "string" } },
+                                "body": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "object",
+                                        "properties": {
+                                            "role": { "type": "string" },
+                                            "text": { "type": "string" },
+                                            "fact_ids": { "type": "array", "items": { "type": "string" } }
+                                        },
+                                        "required": ["role", "text"]
+                                    }
+                                },
+                                "captions": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "object",
+                                        "properties": {
+                                            "image_id": { "type": "string" },
+                                            "text": { "type": "string" },
+                                            "fact_ids": { "type": "array", "items": { "type": "string" } }
+                                        },
+                                        "required": ["image_id", "text"]
+                                    }
+                                },
+                                "byline": { "type": "string" },
+                                "missing_facts": { "type": "array", "items": { "type": "string" } },
+                                "readiness": { "type": "string", "enum": ["needs_review", "needs_information", "ready"] }
+                            },
+                            "required": ["title", "lead", "body"]
+                        })),
+                        ("document", json!({ "type": "object", "description": "Alternative wrapper containing { doc_type, font_family, font_size_pt, margins_mm, blocks } or NewsDraft." })),
                         ("replace_existing", boolean("Allow replacing existing non-empty document content (default false; blank documents are always writable).")),
                         ("user_prompt", string("Optional original user request for PII grounding verification.")),
                     ],
@@ -962,24 +1001,65 @@ fn create_structured_document(service: &mut Service, args: &Value) -> Result<Val
     let replace_existing = args.opt_bool("replace_existing")?.unwrap_or(false);
     let user_prompt = args.opt_str("user_prompt")?;
 
-    // Accept either `{ document: { ... } }` or top-level `{ doc_type, blocks, ... }`.
-    let spec_value = if let Some(doc_obj) = args.get("document").filter(|v| v.is_object()) {
-        doc_obj.clone()
-    } else if args.get("blocks").is_some() {
-        let mut obj = serde_json::Map::new();
-        for key in ["doc_type", "font_family", "font_size_pt", "margins_mm", "blocks"] {
-            if let Some(v) = args.get(key) {
-                obj.insert(key.to_string(), v.clone());
-            }
-        }
-        Value::Object(obj)
+    // 1. Unified NewsDraft pre-commit validation gate:
+    //    Accept canonical `{ doc_type: "news_article", news_draft: { ... } }` as well as
+    //    `{ document: { title, lead, body, ... } }` or top-level `{ title, lead, body, ... }`.
+    //    ALWAYS validate with `gear_ai_writer::validate_news_draft` BEFORE modifying Word!
+    let news_draft_val: Option<Value> = if let Some(nd) = args.get("news_draft").filter(|v| v.is_object()) {
+        Some(nd.clone())
+    } else if let Some(doc_obj) = args.get("document").filter(|v| {
+        v.as_object().is_some_and(|o| o.contains_key("title") && o.contains_key("lead") && o.contains_key("body"))
+    }) {
+        Some(doc_obj.clone())
+    } else if args.get("title").is_some() && args.get("lead").is_some() && args.get("body").is_some() {
+        Some(args.clone())
     } else {
-        return Err(ToolError::invalid("blocks or document object is required"));
+        None
     };
 
-    let spec_raw = serde_json::to_string(&spec_value)
-        .map_err(|e| ToolError::invalid(format!("invalid structured document json: {e}")))?;
-    let doc_spec = crate::structured_doc::parse_document_spec(&spec_raw);
+    let mut pre_commit_warnings: Vec<String> = Vec::new();
+    let doc_spec = if let Some(nd_val) = news_draft_val {
+        let draft: gear_ai_writer::NewsDraft = serde_json::from_value(nd_val)
+            .map_err(|e| ToolError::new("news_validation_failed", format!("NewsDraft JSON không đúng schema: {e}")))?;
+        let report = gear_ai_writer::validate_news_draft(&draft);
+        if !report.passed {
+            let mut detail = format!(
+                "Bản tin chưa đạt kiểm định NewsDraft (chưa ghi vào Word, giữ bản nháp trong chat): {}",
+                report.errors.join(" | ")
+            );
+            if !report.missing_facts.is_empty() {
+                detail.push_str(&format!(" | Dữ kiện còn thiếu: {}", report.missing_facts.join("; ")));
+            }
+            return Err(ToolError::new("news_validation_failed", detail));
+        }
+        pre_commit_warnings.extend(report.warnings);
+        if !report.missing_facts.is_empty() {
+            pre_commit_warnings.push(format!(
+                "Dữ kiện cần đối chiếu trước khi đăng: {}",
+                report.missing_facts.join("; ")
+            ));
+        }
+        crate::structured_doc::news_draft_to_structured_document(&draft)
+    } else {
+        // Accept either `{ document: { ... } }` or top-level `{ doc_type, blocks, ... }`.
+        let spec_value = if let Some(doc_obj) = args.get("document").filter(|v| v.is_object()) {
+            doc_obj.clone()
+        } else if args.get("blocks").is_some() {
+            let mut obj = serde_json::Map::new();
+            for key in ["doc_type", "font_family", "font_size_pt", "margins_mm", "blocks"] {
+                if let Some(v) = args.get(key) {
+                    obj.insert(key.to_string(), v.clone());
+                }
+            }
+            Value::Object(obj)
+        } else {
+            return Err(ToolError::invalid("blocks, news_draft, or document object is required"));
+        };
+
+        let spec_raw = serde_json::to_string(&spec_value)
+            .map_err(|e| ToolError::invalid(format!("invalid structured document json: {e}")))?;
+        crate::structured_doc::parse_document_spec(&spec_raw)
+    };
     if doc_spec.blocks.is_empty() {
         return Err(ToolError::invalid("structured document contains no blocks"));
     }
@@ -1045,11 +1125,13 @@ fn create_structured_document(service: &mut Service, args: &Value) -> Result<Val
     let commands = built.into_flow_commands(old_count);
     execute(open, vec![Command::Flow(FlowCommand::Many(commands))])?;
 
-    let warnings: Vec<Value> = quality_report
-        .issues
-        .iter()
-        .map(|i| Value::String(i.message.clone()))
-        .collect();
+    let mut warnings: Vec<Value> = pre_commit_warnings.into_iter().map(Value::String).collect();
+    warnings.extend(
+        quality_report
+            .issues
+            .iter()
+            .map(|i| Value::String(i.message.clone())),
+    );
 
     Ok(edited(
         id,

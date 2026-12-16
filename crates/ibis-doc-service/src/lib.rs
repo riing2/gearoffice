@@ -12,6 +12,7 @@ pub mod clock;
 pub mod gear_ai;
 pub mod legal;
 pub use ::gear_ai::privacy;
+pub mod sheet_dispatcher;
 pub mod structured_doc;
 mod catalog;
 mod a1;

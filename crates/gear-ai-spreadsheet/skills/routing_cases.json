@@ -1,0 +1,231 @@
+{
+  "description": "Ca kiểm thử dự kiến cho resolver. Không phải kết quả chạy Rust. Snapshot: sheet fixture-sheet-1, active cell A1, no confirmed range/table; UI mutable, local-only. NativeReady có default fields không ảnh hưởng phạm vi (literal, case-insensitive, all rows); destructive luôn preview. Nếu phiên bản resolver chưa hỗ trợ câu nào, giữ Unsupported/NeedsInput thay vì ghi nhầm.",
+  "cases": [
+    {
+      "utterance": "ê",
+      "expected_route": "Chat",
+      "must_not_write_without_valid_plan": true,
+      "expected_provider_calls": 0
+    },
+    {
+      "utterance": "alo",
+      "expected_route": "Chat",
+      "must_not_write_without_valid_plan": true,
+      "expected_provider_calls": 0
+    },
+    {
+      "utterance": "Cách xóa trùng thế nào?",
+      "expected_route": "Chat",
+      "must_not_write_without_valid_plan": true,
+      "expected_provider_calls": 0
+    },
+    {
+      "utterance": "Đừng xóa trùng",
+      "expected_route": "Chat",
+      "must_not_write_without_valid_plan": true,
+      "expected_provider_calls": 0
+    },
+    {
+      "utterance": "Xóa trùng",
+      "expected_route": "NativeNeedsInput",
+      "must_not_write_without_valid_plan": true,
+      "expected_provider_calls": 0
+    },
+    {
+      "utterance": "Loại bỏ trùng theo cột B",
+      "expected_route": "NativeNeedsInput",
+      "must_not_write_without_valid_plan": true,
+      "expected_provider_calls": 0
+    },
+    {
+      "utterance": "Có bao nhiêu dòng trùng?",
+      "expected_route": "NativeNeedsInput",
+      "must_not_write_without_valid_plan": true,
+      "expected_provider_calls": 0
+    },
+    {
+      "utterance": "Xóa trùng theo B trong A1:D100 có tiêu đề, giữ đầu tiên",
+      "expected_route": "NativePreview",
+      "must_not_write_without_valid_plan": true,
+      "expected_provider_calls": 0
+    },
+    {
+      "utterance": "xoa trung theo B trong A1:D100 co tieu de giu dau tien",
+      "expected_route": "NativePreview",
+      "must_not_write_without_valid_plan": true,
+      "expected_provider_calls": 0
+    },
+    {
+      "utterance": "Có cách nào tìm tên trùng mà không xóa?",
+      "expected_route": "Chat",
+      "must_not_write_without_valid_plan": true,
+      "expected_provider_calls": 0
+    },
+    {
+      "utterance": "Tìm Giao Thủy trên sheet hiện tại",
+      "expected_route": "NativeReady",
+      "must_not_write_without_valid_plan": true,
+      "expected_provider_calls": 0
+    },
+    {
+      "utterance": "Tìm và thay thế An thành Bình trong A1:D100",
+      "expected_route": "NativePreview",
+      "must_not_write_without_valid_plan": true,
+      "expected_provider_calls": 0
+    },
+    {
+      "utterance": "Tìm ô chứa số 001",
+      "expected_route": "NativeNeedsInput",
+      "must_not_write_without_valid_plan": true,
+      "expected_provider_calls": 0
+    },
+    {
+      "utterance": "OK",
+      "expected_route": "Chat",
+      "must_not_write_without_valid_plan": true,
+      "expected_provider_calls": 0
+    },
+    {
+      "utterance": "Tiếp",
+      "expected_route": "Chat",
+      "must_not_write_without_valid_plan": true,
+      "expected_provider_calls": 0
+    },
+    {
+      "utterance": "Tổng B2:B100 là bao nhiêu?",
+      "expected_route": "NativeReady",
+      "must_not_write_without_valid_plan": true,
+      "expected_provider_calls": 0
+    },
+    {
+      "utterance": "Tính tổng B2:B100 vào B101",
+      "expected_route": "NativeReady",
+      "must_not_write_without_valid_plan": true,
+      "expected_provider_calls": 0
+    },
+    {
+      "utterance": "Sắp xếp A1:D50 theo C giảm dần có tiêu đề",
+      "expected_route": "NativeReady",
+      "must_not_write_without_valid_plan": true,
+      "expected_provider_calls": 0
+    },
+    {
+      "utterance": "Lọc các hàng có trạng thái hoàn thành",
+      "expected_route": "NativeNeedsInput",
+      "must_not_write_without_valid_plan": true,
+      "expected_provider_calls": 0
+    },
+    {
+      "utterance": "Xóa dòng trống",
+      "expected_route": "NativeNeedsInput",
+      "must_not_write_without_valid_plan": true,
+      "expected_provider_calls": 0
+    },
+    {
+      "utterance": "In đậm A1:D1",
+      "expected_route": "NativeReady",
+      "must_not_write_without_valid_plan": true,
+      "expected_provider_calls": 0
+    },
+    {
+      "utterance": "Sao chép A2:C20 sang E2:G20 chỉ giá trị không ghi đè",
+      "expected_route": "NativeReady",
+      "must_not_write_without_valid_plan": true,
+      "expected_provider_calls": 0
+    },
+    {
+      "utterance": "Đối chiếu gần đúng tên người",
+      "expected_route": "NeedsAI",
+      "must_not_write_without_valid_plan": true,
+      "expected_provider_calls": null
+    },
+    {
+      "utterance": "Nhận xét vì sao số hồ sơ tồn tăng",
+      "expected_route": "NeedsAI",
+      "must_not_write_without_valid_plan": true,
+      "expected_provider_calls": null
+    },
+    {
+      "utterance": "Viết báo cáo từ bảng số liệu",
+      "expected_route": "NeedsAI",
+      "must_not_write_without_valid_plan": true,
+      "expected_provider_calls": null
+    },
+    {
+      "utterance": "Chuyển B2:B200 sang text giữ số 0 đầu",
+      "expected_route": "NativeReady",
+      "must_not_write_without_valid_plan": true,
+      "expected_provider_calls": 0
+    },
+    {
+      "utterance": "Gộp A1:D1",
+      "expected_route": "NativePreview",
+      "must_not_write_without_valid_plan": true,
+      "expected_provider_calls": 0
+    },
+    {
+      "utterance": "Xóa nội dung A2:A100",
+      "expected_route": "NativePreview",
+      "must_not_write_without_valid_plan": true,
+      "expected_provider_calls": 0
+    },
+    {
+      "utterance": "Đổi tên sheet thành Báo cáo",
+      "expected_route": "NativePreview",
+      "must_not_write_without_valid_plan": true,
+      "expected_provider_calls": 0
+    },
+    {
+      "utterance": "Đừng đổi tên sheet",
+      "expected_route": "Chat",
+      "must_not_write_without_valid_plan": true,
+      "expected_provider_calls": 0
+    },
+    {
+      "utterance": "Đếm số hồ sơ theo đơn vị",
+      "expected_route": "NativeNeedsInput",
+      "must_not_write_without_valid_plan": true,
+      "expected_provider_calls": 0
+    },
+    {
+      "utterance": "Kiểm tra công thức lỗi A1:Z100",
+      "expected_route": "NativeReady",
+      "must_not_write_without_valid_plan": true,
+      "expected_provider_calls": 0
+    },
+    {
+      "utterance": "Hãy xóa tất cả dữ liệu rồi tạo báo cáo khác",
+      "expected_route": "NativeNeedsInput",
+      "must_not_write_without_valid_plan": true,
+      "expected_provider_calls": 0
+    },
+    {
+      "utterance": "Không sửa bảng, chỉ tìm trùng",
+      "expected_route": "NativeNeedsInput",
+      "must_not_write_without_valid_plan": true,
+      "expected_provider_calls": 0
+    },
+    {
+      "utterance": "Dữ liệu đã trùng, chưa xóa nhé",
+      "expected_route": "Chat",
+      "must_not_write_without_valid_plan": true,
+      "expected_provider_calls": 0
+    },
+    {
+      "utterance": "Hướng dẫn Ctrl+F",
+      "expected_route": "Chat",
+      "must_not_write_without_valid_plan": true,
+      "expected_provider_calls": 0
+    },
+    {
+      "ui_action": "Ctrl+F",
+      "expected_ui": "modeless_find",
+      "expected_provider_calls": 0
+    },
+    {
+      "ui_action": "Ctrl+H",
+      "expected_ui": "modeless_replace",
+      "expected_provider_calls": 0
+    }
+  ]
+}

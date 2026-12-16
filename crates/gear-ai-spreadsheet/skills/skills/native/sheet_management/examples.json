@@ -1,0 +1,14 @@
+[
+  {
+    "utterance": "Đổi tên sheet hiện tại thành Báo cáo",
+    "expected_route": "NativePreview",
+    "parameters": {
+      "workbook_id": "fixture-workbook",
+      "sheet_id": "fixture-sheet-1",
+      "revision": 7,
+      "action": "rename",
+      "target_sheet_id": "fixture-sheet-1",
+      "name": "Báo cáo"
+    }
+  }
+]

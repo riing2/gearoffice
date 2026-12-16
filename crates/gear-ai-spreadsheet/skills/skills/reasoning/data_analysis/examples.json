@@ -1,0 +1,20 @@
+[
+  {
+    "utterance": "Phân tích vì sao số hồ sơ tồn đọng tăng theo tháng",
+    "expected_route": "NeedsAI",
+    "parameters": {
+      "workbook_id": "fixture-workbook",
+      "sheet_id": "fixture-sheet-1",
+      "revision": 7,
+      "range": "A1:D120",
+      "question": "Nhận xét mức tăng tồn đọng và giới hạn về nguyên nhân",
+      "group_columns": [
+        "A"
+      ],
+      "period_column": "A",
+      "value_columns": [
+        "D"
+      ]
+    }
+  }
+]

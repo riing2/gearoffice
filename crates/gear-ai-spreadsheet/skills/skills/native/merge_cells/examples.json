@@ -1,0 +1,14 @@
+[
+  {
+    "utterance": "Gộp và căn giữa A1:D1, không xóa dữ liệu ô khác",
+    "expected_route": "NativePreview",
+    "parameters": {
+      "workbook_id": "fixture-workbook",
+      "sheet_id": "fixture-sheet-1",
+      "revision": 7,
+      "range": "A1:D1",
+      "action": "merge_center",
+      "non_anchor_policy": "reject"
+    }
+  }
+]

@@ -3080,7 +3080,23 @@ impl SlideEditor {
             };
             let clear_ed = editor.clone();
             let signout_ed = editor.clone();
-            let emblem_bg: Hsla = gpui::rgba(if is_dark { 0xFFFFFF_18 } else { 0x0F172A_0E }).into();
+            let app_accent: Hsla = match self.kind() {
+                ibis_formats::Kind::Document => gpui::rgb(if is_dark { 0x60A5FA } else { 0x2563EB }).into(),
+                ibis_formats::Kind::Workbook => gpui::rgb(if is_dark { 0x4ADE80 } else { 0x16A34A }).into(),
+                ibis_formats::Kind::Presentation => gpui::rgb(if is_dark { 0xFB923C } else { 0xEA580C }).into(),
+                ibis_formats::Kind::Pdf => gpui::rgb(if is_dark { 0xF87171 } else { 0xDC2626 }).into(),
+            };
+            let emblem_bg: Hsla = gpui::rgba(match (self.kind(), is_dark) {
+                (ibis_formats::Kind::Document, false) => 0x2563EB_1A,
+                (ibis_formats::Kind::Document, true) => 0x3B82F6_29,
+                (ibis_formats::Kind::Workbook, false) => 0x16A34A_1A,
+                (ibis_formats::Kind::Workbook, true) => 0x22C55E_29,
+                (ibis_formats::Kind::Presentation, false) => 0xEA580C_1A,
+                (ibis_formats::Kind::Presentation, true) => 0xF97316_29,
+                (ibis_formats::Kind::Pdf, false) => 0xDC2626_1A,
+                (ibis_formats::Kind::Pdf, true) => 0xEF4444_29,
+            })
+            .into();
             let emblem_rim: Hsla = gpui::rgba(if is_dark { 0xFFFFFF_2E } else { 0xFFFFFF_F2 }).into();
 
             // Zone 1: Floating Apple Liquid Glass Header
@@ -3113,7 +3129,7 @@ impl SlideEditor {
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .child(icon("auto_awesome", 14.0, if is_dark { tokens.text.primary } else { gpui::rgb(0x111827).into() })),
+                                .child(icon("auto_awesome", 14.0, app_accent)),
                         )
                         .child(
                             div()
@@ -3142,12 +3158,7 @@ impl SlideEditor {
                                 .child(icon("delete_sweep", 15.0, tokens.text.secondary))
                                 .on_click(move |_, _, cx| {
                                     let _ = clear_ed.update(cx, |this, cx| {
-                                        if let Some(ai) = this.ai.as_mut() {
-                                            ai.messages.clear();
-                                            ai.queued_messages.clear();
-                                            ai.busy = false;
-                                        }
-                                        cx.notify();
+                                        this.ai_new_chat(cx);
                                     });
                                 }),
                         )

@@ -1,0 +1,16 @@
+[
+  {
+    "utterance": "Tìm lỗi #REF và #DIV/0 trong A1:Z1000",
+    "expected_route": "NativeReady",
+    "parameters": {
+      "workbook_id": "fixture-workbook",
+      "sheet_id": "fixture-sheet-1",
+      "revision": 7,
+      "range": "A1:Z1000",
+      "checks": [
+        "error_values",
+        "broken_references"
+      ]
+    }
+  }
+]

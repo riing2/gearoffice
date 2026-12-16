@@ -1,0 +1,23 @@
+{
+  "rows": [
+    [
+      "Tên",
+      "Số"
+    ],
+    [
+      "An",
+      0
+    ],
+    [
+      null,
+      null
+    ],
+    [
+      "Bình",
+      null
+    ]
+  ],
+  "expected_removed_rows_1_based": [
+    3
+  ]
+}

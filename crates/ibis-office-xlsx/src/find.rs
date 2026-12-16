@@ -59,13 +59,80 @@ pub struct FindPanel {
     pub(crate) by_columns: bool,
     pub(crate) comments: bool,
     pub(crate) results: Vec<FindMatch>,
+    /// Floating modeless overlay offset relative to top-right anchor.
+    pub(crate) drag_offset: Point<Pixels>,
+    /// Active drag state `(mouse_down_pos, initial_drag_offset)`.
+    pub(crate) drag_start: Option<(Point<Pixels>, Point<Pixels>)>,
+    /// Live match/replace status feedback (e.g. "Tìm thấy 12 ô khớp", "Đã thay thế 5 ô").
+    pub(crate) status_note: Option<String>,
     pub(crate) _subscription: Subscription,
 }
 
-/// Check if `text` matches `query` under the given `options`.
+/// Excel wildcard matcher (`*` = any sequence, `?` = single char, `~*`/`~?`/`~~` = literal).
+fn excel_wildcard_match(text_chars: &[char], pat_chars: &[char]) -> bool {
+    let mut ti = 0usize;
+    let mut pi = 0usize;
+    let mut star_pi: Option<usize> = None;
+    let mut star_ti = 0usize;
+    while ti < text_chars.len() {
+        if pi < pat_chars.len() && pat_chars[pi] == '~' && pi + 1 < pat_chars.len() {
+            let lit = pat_chars[pi + 1];
+            if text_chars[ti] == lit {
+                ti += 1;
+                pi += 2;
+                continue;
+            }
+        } else if pi < pat_chars.len() && (pat_chars[pi] == '?' || pat_chars[pi] == text_chars[ti]) {
+            ti += 1;
+            pi += 1;
+            continue;
+        } else if pi < pat_chars.len() && pat_chars[pi] == '*' {
+            star_pi = Some(pi);
+            pi += 1;
+            star_ti = ti;
+            continue;
+        }
+        if let Some(sp) = star_pi {
+            pi = sp + 1;
+            star_ti += 1;
+            ti = star_ti;
+        } else {
+            return false;
+        }
+    }
+    while pi < pat_chars.len() && pat_chars[pi] == '*' {
+        pi += 1;
+    }
+    pi == pat_chars.len()
+}
+
+fn has_unescaped_wildcard(q: &str) -> bool {
+    q.contains('*') || q.contains('?') || q.contains("~*") || q.contains("~?") || q.contains("~~")
+}
+
+/// Check if `text` matches `query` under the given `options` (Unicode-safe + Excel wildcards).
 pub(crate) fn is_match(text: &str, query: &str, options: FindOptions) -> bool {
     if query.is_empty() {
         return false;
+    }
+    let use_wild = has_unescaped_wildcard(query);
+    if use_wild {
+        let (t_norm, q_norm) = if options.match_case {
+            (text.to_string(), query.to_string())
+        } else {
+            (text.to_lowercase(), query.to_lowercase())
+        };
+        let t_chars: Vec<char> = t_norm.chars().collect();
+        let q_chars: Vec<char> = if options.entire_cell {
+            q_norm.chars().collect()
+        } else {
+            let mut v = Vec::with_capacity(q_norm.len() + 2);
+            v.push('*');
+            v.extend(q_norm.chars());
+            v.push('*');
+            v
+        };
+        return excel_wildcard_match(&t_chars, &q_chars);
     }
     if options.match_case {
         if options.entire_cell {
@@ -73,16 +140,15 @@ pub(crate) fn is_match(text: &str, query: &str, options: FindOptions) -> bool {
         } else {
             text.contains(query)
         }
+    } else if options.entire_cell {
+        text.eq_ignore_ascii_case(query) || text.to_lowercase() == query.to_lowercase()
     } else {
-        if options.entire_cell {
-            text.eq_ignore_ascii_case(query) || text.to_lowercase() == query.to_lowercase()
-        } else {
-            text.to_lowercase().contains(&query.to_lowercase())
-        }
+        text.to_lowercase().contains(&query.to_lowercase())
     }
 }
 
-/// Replace `query` in `text` with `with` according to `options`.
+/// Replace `query` in `text` with `with` according to `options` (100% Unicode-safe:
+/// NEVER slices `text` using byte offsets computed on `text.to_lowercase()`!).
 pub(crate) fn replace_text_with_options(text: &str, query: &str, with: &str, options: FindOptions) -> Option<String> {
     if query.is_empty() {
         return None;
@@ -99,20 +165,55 @@ pub(crate) fn replace_text_with_options(text: &str, query: &str, with: &str, opt
         }
         return None;
     }
-    // Case-insensitive partial replacement
-    let lower = text.to_lowercase();
-    let q = query.to_lowercase();
-    if !lower.contains(&q) || lower.len() != text.len() {
-        return text.contains(query).then(|| text.replace(query, with));
+    // Unicode-safe case-insensitive replacement using per-character lowercase spans
+    // (safe even when a Unicode char expands in byte length during `.to_lowercase()`!).
+    let q_chars: Vec<char> = query.to_lowercase().chars().collect();
+    if q_chars.is_empty() {
+        return None;
     }
-    let mut out = String::new();
-    let mut at = 0;
-    while let Some(i) = lower[at..].find(&q) {
-        out.push_str(&text[at..at + i]);
-        out.push_str(with);
-        at += i + q.len();
+    let orig_chars: Vec<char> = text.chars().collect();
+    let lower_per_orig: Vec<Vec<char>> = orig_chars
+        .iter()
+        .map(|c| c.to_lowercase().collect())
+        .collect();
+    let mut flat_lower: Vec<char> = Vec::with_capacity(orig_chars.len());
+    let mut flat_to_orig: Vec<usize> = Vec::with_capacity(orig_chars.len());
+    for (orig_idx, low_seq) in lower_per_orig.iter().enumerate() {
+        for &lc in low_seq {
+            flat_lower.push(lc);
+            flat_to_orig.push(orig_idx);
+        }
     }
-    out.push_str(&text[at..]);
+    if flat_lower.len() < q_chars.len() {
+        return None;
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut matched_any = false;
+    let mut fi = 0usize;
+    let mut last_orig_emitted = 0usize;
+    while fi + q_chars.len() <= flat_lower.len() {
+        if flat_lower[fi..fi + q_chars.len()] == q_chars[..] {
+            let start_orig = flat_to_orig[fi];
+            let end_orig = flat_to_orig[fi + q_chars.len() - 1] + 1;
+            if start_orig >= last_orig_emitted {
+                for &ch in &orig_chars[last_orig_emitted..start_orig] {
+                    out.push(ch);
+                }
+                out.push_str(with);
+                last_orig_emitted = end_orig;
+                matched_any = true;
+                fi += q_chars.len();
+                continue;
+            }
+        }
+        fi += 1;
+    }
+    if !matched_any {
+        return None;
+    }
+    for &ch in &orig_chars[last_orig_emitted..] {
+        out.push(ch);
+    }
     Some(out)
 }
 
@@ -212,33 +313,47 @@ fn replacement_in_sheet(
 
 #[ibis_office_macros::editor_ext(Find)]
 impl SlideEditor {
-    pub fn open_sheet_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // Already open: keep the options and the text, and put the keys in the field again.
-        if let Some(query) = self.sheet_state().and_then(|s| s.find.as_ref()).map(|f| f.query.clone()) {
-            query.update(cx, |q, cx| { q.focus(window, cx); q.select_all(window, cx); });
-            self.sidebar_open = true;
+    fn open_sheet_find_with_mode(&mut self, replace_mode: bool, window: &mut Window, cx: &mut Context<Self>) {
+        // Already open: switch tab if needed, focus & select query, NEVER create a duplicate or touch `sidebar_open` / GearAI!
+        if let Some(query) = self.sheet_state_mut().and_then(|s| s.find.as_mut()).map(|f| {
+            f.replace_mode = replace_mode;
+            f.query.clone()
+        }) {
+            query.update(cx, |q, cx| {
+                q.focus(window, cx);
+                q.select_all(window, cx);
+            });
             cx.notify();
             return;
         }
         let query = cx.new(|cx| InputState::new(window, cx).placeholder(crate::shell::i18n::text("_xlsx.find-what")));
         let replacement = cx.new(|cx| InputState::new(window, cx).placeholder(crate::shell::i18n::text("_xlsx.replace-with")));
-        // Enter is the Next button, Shift+Enter the Previous one.
+        // Enter is Next, Shift+Enter is Previous.
         let subscription = cx.subscribe_in(&query, window, |this, input, event: &InputEvent, window, cx| match event {
             InputEvent::Change => this.last_find_query = input.read(cx).value().to_string(),
             InputEvent::PressEnter { shift, .. } => {
-                this.sheet_find_step(!*shift, cx);
+                let found = this.sheet_find_step(!*shift, cx);
+                if let Some(f) = this.sheet_state_mut().and_then(|s| s.find.as_mut()) {
+                    f.status_note = Some(if found {
+                        "Đã di chuyển tới ô khớp".into()
+                    } else {
+                        "Không tìm thấy ô khớp".into()
+                    });
+                }
                 input.update(cx, |q, cx| q.focus(window, cx));
+                cx.notify();
             }
             _ => {}
         });
-        query.update(cx, |q, cx| { q.focus(window, cx); q.select_all(window, cx); });
+        query.update(cx, |q, cx| {
+            q.focus(window, cx);
+            q.select_all(window, cx);
+        });
         if let Some(s) = self.sheet_state_mut() {
-            s.names = None;
-            s.validation = None;
             s.find = Some(FindPanel {
                 query,
                 replacement,
-                replace_mode: false,
+                replace_mode,
                 formulas: false,
                 match_case: false,
                 entire_cell: false,
@@ -246,12 +361,31 @@ impl SlideEditor {
                 by_columns: false,
                 comments: false,
                 results: Vec::new(),
+                drag_offset: point(px(0.), px(0.)),
+                drag_start: None,
+                status_note: None,
                 _subscription: subscription,
             });
-            s.page_setup = false;
-            s.custom_format = None;
         }
-        self.sidebar_open = true;
+        cx.notify();
+    }
+
+    /// Ctrl+F: opens modeless Find dialog (never shadowed by GearAI!).
+    pub fn open_sheet_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_sheet_find_with_mode(false, window, cx);
+    }
+
+    /// Ctrl+H: opens modeless Replace dialog directly on the Replace tab.
+    pub fn open_sheet_replace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_sheet_find_with_mode(true, window, cx);
+    }
+
+    /// Esc / Close button: closes modeless Find/Replace dialog and returns focus to worksheet grid.
+    pub fn close_sheet_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(s) = self.sheet_state_mut() {
+            s.find = None;
+        }
+        self.focus_handle.focus(window, cx);
         cx.notify();
     }
 
@@ -716,9 +850,357 @@ impl SlideEditor {
         let body = body
             .key_context(FIND_PANEL_CONTEXT)
             .on_action(cx.listener(|this, _: &super::sheet_ui::OpenSheetFind, window, cx| this.open_sheet_find(window, cx)))
+            .on_action(cx.listener(|this, _: &super::sheet_ui::OpenSheetReplace, window, cx| this.open_sheet_replace(window, cx)))
             .on_action(cx.listener(|this, _: &super::sheet_ui::SheetFindNext, window, cx| this.sheet_find_shortcut(true, window, cx)))
             .on_action(cx.listener(|this, _: &super::sheet_ui::SheetFindPrevious, window, cx| this.sheet_find_shortcut(false, window, cx)));
         Some(SidebarPanel { title: "_shell.find-and-replace".into(), body: body.into_any_element() })
+    }
+
+    /// Modeless draggable Apple Optical Liquid Glass Find & Replace popup (`500px` wide)
+    /// floating directly on the Spreadsheet canvas — completely independent of `sidebar_open` and GearAI!
+    pub fn render_find_replace_overlay(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let p = self.sheet_state()?.find.as_ref()?;
+        let query = p.query.clone();
+        let replacement = p.replacement.clone();
+        let replace_mode = p.replace_mode;
+        let formulas = p.formulas;
+        let match_case = p.match_case;
+        let entire_cell = p.entire_cell;
+        let search_workbook = p.search_workbook;
+        let by_columns = p.by_columns;
+        let comments = p.comments;
+        let results = p.results.clone();
+        let drag_offset = p.drag_offset;
+        let status_note = p.status_note.clone();
+
+        let tokens = crate::shell::design_system::GearTheme::current();
+        let is_dark = matches!(tokens.scheme, crate::shell::design_system::ColorScheme::Dark);
+        let glass_style = crate::shell::design_system::GearTheme::glass_border_style();
+        let accent: Hsla = gpui::rgb(if is_dark { 0x4ADE80 } else { 0x16A34A }).into();
+        let glass_bg: Background = if is_dark {
+            gpui::linear_gradient(
+                160.0,
+                gpui::linear_color_stop(gpui::rgba(0x1F2636_E0), 0.0),
+                gpui::linear_color_stop(gpui::rgba(0x151A26_D6), 1.0),
+            )
+        } else {
+            gpui::linear_gradient(
+                160.0,
+                gpui::linear_color_stop(gpui::rgba(0xFFFFFF_E6), 0.0),
+                gpui::linear_color_stop(gpui::rgba(0xF8FAFC_D9), 1.0),
+            )
+        };
+        let glass_rim: Hsla = gpui::rgba(if is_dark { 0xFFFFFF_33 } else { 0xFFFFFF_F5 }).into();
+        let tab_active_bg: Hsla = gpui::rgba(if is_dark { 0x22C55E_2E } else { 0x16A34A_18 }).into();
+
+        let get_values = |this: &SlideEditor, cx: &Context<SlideEditor>| {
+            let p = this.sheet_state().and_then(|s| s.find.as_ref());
+            let q = p.map(|p| p.query.read(cx).value().to_string()).unwrap_or_default();
+            let r = p.map(|p| p.replacement.read(cx).value().to_string()).unwrap_or_default();
+            let opts = p.map_or(FindOptions::default(), |p| FindOptions {
+                formulas: p.formulas,
+                match_case: p.match_case,
+                entire_cell: p.entire_cell,
+                search_workbook: p.search_workbook,
+                by_columns: p.by_columns,
+                comments: p.comments,
+            });
+            (q, r, opts)
+        };
+
+        let current_slide = self.current_slide;
+        let current_cell = self.current_cell();
+
+        let header = h_flex()
+            .id("xlsx-find-overlay-drag-bar")
+            .w_full()
+            .px(px(14.))
+            .py(px(9.))
+            .items_center()
+            .justify_between()
+            .cursor_grab()
+            .on_mouse_down(MouseButton::Left, cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                if let Some(f) = this.sheet_state_mut().and_then(|s| s.find.as_mut()) {
+                    f.drag_start = Some((event.position, f.drag_offset));
+                }
+                cx.stop_propagation();
+            }))
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+                if let Some(f) = this.sheet_state_mut().and_then(|s| s.find.as_mut())
+                    && let Some((down, orig)) = f.drag_start
+                {
+                    if event.dragging() {
+                        f.drag_offset = point(orig.x + (event.position.x - down.x), orig.y + (event.position.y - down.y));
+                        cx.notify();
+                    } else {
+                        f.drag_start = None;
+                    }
+                }
+            }))
+            .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                if let Some(f) = this.sheet_state_mut().and_then(|s| s.find.as_mut()) {
+                    f.drag_start = None;
+                }
+                cx.stop_propagation();
+            }))
+            .child(
+                h_flex()
+                    .gap(px(6.))
+                    .items_center()
+                    .child(
+                        div()
+                            .id("xlsx-find-tab-search")
+                            .px(px(10.))
+                            .py(px(4.))
+                            .rounded_full()
+                            .cursor_pointer()
+                            .text_size(px(12.))
+                            .font_weight(if !replace_mode { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
+                            .bg(if !replace_mode { tab_active_bg } else { gpui::transparent_black() })
+                            .text_color(if !replace_mode { accent } else { tokens.text.secondary })
+                            .on_click(cx.listener(|this, _, window, cx| this.open_sheet_find(window, cx)))
+                            .child("Tìm kiếm (Ctrl+F)"),
+                    )
+                    .child(
+                        div()
+                            .id("xlsx-find-tab-replace")
+                            .px(px(10.))
+                            .py(px(4.))
+                            .rounded_full()
+                            .cursor_pointer()
+                            .text_size(px(12.))
+                            .font_weight(if replace_mode { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
+                            .bg(if replace_mode { tab_active_bg } else { gpui::transparent_black() })
+                            .text_color(if replace_mode { accent } else { tokens.text.secondary })
+                            .on_click(cx.listener(|this, _, window, cx| this.open_sheet_replace(window, cx)))
+                            .child("Thay thế (Ctrl+H)"),
+                    ),
+            )
+            .child(
+                div()
+                    .id("xlsx-find-overlay-close")
+                    .size(px(26.))
+                    .rounded_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .hover(|s| s.bg(gpui::rgba(if is_dark { 0xFFFFFF_1A } else { 0x0F172A_0D })))
+                    .text_size(px(14.))
+                    .text_color(tokens.text.secondary)
+                    .on_click(cx.listener(|this, _, window, cx| this.close_sheet_find(window, cx)))
+                    .child("×"),
+            );
+
+        let mut content = v_flex()
+            .w_full()
+            .px(px(14.))
+            .pb(px(12.))
+            .gap(px(8.))
+            .child(crate::shell::chrome::text_field(&query).full_width().select_on_focus())
+            .when(replace_mode, |d| {
+                d.child(crate::shell::chrome::text_field(&replacement).full_width().select_on_focus())
+            })
+            .child(
+                h_flex()
+                    .w_full()
+                    .flex_wrap()
+                    .gap(px(8.))
+                    .child(crate::shell::chrome::checkbox_button("ov-find-case", "Hoa/thường", match_case, false, cx.listener(move |this, _, _, cx| {
+                        if let Some(p) = this.sheet_state_mut().and_then(|s| s.find.as_mut()) { p.match_case = !match_case; }
+                        cx.notify();
+                    })))
+                    .child(crate::shell::chrome::checkbox_button("ov-find-entire", "Khớp toàn ô", entire_cell, false, cx.listener(move |this, _, _, cx| {
+                        if let Some(p) = this.sheet_state_mut().and_then(|s| s.find.as_mut()) { p.entire_cell = !entire_cell; }
+                        cx.notify();
+                    })))
+                    .child(crate::shell::chrome::checkbox_button("ov-find-formulas", "Công thức", formulas, false, cx.listener(move |this, _, _, cx| {
+                        if let Some(p) = this.sheet_state_mut().and_then(|s| s.find.as_mut()) { p.formulas = !formulas; }
+                        cx.notify();
+                    })))
+                    .child(crate::shell::chrome::checkbox_button("ov-find-wb", "Toàn workbook", search_workbook, false, cx.listener(move |this, _, _, cx| {
+                        if let Some(p) = this.sheet_state_mut().and_then(|s| s.find.as_mut()) { p.search_workbook = !search_workbook; }
+                        cx.notify();
+                    })))
+                    .child(crate::shell::chrome::checkbox_button("ov-find-cols", "Theo cột", by_columns, false, cx.listener(move |this, _, _, cx| {
+                        if let Some(p) = this.sheet_state_mut().and_then(|s| s.find.as_mut()) { p.by_columns = !by_columns; }
+                        cx.notify();
+                    })))
+                    .child(crate::shell::chrome::checkbox_button("ov-find-comments", "Ghi chú", comments, false, cx.listener(move |this, _, _, cx| {
+                        if let Some(p) = this.sheet_state_mut().and_then(|s| s.find.as_mut()) { p.comments = !comments; }
+                        cx.notify();
+                    }))),
+            )
+            .child(
+                h_flex()
+                    .w_full()
+                    .flex_wrap()
+                    .gap(px(6.))
+                    .child(crate::shell::chrome::find_nav_button("ov-find-prev", crate::shell::chrome::FindNav::Previous).on_click(cx.listener(move |this, _, _, cx| {
+                        let (q, _, opts) = get_values(this, cx);
+                        let ok = this.find_prev_cell_with_options(&q, opts, cx);
+                        if let Some(f) = this.sheet_state_mut().and_then(|s| s.find.as_mut()) {
+                            f.status_note = Some(if ok { "Đã chuyển tới kết quả trước".into() } else { "Không tìm thấy ô khớp".into() });
+                        }
+                        cx.notify();
+                    })))
+                    .child(crate::shell::chrome::find_nav_button("ov-find-next", crate::shell::chrome::FindNav::Next).on_click(cx.listener(move |this, _, _, cx| {
+                        let (q, _, opts) = get_values(this, cx);
+                        let ok = this.find_next_cell_with_options(&q, opts, cx);
+                        if let Some(f) = this.sheet_state_mut().and_then(|s| s.find.as_mut()) {
+                            f.status_note = Some(if ok { "Đã chuyển tới kết quả tiếp".into() } else { "Không tìm thấy ô khớp".into() });
+                        }
+                        cx.notify();
+                    })))
+                    .child(crate::shell::chrome::find_nav_button("ov-find-all", crate::shell::chrome::FindNav::All).on_click(cx.listener(move |this, _, _, cx| {
+                        let (q, _, opts) = get_values(this, cx);
+                        this.find_all_cells(&q, opts, cx);
+                        let count = this.sheet_state().and_then(|s| s.find.as_ref()).map_or(0, |f| f.results.len());
+                        if let Some(f) = this.sheet_state_mut().and_then(|s| s.find.as_mut()) {
+                            f.status_note = Some(format!("Tìm thấy {count} kết quả · GearEngine · 0 token"));
+                        }
+                        cx.notify();
+                    })))
+                    .when(replace_mode, |d| {
+                        d.child(crate::shell::chrome::action_button("ov-replace-one").small().label("Thay thế").on_click(cx.listener(move |this, _, _, cx| {
+                            let (q, r, opts) = get_values(this, cx);
+                            this.replace_one_with_options(&q, &r, opts, cx);
+                            if let Some(f) = this.sheet_state_mut().and_then(|s| s.find.as_mut()) {
+                                f.status_note = Some("Đã thực hiện thay thế tại ô khớp · GearEngine".into());
+                            }
+                            cx.notify();
+                        })))
+                        .child(crate::shell::chrome::action_button("ov-replace-all").small().label("Thay tất cả").on_click(cx.listener(move |this, _, _, cx| {
+                            let (q, r, opts) = get_values(this, cx);
+                            let replaced = this.replace_all_cells_with_options(&q, &r, opts, cx);
+                            if let Some(f) = this.sheet_state_mut().and_then(|s| s.find.as_mut()) {
+                                f.status_note = Some(format!("Đã thay thế {replaced} ô · GearEngine · 0 token"));
+                            }
+                            cx.notify();
+                        })))
+                    }),
+            );
+
+        if let Some(note) = status_note {
+            content = content.child(
+                div()
+                    .text_size(px(11.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(tokens.text.secondary)
+                    .child(SharedString::from(note)),
+            );
+        }
+
+        if !results.is_empty() {
+            let mut list = div()
+                .id("ov-find-results-list")
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .max_h(px(190.))
+                .overflow_y_scroll();
+            for m in results.iter().take(200) {
+                let is_sel = m.slide == current_slide && current_cell == Some((m.column, m.row));
+                let (slide, r, c) = (m.slide, m.row, m.column);
+                let display_text = if let Some(ref f) = m.formula {
+                    format!("{} ({})", m.text, f)
+                } else {
+                    m.text.clone()
+                };
+                list = list.child(
+                    h_flex()
+                        .gap(px(8.))
+                        .px(px(6.))
+                        .py(px(3.))
+                        .rounded(px(6.))
+                        .cursor_pointer()
+                        .when(is_sel, |el| el.bg(tab_active_bg))
+                        .hover(move |el| el.bg(gpui::rgba(if is_dark { 0xFFFFFF_12 } else { 0x0F172A_0A })))
+                        .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                            this.jump_to_sheet_cell(slide, r, c, cx);
+                        }))
+                        .child(
+                            div()
+                                .min_w(px(56.))
+                                .text_size(px(11.5))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(accent)
+                                .child(m.reference.clone()),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_size(px(11.5))
+                                .text_color(tokens.text.primary)
+                                .truncate()
+                                .child(display_text),
+                        ),
+                );
+            }
+            content = content
+                .child(div().w_full().h(px(1.)).bg(tokens.borders.hairline))
+                .child(
+                    h_flex()
+                        .w_full()
+                        .justify_between()
+                        .child(div().text_size(px(11.)).font_weight(FontWeight::SEMIBOLD).text_color(tokens.text.secondary).child("Kết quả tìm kiếm"))
+                        .child(div().text_size(px(11.)).text_color(tokens.text.tertiary).child(format!("{} ô", results.len()))),
+                )
+                .child(list);
+        }
+
+        let card = v_flex()
+            .id("xlsx-modeless-find-replace-dialog")
+            .w(px(500.))
+            .rounded(px(18.))
+            .bg(glass_bg)
+            .border_style(glass_style)
+            .border_1()
+            .border_color(glass_rim)
+            .shadow(vec![
+                gpui::BoxShadow {
+                    color: gpui::rgba(if is_dark { 0x000000_5C } else { 0x0F172A_22 }).into(),
+                    offset: point(px(0.), px(12.)),
+                    blur_radius: px(32.),
+                    spread_radius: px(0.),
+                    inset: false,
+                },
+                gpui::BoxShadow {
+                    color: gpui::rgba(if is_dark { 0xFFFFFF_24 } else { 0xFFFFFF_FA }).into(),
+                    offset: point(px(0.), px(1.5)),
+                    blur_radius: px(2.),
+                    spread_radius: px(0.),
+                    inset: true,
+                },
+            ])
+            .occlude()
+            .key_context(FIND_PANEL_CONTEXT)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key == "escape" {
+                    this.close_sheet_find(window, cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .on_action(cx.listener(|this, _: &super::sheet_ui::OpenSheetFind, window, cx| this.open_sheet_find(window, cx)))
+            .on_action(cx.listener(|this, _: &super::sheet_ui::OpenSheetReplace, window, cx| this.open_sheet_replace(window, cx)))
+            .on_action(cx.listener(|this, _: &super::sheet_ui::SheetFindNext, window, cx| this.sheet_find_shortcut(true, window, cx)))
+            .on_action(cx.listener(|this, _: &super::sheet_ui::SheetFindPrevious, window, cx| this.sheet_find_shortcut(false, window, cx)))
+            .child(header)
+            .child(content);
+
+        Some(
+            div()
+                .absolute()
+                .top(px(14.) + drag_offset.y)
+                .right(px(18.) - drag_offset.x)
+                .child(card)
+                .into_any_element(),
+        )
     }
 }
 
@@ -760,6 +1242,21 @@ mod tests {
         let opt_entire = FindOptions { entire_cell: true, ..Default::default() };
         assert_eq!(replace_text_with_options("Apple", "apple", "Orange", opt_entire).as_deref(), Some("Orange"));
         assert_eq!(replace_text_with_options("Apple Tree", "Apple", "Orange", opt_entire), None);
+
+        // Unicode Vietnamese & multi-byte case folding (e.g. Turkish İ expands byte length on to_lowercase!)
+        assert_eq!(
+            replace_text_with_options("Xã GIAO THỦY - tỉnh Ninh Bình", "giao thủy", "Giao Tiến", opt_def).as_deref(),
+            Some("Xã Giao Tiến - tỉnh Ninh Bình")
+        );
+        assert_eq!(
+            replace_text_with_options("İstanbul Alpha", "alpha", "Beta", opt_def).as_deref(),
+            Some("İstanbul Beta")
+        );
+        // Excel wildcards (*, ?, ~*)
+        assert!(is_match("Xã Giao Thủy", "Xã * Thủy", opt_def));
+        assert!(is_match("00123", "00??3", opt_def));
+        assert!(is_match("A*B", "A~*B", opt_def));
+        assert!(!is_match("AXB", "A~*B", opt_def));
     }
 }
 

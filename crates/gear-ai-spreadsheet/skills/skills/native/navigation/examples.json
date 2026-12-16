@@ -1,0 +1,23 @@
+[
+  {
+    "utterance": "Đi tới ô H20000",
+    "expected_route": "NativeReady",
+    "parameters": {
+      "workbook_id": "fixture-workbook",
+      "sheet_id": "fixture-sheet-1",
+      "revision": 7,
+      "action": "go_to",
+      "target_cell": "H20000"
+    }
+  },
+  {
+    "utterance": "Cố định hàng đầu",
+    "expected_route": "NativeReady",
+    "parameters": {
+      "workbook_id": "fixture-workbook",
+      "sheet_id": "fixture-sheet-1",
+      "revision": 7,
+      "action": "freeze_top_row"
+    }
+  }
+]

@@ -4949,6 +4949,33 @@ impl SlideEditor {
         };
         self.body_width = f32::from(window.viewport_size().width) - paddings_total_of(window) - crate::safe_area::current()[0] - crate::safe_area::current()[2];
         let body = with_format!(self, render_body(self, window, cx));
+        let word_reveal_seq = if self.kind() == ibis_formats::Kind::Document {
+            self.ai.as_ref().map(|a| a.word_reveal_seq).unwrap_or(0)
+        } else {
+            0
+        };
+        let body = if word_reveal_seq > 0
+            && !crate::design_system::GearTheme::effective_reduce_motion(cx.reduce_motion())
+        {
+            div()
+                .id(("ai-word-reveal-stage", word_reveal_seq))
+                .size_full()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
+                .child(body)
+                .with_animation(
+                    ("ai-word-reveal-anim", word_reveal_seq),
+                    Animation::new(std::time::Duration::from_millis(480))
+                        .with_easing(|t| 1.0 - (1.0 - t).powi(3)),
+                    |el, t| el.opacity(0.22 + 0.78 * t).pt(px((1.0 - t) * 8.0)),
+                )
+                .into_any_element()
+        } else {
+            body
+        };
         // K0089: a row of the body that goes under the toolbar in a narrow touch window (the worksheet's formula bar); it is drawn after the body, which leaves it out.
         let bottom_row = if at_bottom && !focus { with_format!(self, render_bottom_row(self, window, cx)) } else { None };
         if self.grid_only {

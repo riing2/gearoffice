@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Thiết kế công thức từ yêu cầu nghiệp vụ",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "workbook_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "sheet_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "range": {
+      "type": "string",
+      "pattern": "^\\$?[A-Z]{1,3}\\$?[1-9][0-9]{0,6}(?::\\$?[A-Z]{1,3}\\$?[1-9][0-9]{0,6})?$"
+    },
+    "target_range": {
+      "type": "string",
+      "pattern": "^\\$?[A-Z]{1,3}\\$?[1-9][0-9]{0,6}(?::\\$?[A-Z]{1,3}\\$?[1-9][0-9]{0,6})?$"
+    },
+    "requirement": {
+      "type": "string",
+      "minLength": 1
+    },
+    "known_columns": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Z]{1,3}$"
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    }
+  },
+  "required": [
+    "workbook_id",
+    "sheet_id",
+    "revision",
+    "range",
+    "target_range",
+    "requirement",
+    "known_columns"
+  ]
+}

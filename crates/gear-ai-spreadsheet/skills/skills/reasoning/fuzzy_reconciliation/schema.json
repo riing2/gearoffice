@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Đề xuất đối chiếu gần đúng",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "workbook_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "sheet_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "left_range": {
+      "type": "string",
+      "pattern": "^\\$?[A-Z]{1,3}\\$?[1-9][0-9]{0,6}(?::\\$?[A-Z]{1,3}\\$?[1-9][0-9]{0,6})?$"
+    },
+    "right_range": {
+      "type": "string",
+      "pattern": "^\\$?[A-Z]{1,3}\\$?[1-9][0-9]{0,6}(?::\\$?[A-Z]{1,3}\\$?[1-9][0-9]{0,6})?$"
+    },
+    "right_sheet_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "left_name_column": {
+      "type": "string",
+      "pattern": "^[A-Z]{1,3}$"
+    },
+    "right_name_column": {
+      "type": "string",
+      "pattern": "^[A-Z]{1,3}$"
+    },
+    "exact_key_columns": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Z]{1,3}$"
+      },
+      "minItems": 0
+    },
+    "max_candidates_per_row": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 10
+    }
+  },
+  "required": [
+    "workbook_id",
+    "sheet_id",
+    "revision",
+    "left_range",
+    "right_range",
+    "right_sheet_id",
+    "left_name_column",
+    "right_name_column",
+    "exact_key_columns",
+    "max_candidates_per_row"
+  ]
+}

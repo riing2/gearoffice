@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Gộp hoặc tách ô",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "workbook_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "sheet_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "range": {
+      "type": "string",
+      "pattern": "^\\$?[A-Z]{1,3}\\$?[1-9][0-9]{0,6}(?::\\$?[A-Z]{1,3}\\$?[1-9][0-9]{0,6})?$"
+    },
+    "action": {
+      "type": "string",
+      "enum": [
+        "merge",
+        "merge_center",
+        "unmerge"
+      ]
+    },
+    "non_anchor_policy": {
+      "type": "string",
+      "enum": [
+        "reject",
+        "discard_after_preview"
+      ]
+    }
+  },
+  "required": [
+    "workbook_id",
+    "sheet_id",
+    "revision",
+    "range",
+    "action",
+    "non_anchor_policy"
+  ]
+}

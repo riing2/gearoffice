@@ -1,0 +1,21 @@
+[
+  {
+    "utterance": "Lọc A1:F100 chỉ trạng thái Hoàn thành ở cột E",
+    "expected_route": "NativeReady",
+    "parameters": {
+      "workbook_id": "fixture-workbook",
+      "sheet_id": "fixture-sheet-1",
+      "revision": 7,
+      "range": "A1:F100",
+      "action": "apply",
+      "predicates": [
+        {
+          "column": "E",
+          "operator": "equals",
+          "value": "Hoàn thành"
+        }
+      ],
+      "combine": "and"
+    }
+  }
+]

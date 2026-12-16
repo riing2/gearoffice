@@ -1,0 +1,16 @@
+[
+  {
+    "utterance": "Bỏ khoảng trắng đầu cuối trong B2:B200",
+    "expected_route": "NativeReady",
+    "parameters": {
+      "workbook_id": "fixture-workbook",
+      "sheet_id": "fixture-sheet-1",
+      "revision": 7,
+      "range": "B2:B200",
+      "operations": [
+        "trim_edges"
+      ],
+      "skip_formulas": true
+    }
+  }
+]

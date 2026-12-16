@@ -1,0 +1,145 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Kiểm tra dữ liệu thiếu hoặc sai kiểu",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "workbook_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "sheet_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "range": {
+      "type": "string",
+      "pattern": "^\\$?[A-Z]{1,3}\\$?[1-9][0-9]{0,6}(?::\\$?[A-Z]{1,3}\\$?[1-9][0-9]{0,6})?$"
+    },
+    "column": {
+      "type": "string",
+      "pattern": "^[A-Z]{1,3}$"
+    },
+    "rule": {
+      "type": "string",
+      "enum": [
+        "required",
+        "unique",
+        "text_digits",
+        "strict_date",
+        "number_range",
+        "allowed_values"
+      ]
+    },
+    "digit_count": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 128
+    },
+    "date_format": {
+      "type": "string",
+      "enum": [
+        "dd/MM/yyyy",
+        "yyyy-MM-dd",
+        "MM/dd/yyyy"
+      ]
+    },
+    "minimum": {
+      "type": "number"
+    },
+    "maximum": {
+      "type": "number"
+    },
+    "allowed_values": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "minItems": 1
+    }
+  },
+  "required": [
+    "workbook_id",
+    "sheet_id",
+    "revision",
+    "range",
+    "column",
+    "rule"
+  ],
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "rule": {
+            "const": "text_digits"
+          }
+        },
+        "required": [
+          "rule"
+        ]
+      },
+      "then": {
+        "required": [
+          "digit_count"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "rule": {
+            "const": "strict_date"
+          }
+        },
+        "required": [
+          "rule"
+        ]
+      },
+      "then": {
+        "required": [
+          "date_format"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "rule": {
+            "const": "number_range"
+          }
+        },
+        "required": [
+          "rule"
+        ]
+      },
+      "then": {
+        "required": [
+          "minimum",
+          "maximum"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "rule": {
+            "const": "allowed_values"
+          }
+        },
+        "required": [
+          "rule"
+        ]
+      },
+      "then": {
+        "required": [
+          "allowed_values"
+        ]
+      }
+    }
+  ]
+}

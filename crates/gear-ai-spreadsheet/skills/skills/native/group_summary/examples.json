@@ -1,0 +1,22 @@
+[
+  {
+    "utterance": "Đếm hồ sơ theo đơn vị cột B trong A1:F1000, có tiêu đề",
+    "expected_route": "NativeReady",
+    "parameters": {
+      "workbook_id": "fixture-workbook",
+      "sheet_id": "fixture-sheet-1",
+      "revision": 7,
+      "range": "A1:F1000",
+      "group_keys": [
+        "B"
+      ],
+      "has_header": true,
+      "metrics": [
+        {
+          "function": "count_rows"
+        }
+      ],
+      "row_scope": "all"
+    }
+  }
+]

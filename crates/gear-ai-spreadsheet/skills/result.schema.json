@@ -1,0 +1,111 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "command_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "workbook_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "sheet_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "turn_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "revision_before": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "revision_after": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "succeeded",
+        "no_change",
+        "needs_input",
+        "preview",
+        "rejected",
+        "cancelled",
+        "unsupported",
+        "failed"
+      ]
+    },
+    "provider_calls": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "input_tokens": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "output_tokens": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "rows_processed": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "cells_modified": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "rows_removed": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "undo_id": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "elapsed_ms": {
+      "type": "number",
+      "minimum": 0
+    },
+    "summary": {
+      "type": "string",
+      "minLength": 1
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "minItems": 0
+    },
+    "missing_fields": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "minItems": 0
+    }
+  },
+  "required": [
+    "command_id",
+    "workbook_id",
+    "sheet_id",
+    "turn_id",
+    "revision_before",
+    "revision_after",
+    "status",
+    "provider_calls",
+    "elapsed_ms",
+    "summary",
+    "warnings"
+  ]
+}

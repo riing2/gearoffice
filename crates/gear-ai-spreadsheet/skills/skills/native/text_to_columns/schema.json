@@ -1,0 +1,94 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Tách chuỗi theo dấu phân cách",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "workbook_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "sheet_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "source_range": {
+      "type": "string",
+      "pattern": "^\\$?[A-Z]{1,3}\\$?[1-9][0-9]{0,6}(?::\\$?[A-Z]{1,3}\\$?[1-9][0-9]{0,6})?$"
+    },
+    "destination": {
+      "type": "string",
+      "pattern": "^\\$?[A-Z]{1,3}\\$?[1-9][0-9]{0,6}(?::\\$?[A-Z]{1,3}\\$?[1-9][0-9]{0,6})?$"
+    },
+    "delimiter": {
+      "type": "string",
+      "enum": [
+        "comma",
+        "semicolon",
+        "tab",
+        "space",
+        "custom"
+      ]
+    },
+    "custom_delimiter": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 8
+    },
+    "quote_mode": {
+      "type": "string",
+      "enum": [
+        "csv",
+        "literal"
+      ]
+    },
+    "output_type": {
+      "type": "string",
+      "enum": [
+        "text",
+        "infer"
+      ]
+    },
+    "overwrite": {
+      "type": "string",
+      "enum": [
+        "reject_non_empty",
+        "replace"
+      ]
+    }
+  },
+  "required": [
+    "workbook_id",
+    "sheet_id",
+    "revision",
+    "source_range",
+    "destination",
+    "delimiter",
+    "quote_mode",
+    "output_type",
+    "overwrite"
+  ],
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "delimiter": {
+            "const": "custom"
+          }
+        },
+        "required": [
+          "delimiter"
+        ]
+      },
+      "then": {
+        "required": [
+          "custom_delimiter"
+        ]
+      }
+    }
+  ]
+}

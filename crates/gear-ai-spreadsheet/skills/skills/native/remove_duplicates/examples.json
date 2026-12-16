@@ -1,0 +1,67 @@
+[
+  {
+    "utterance": "Xóa trùng theo cột B trong A2:H500, không có tiêu đề, giữ dòng đầu",
+    "expected_route": "NativePreview",
+    "parameters": {
+      "workbook_id": "fixture-workbook",
+      "sheet_id": "fixture-sheet-1",
+      "revision": 7,
+      "range": "A2:H500",
+      "key_columns": [
+        "B"
+      ],
+      "has_header": false,
+      "keep_policy": "first",
+      "comparison_mode": "excel_compatible",
+      "row_scope": "all"
+    }
+  },
+  {
+    "utterance": "Loại bỏ bản ghi trùng cả cột A và C trong A1:D20, có tiêu đề, giữ dòng cuối",
+    "expected_route": "NativePreview",
+    "parameters": {
+      "workbook_id": "fixture-workbook",
+      "sheet_id": "fixture-sheet-1",
+      "revision": 7,
+      "range": "A1:D20",
+      "key_columns": [
+        "A",
+        "C"
+      ],
+      "has_header": true,
+      "keep_policy": "last",
+      "comparison_mode": "excel_compatible",
+      "row_scope": "all"
+    }
+  },
+  {
+    "utterance": "Có bao nhiêu dòng trùng?",
+    "expected_route": "NativeNeedsInput",
+    "must_not_mutate": true
+  },
+  {
+    "utterance": "Đừng xóa dòng trùng",
+    "expected_route": "Chat",
+    "must_not_mutate": true
+  },
+  {
+    "utterance": "Cách xóa trùng thế nào?",
+    "expected_route": "Chat",
+    "must_not_mutate": true
+  },
+  {
+    "utterance": "Xóa tên gần giống nhau",
+    "expected_route": "NeedsAI",
+    "must_not_mutate": true
+  },
+  {
+    "utterance": "Xóa trùng",
+    "expected_route": "NativeNeedsInput",
+    "missing_fields": [
+      "range",
+      "key_columns",
+      "has_header"
+    ],
+    "must_not_mutate": true
+  }
+]

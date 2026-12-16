@@ -1,0 +1,15 @@
+[
+  {
+    "utterance": "Tính tổng B2:B100 vào B101",
+    "expected_route": "NativeReady",
+    "parameters": {
+      "workbook_id": "fixture-workbook",
+      "sheet_id": "fixture-sheet-1",
+      "revision": 7,
+      "target_range": "B101",
+      "formula": "=SUM(B2:B100)",
+      "relative_fill": false,
+      "overwrite": "reject_non_empty"
+    }
+  }
+]

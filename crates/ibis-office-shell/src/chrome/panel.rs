@@ -119,11 +119,20 @@ pub(crate) fn panel_contents(
             if sticky { gpui_kit::base::ScrollBounce::new("sidebar-bounce", &scroll, inner).enabled(true).touch_only().into_any_element() } else { inner.into_any_element() }
         })
         .when(sticky, |d| {
-            d.child(always_visible_scrollbar_overlay(
-                "sidebar-scrollbar",
-                scroll,
-                None,
-            ))
+            // Inset scrollbar top/bottom by 12px so it NEVER pokes outside the rounded(20px) glass corners.
+            d.child(
+                div()
+                    .absolute()
+                    .top(px(12.))
+                    .bottom(px(12.))
+                    .right(px(2.))
+                    .w(px(10.))
+                    .child(always_visible_scrollbar_overlay(
+                        "sidebar-scrollbar",
+                        scroll,
+                        None,
+                    )),
+            )
         });
     let flow = v_flex()
         .w_full()

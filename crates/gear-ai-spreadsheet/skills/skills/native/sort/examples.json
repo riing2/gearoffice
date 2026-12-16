@@ -1,0 +1,20 @@
+[
+  {
+    "utterance": "Sắp xếp A1:D50 theo cột C giảm dần, có tiêu đề",
+    "expected_route": "NativeReady",
+    "parameters": {
+      "workbook_id": "fixture-workbook",
+      "sheet_id": "fixture-sheet-1",
+      "revision": 7,
+      "range": "A1:D50",
+      "keys": [
+        {
+          "column": "C",
+          "direction": "desc"
+        }
+      ],
+      "has_header": true,
+      "row_scope": "all"
+    }
+  }
+]

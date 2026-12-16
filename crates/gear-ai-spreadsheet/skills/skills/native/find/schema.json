@@ -1,0 +1,95 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Tìm kiếm trong bảng tính",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "workbook_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "sheet_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "scope": {
+      "type": "string",
+      "enum": [
+        "selection",
+        "sheet",
+        "workbook"
+      ]
+    },
+    "range": {
+      "type": "string",
+      "pattern": "^\\$?[A-Z]{1,3}\\$?[1-9][0-9]{0,6}(?::\\$?[A-Z]{1,3}\\$?[1-9][0-9]{0,6})?$"
+    },
+    "query": {
+      "type": "string",
+      "minLength": 1
+    },
+    "look_in": {
+      "type": "string",
+      "enum": [
+        "values",
+        "formulas",
+        "comments"
+      ]
+    },
+    "match_case": {
+      "type": "boolean"
+    },
+    "whole_cell": {
+      "type": "boolean"
+    },
+    "pattern": {
+      "type": "string",
+      "enum": [
+        "literal",
+        "excel_wildcard"
+      ]
+    },
+    "direction": {
+      "type": "string",
+      "enum": [
+        "rows",
+        "columns"
+      ]
+    }
+  },
+  "required": [
+    "workbook_id",
+    "sheet_id",
+    "revision",
+    "scope",
+    "query",
+    "look_in",
+    "match_case",
+    "whole_cell",
+    "pattern",
+    "direction"
+  ],
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "scope": {
+            "const": "selection"
+          }
+        },
+        "required": [
+          "scope"
+        ]
+      },
+      "then": {
+        "required": [
+          "range"
+        ]
+      }
+    }
+  ]
+}

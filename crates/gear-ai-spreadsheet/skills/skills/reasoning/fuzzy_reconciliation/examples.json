@@ -1,0 +1,18 @@
+[
+  {
+    "utterance": "Đối chiếu các tên gần giống nhau ở cột B của hai bảng",
+    "expected_route": "NeedsAI",
+    "parameters": {
+      "workbook_id": "fixture-workbook",
+      "sheet_id": "fixture-sheet-1",
+      "revision": 7,
+      "left_range": "A1:C100",
+      "right_range": "A1:C110",
+      "right_sheet_id": "fixture-sheet-2",
+      "left_name_column": "B",
+      "right_name_column": "B",
+      "exact_key_columns": [],
+      "max_candidates_per_row": 3
+    }
+  }
+]

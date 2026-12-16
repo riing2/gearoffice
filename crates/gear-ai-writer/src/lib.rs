@@ -38,7 +38,8 @@ pub use prompts::{
 };
 pub use skill_engine::{
     AdminSkillId, EditingSkillId, ResolvedSkillTurn, SkillCategory, SkillId, SkillTokenMetrics,
-    WriterIntent, all_skills_combined_chars, estimate_tokens, route_intent_and_skill,
+    WriterIntent, all_skills_combined_chars, estimate_tokens, is_commit_confirmation,
+    route_intent_and_skill,
 };
 pub use recovery::{WriterErrorRecovery, WriterRecoveryAction};
 pub use state::{

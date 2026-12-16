@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Tạo công thức đã xác định tham số",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "workbook_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "sheet_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "target_range": {
+      "type": "string",
+      "pattern": "^\\$?[A-Z]{1,3}\\$?[1-9][0-9]{0,6}(?::\\$?[A-Z]{1,3}\\$?[1-9][0-9]{0,6})?$"
+    },
+    "formula": {
+      "type": "string",
+      "pattern": "^="
+    },
+    "relative_fill": {
+      "type": "boolean"
+    },
+    "overwrite": {
+      "type": "string",
+      "enum": [
+        "reject_non_empty",
+        "replace"
+      ]
+    }
+  },
+  "required": [
+    "workbook_id",
+    "sheet_id",
+    "revision",
+    "target_range",
+    "formula",
+    "relative_fill",
+    "overwrite"
+  ]
+}

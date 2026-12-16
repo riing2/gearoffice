@@ -1,0 +1,16 @@
+[
+  {
+    "utterance": "Chuyển B2:B200 sang Text, giữ số 0 ở đầu",
+    "expected_route": "NativeReady",
+    "parameters": {
+      "workbook_id": "fixture-workbook",
+      "sheet_id": "fixture-sheet-1",
+      "revision": 7,
+      "range": "B2:B200",
+      "target_type": "text",
+      "locale": "vi-VN",
+      "preserve_leading_zero": true,
+      "invalid_policy": "abort"
+    }
+  }
+]

@@ -1,0 +1,15 @@
+[
+  {
+    "utterance": "Chèn 2 hàng trước hàng 5",
+    "expected_route": "NativePreview",
+    "parameters": {
+      "workbook_id": "fixture-workbook",
+      "sheet_id": "fixture-sheet-1",
+      "revision": 7,
+      "axis": "row",
+      "action": "insert",
+      "start_index_1_based": 5,
+      "count": 2
+    }
+  }
+]

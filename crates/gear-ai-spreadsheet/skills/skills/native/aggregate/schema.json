@@ -1,0 +1,122 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Tính toán và thống kê trực tiếp",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "workbook_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "sheet_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "range": {
+      "type": "string",
+      "pattern": "^\\$?[A-Z]{1,3}\\$?[1-9][0-9]{0,6}(?::\\$?[A-Z]{1,3}\\$?[1-9][0-9]{0,6})?$"
+    },
+    "function": {
+      "type": "string",
+      "enum": [
+        "sum",
+        "count",
+        "counta",
+        "average",
+        "min",
+        "max",
+        "countif",
+        "sumif"
+      ]
+    },
+    "criterion": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "operator": {
+          "type": "string",
+          "enum": [
+            "equals",
+            "not_equals",
+            "gt",
+            "gte",
+            "lt",
+            "lte",
+            "contains"
+          ]
+        },
+        "value": {
+          "type": [
+            "number",
+            "string",
+            "boolean"
+          ]
+        }
+      },
+      "required": [
+        "operator",
+        "value"
+      ]
+    },
+    "sum_range": {
+      "type": "string",
+      "pattern": "^\\$?[A-Z]{1,3}\\$?[1-9][0-9]{0,6}(?::\\$?[A-Z]{1,3}\\$?[1-9][0-9]{0,6})?$"
+    },
+    "row_scope": {
+      "type": "string",
+      "enum": [
+        "all",
+        "visible_only"
+      ]
+    }
+  },
+  "required": [
+    "workbook_id",
+    "sheet_id",
+    "revision",
+    "range",
+    "function",
+    "row_scope"
+  ],
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "function": {
+            "const": "countif"
+          }
+        },
+        "required": [
+          "function"
+        ]
+      },
+      "then": {
+        "required": [
+          "criterion"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "function": {
+            "const": "sumif"
+          }
+        },
+        "required": [
+          "function"
+        ]
+      },
+      "then": {
+        "required": [
+          "criterion",
+          "sum_range"
+        ]
+      }
+    }
+  ]
+}

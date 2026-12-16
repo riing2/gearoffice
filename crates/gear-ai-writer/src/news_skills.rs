@@ -52,6 +52,10 @@ impl NewsSkillId {
         }
     }
 
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|s| s.id() == id)
+    }
+
     pub fn name_vi(self) -> &'static str {
         match self {
             Self::Conference => "Hội nghị, kỳ họp",
@@ -203,25 +207,28 @@ pub fn compose_news_skill_prompt(skill: NewsSkillId) -> String {
         "=== CHẾ ĐỘ BIÊN TẬP TIN BÀI CỔNG THÔNG TIN (Skill: {} — {}) ===\n\
          {NEWS_CORE_SKILL_MD}\n\n\
          {}\n\n\
-         === HỢP ĐỒNG ĐẦU RA BẮT BUỘC (KHÔNG CẦN ĐỊNH DẠNG THỦ CÔNG) ===\n\
+         === HỢP ĐỒNG ĐẦU RA BẮT BUỘC (THỐNG NHẤT RUST -> AI -> VALIDATOR) ===\n\
          - Nếu người dùng CHƯA cung cấp đủ dữ kiện cốt lõi (sự kiện/chủ thể, thời gian/địa bàn, nội dung chính): HÃY HỎI LÀM RÕ ngắn gọn bằng tiếng Việt tự nhiên trước khi tạo bản thảo — KHÔNG tự bịa tên người, chức vụ, số liệu hay phát biểu.\n\
-         - Khi ĐỦ dữ kiện, gọi `docx_create_structured_document` với `content` là JSON `NewsDraft` hợp lệ theo đúng schema:\n\
+         - Khi ĐỦ dữ kiện, gọi `docx_create_structured_document` với đúng 2 trường `doc_type: \"news_article\"` và `news_draft` theo schema chuẩn:\n\
          {{\n\
            \"doc_type\": \"news_article\",\n\
-           \"skill_id\": \"{}\",\n\
-           \"title\": \"Tiêu đề câu rõ chủ thể + hành động + trọng tâm\",\n\
-           \"title_fact_ids\": [\"F1\"],\n\
-           \"lead\": \"Đoạn sapo độc lập 2–4 câu, không trùng nguyên văn thân bài\",\n\
-           \"lead_fact_ids\": [\"F1\", \"F2\"],\n\
-           \"body\": [\n\
-             {{ \"role\": \"<một trong: \"{}\">\", \"text\": \"Nội dung đoạn văn\", \"fact_ids\": [\"F2\"] }}\n\
-           ],\n\
-           \"captions\": [ {{ \"image_id\": \"IMG1\", \"text\": \"Chú thích ảnh từ tư liệu\", \"fact_ids\": [\"F3\"] }} ],\n\
-           \"byline\": \"(chỉ điền nếu có nguồn/tác giả được cung cấp, không thì bỏ qua)\",\n\
-           \"missing_facts\": [],\n\
-           \"readiness\": \"needs_review\"\n\
+           \"news_draft\": {{\n\
+             \"skill_id\": \"{}\",\n\
+             \"title\": \"Tiêu đề câu rõ chủ thể + hành động + trọng tâm\",\n\
+             \"title_fact_ids\": [\"F1\"],\n\
+             \"lead\": \"Đoạn sapo độc lập 2–4 câu, không trùng nguyên văn thân bài\",\n\
+             \"lead_fact_ids\": [\"F1\", \"F2\"],\n\
+             \"body\": [\n\
+               {{ \"role\": \"<một trong: \"{}\">\", \"text\": \"Nội dung đoạn văn\", \"fact_ids\": [\"F2\"] }}\n\
+             ],\n\
+             \"captions\": [ {{ \"image_id\": \"IMG1\", \"text\": \"Chú thích ảnh từ tư liệu\", \"fact_ids\": [\"F3\"] }} ],\n\
+             \"byline\": \"(chỉ điền nếu có nguồn/tác giả được cung cấp, không thì bỏ qua)\",\n\
+             \"missing_facts\": [],\n\
+             \"readiness\": \"needs_review\"\n\
+           }}\n\
          }}\n\
-         - Template Engine sẽ tự dựng bản Word hoàn chỉnh (A4, Times New Roman, tiêu đề 16pt đậm, sapo 14pt đậm căn đều, thân bài 14pt căn đều thụt đầu dòng 1,27cm, chú thích ảnh 13pt nghiêng giữa, KHÔNG chèn Quốc hiệu/Tiêu ngữ/Số văn bản/Khối ký UBND, KHÔNG làm lộ fact_ids ra văn bản). Luôn nhắc người phụ trách duyệt trước khi đăng.",
+         - Cổng kiểm định Rust (`validate_news_draft`) sẽ kiểm tra `news_draft` TRƯỚC KHI ghi vào Word (tiêu đề, sapo, `role` hợp lệ, không trùng sapo, `readiness`). Nếu chưa đạt, Word sẽ KHÔNG bị ghi đè và bản nháp được giữ trong chat để sửa lại.\n\
+         - Khi đạt kiểm định, Template Engine tự dựng bản Word hoàn chỉnh (A4, Times New Roman, tiêu đề 16pt đậm, sapo 14pt đậm căn đều, thân bài 14pt căn đều thụt đầu dòng 1,27cm, chú thích ảnh 13pt nghiêng giữa, KHÔNG Quốc hiệu/Tiêu ngữ/Số văn bản/Khối ký UBND, KHÔNG làm lộ `fact_ids`). Luôn nhắc người phụ trách duyệt trước khi đăng.",
         skill.id(),
         skill.name_vi(),
         skill.skill_markdown(),
@@ -301,11 +308,28 @@ pub fn validate_news_draft(draft: &NewsDraft) -> NewsValidationReport {
         warnings.push("Thiếu fact_ids đối chiếu cho đoạn sapo (fact_reference_exists).".into());
     }
 
+    let allowed_roles: Option<&'static [&'static str]> = draft
+        .skill_id
+        .as_deref()
+        .and_then(NewsSkillId::from_id)
+        .map(|s| s.allowed_roles());
+
     let lead_norm = fold_vietnamese_ascii(draft.lead.trim());
     for (idx, item) in draft.body.iter().enumerate() {
         let text_t = item.text.trim();
         if text_t.chars().count() < 10 {
             errors.push(format!("Đoạn thân bài #{} quá ngắn (< 10 ký tự).", idx + 1));
+        }
+        if let Some(allowed) = allowed_roles
+            && !allowed.contains(&item.role.as_str())
+        {
+            errors.push(format!(
+                "Đoạn thân bài #{} dùng role `{}` không thuộc schema của skill `{}` (hợp lệ: {}).",
+                idx + 1,
+                item.role,
+                draft.skill_id.as_deref().unwrap_or(""),
+                allowed.join(", ")
+            ));
         }
         if item.fact_ids.is_empty() {
             warnings.push(format!(
@@ -329,8 +353,8 @@ pub fn validate_news_draft(draft: &NewsDraft) -> NewsValidationReport {
         }
     }
 
-    if draft.readiness == "needs_information" {
-        warnings.push("Bản tin còn thiếu dữ kiện cốt lõi (readiness = needs_information), cần bổ sung trước khi duyệt đăng.".into());
+    if matches!(draft.readiness.as_str(), "needs_information" | "needs_facts") {
+        errors.push("Bản tin còn thiếu dữ kiện cốt lõi (readiness = needs_information), giữ bản nháp trong chat để bổ sung trước khi ghi vào Word.".into());
     }
 
     NewsValidationReport {

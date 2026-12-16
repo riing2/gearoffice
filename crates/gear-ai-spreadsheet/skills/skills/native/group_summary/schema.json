@@ -1,0 +1,104 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Tổng hợp theo nhóm",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "workbook_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "sheet_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "range": {
+      "type": "string",
+      "pattern": "^\\$?[A-Z]{1,3}\\$?[1-9][0-9]{0,6}(?::\\$?[A-Z]{1,3}\\$?[1-9][0-9]{0,6})?$"
+    },
+    "group_keys": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Z]{1,3}$"
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    },
+    "has_header": {
+      "type": "boolean"
+    },
+    "metrics": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "function": {
+            "type": "string",
+            "enum": [
+              "count_rows",
+              "sum",
+              "average",
+              "min",
+              "max"
+            ]
+          },
+          "column": {
+            "type": "string",
+            "pattern": "^[A-Z]{1,3}$"
+          }
+        },
+        "required": [
+          "function"
+        ],
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "function": {
+                  "enum": [
+                    "sum",
+                    "average",
+                    "min",
+                    "max"
+                  ]
+                }
+              },
+              "required": [
+                "function"
+              ]
+            },
+            "then": {
+              "required": [
+                "column"
+              ]
+            }
+          }
+        ]
+      },
+      "minItems": 1
+    },
+    "row_scope": {
+      "type": "string",
+      "enum": [
+        "all",
+        "visible_only"
+      ]
+    }
+  },
+  "required": [
+    "workbook_id",
+    "sheet_id",
+    "revision",
+    "range",
+    "group_keys",
+    "has_header",
+    "metrics",
+    "row_scope"
+  ]
+}

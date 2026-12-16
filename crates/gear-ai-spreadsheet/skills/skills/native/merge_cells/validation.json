@@ -1,0 +1,24 @@
+{
+  "schema_required": true,
+  "reject_unknown_fields": true,
+  "runtime_binding_required": true,
+  "expected_provider_calls": 0,
+  "before": [
+    "bind workbook_id/sheet_id/revision from trusted local UI, never from user/model",
+    "resolve A1 bounds and verify requested scope",
+    "validate protection and relevant capabilities",
+    "cancel or regenerate stale plans; reject writes if read-only"
+  ],
+  "domain_checks": [
+    "không merge vùng table/spill nếu backend không hỗ trợ",
+    "không làm mất dữ liệu không duyệt",
+    "undo khôi phục cả merge topology và ô"
+  ],
+  "after": [
+    "report measured outcome, not requested counts",
+    "preserve data outside scope",
+    "no-op success has zero changes, no undo entry",
+    "one undo transaction for successful writes; save/reopen fidelity"
+  ],
+  "ui_receipt": "Đã cập nhật {merge_regions} vùng gộp"
+}

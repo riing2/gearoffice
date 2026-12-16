@@ -1,0 +1,64 @@
+{
+  "range": "A1:C5",
+  "key_columns": [
+    "A"
+  ],
+  "has_header": true,
+  "comparison_mode": "exact_typed",
+  "keep_policy": "first",
+  "before": [
+    [
+      "Mã",
+      "Tên",
+      "Số"
+    ],
+    [
+      "001",
+      "An",
+      2
+    ],
+    [
+      "002",
+      "An",
+      3
+    ],
+    [
+      "001",
+      "An",
+      9
+    ],
+    [
+      "003",
+      "Bình",
+      4
+    ]
+  ],
+  "expected_after": [
+    [
+      "Mã",
+      "Tên",
+      "Số"
+    ],
+    [
+      "001",
+      "An",
+      2
+    ],
+    [
+      "002",
+      "An",
+      3
+    ],
+    [
+      "003",
+      "Bình",
+      4
+    ],
+    [
+      null,
+      null,
+      null
+    ]
+  ],
+  "expected_removed": 1
+}

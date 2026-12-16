@@ -1,0 +1,28 @@
+[
+  {
+    "utterance": "Đối chiếu A1:D100 với A1:D120 ở sheet đối chiếu theo mã A, so sánh cột D",
+    "expected_route": "NativeReady",
+    "parameters": {
+      "workbook_id": "fixture-workbook",
+      "sheet_id": "fixture-sheet-1",
+      "revision": 7,
+      "left_range": "A1:D100",
+      "right_range": "A1:D120",
+      "right_sheet_id": "fixture-sheet-2",
+      "left_keys": [
+        "A"
+      ],
+      "right_keys": [
+        "A"
+      ],
+      "has_header": true,
+      "compare_pairs": [
+        {
+          "left": "D",
+          "right": "D"
+        }
+      ],
+      "comparison_mode": "exact_typed"
+    }
+  }
+]

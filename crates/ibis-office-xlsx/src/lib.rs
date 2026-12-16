@@ -395,14 +395,14 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("tab", CellTab, c),
         KeyBinding::new(&m("k"), InsertLink, c),
         KeyBinding::new(&m("f"), OpenSheetFind, c),
-        KeyBinding::new(&m("shift-h"), OpenSheetFind, c),
+        KeyBinding::new(&m("shift-h"), OpenSheetReplace, c),
         #[cfg(not(target_os = "macos"))]
-        KeyBinding::new("ctrl-h", OpenSheetFind, c),
+        KeyBinding::new("ctrl-h", OpenSheetReplace, c),
         // The same keys with the focus in the find panel's fields.
         KeyBinding::new(&m("f"), OpenSheetFind, p),
-        KeyBinding::new(&m("shift-h"), OpenSheetFind, p),
+        KeyBinding::new(&m("shift-h"), OpenSheetReplace, p),
         #[cfg(not(target_os = "macos"))]
-        KeyBinding::new("ctrl-h", OpenSheetFind, p),
+        KeyBinding::new("ctrl-h", OpenSheetReplace, p),
         #[cfg(target_os = "macos")]
         KeyBinding::new("cmd-g", SheetFindNext, p),
         #[cfg(target_os = "macos")]
@@ -1314,7 +1314,7 @@ impl FormatEditor for Workbook {
 
     fn sidebar(editor: &mut SlideEditor, window: &mut Window, cx: &mut Context<SlideEditor>) -> Option<crate::shell::chrome::SidebarPanel> {
         let chain = |editor: &mut SlideEditor, cx: &mut Context<SlideEditor>| {
-            editor.symbol_panel(cx).map(|panel| panel.modal_named("symbol_panel")).or_else(|| editor.table_dialog_panel(cx).map(|panel| panel.modal_named("table_dialog"))).or_else(|| editor.goto_panel(cx).map(|panel| panel.modal_named("goto_dialog"))).or_else(|| editor.custom_format_panel(cx)).or_else(|| editor.page_setup_panel(cx).map(|panel| panel.modal_named("page_setup_panel"))).or_else(|| editor.xlsx_print_panel(cx).map(|panel| panel.modal_named("xlsx_print_panel"))).or_else(|| editor.header_footer_edit_panel(cx)).or_else(|| editor.cell_link_panel(cx).map(|panel| panel.modal_named("cell_link_panel"))).or_else(|| editor.sheet_find_panel(cx)).or_else(|| editor.sheet_spelling_panel(cx).map(|panel| panel.modal_named("sheet_spelling_panel"))).or_else(|| editor.validation_panel(cx).map(|panel| panel.modal_named("validation_panel"))).or_else(|| editor.names_panel(cx)).or_else(|| editor.conditional_panel(cx).map(|panel|panel.modal_named(if editor.wb().conditional_edit.as_ref().is_some_and(|p|!p.manager&&p.parent.is_some()){"conditional_rule_editor"}else{"conditional_panel"}))).or_else(|| editor.sort_panel(cx).map(|panel| if editor.wb().sort_edit.as_ref().is_some_and(|p|p.editor.is_some()){panel.modal_named("sort_level_editor")}else{panel})).or_else(|| editor.edit_panel(cx)).or_else(|| editor.sheet_chart_panel(cx))
+            editor.symbol_panel(cx).map(|panel| panel.modal_named("symbol_panel")).or_else(|| editor.table_dialog_panel(cx).map(|panel| panel.modal_named("table_dialog"))).or_else(|| editor.goto_panel(cx).map(|panel| panel.modal_named("goto_dialog"))).or_else(|| editor.custom_format_panel(cx)).or_else(|| editor.page_setup_panel(cx).map(|panel| panel.modal_named("page_setup_panel"))).or_else(|| editor.xlsx_print_panel(cx).map(|panel| panel.modal_named("xlsx_print_panel"))).or_else(|| editor.header_footer_edit_panel(cx)).or_else(|| editor.cell_link_panel(cx).map(|panel| panel.modal_named("cell_link_panel"))).or_else(|| editor.sheet_spelling_panel(cx).map(|panel| panel.modal_named("sheet_spelling_panel"))).or_else(|| editor.validation_panel(cx).map(|panel| panel.modal_named("validation_panel"))).or_else(|| editor.names_panel(cx)).or_else(|| editor.conditional_panel(cx).map(|panel|panel.modal_named(if editor.wb().conditional_edit.as_ref().is_some_and(|p|!p.manager&&p.parent.is_some()){"conditional_rule_editor"}else{"conditional_panel"}))).or_else(|| editor.sort_panel(cx).map(|panel| if editor.wb().sort_edit.as_ref().is_some_and(|p|p.editor.is_some()){panel.modal_named("sort_level_editor")}else{panel})).or_else(|| editor.edit_panel(cx)).or_else(|| editor.sheet_chart_panel(cx))
         };
         // The pane's input fields show the document's values (Undo, Redo, another cell, an external update).
         editor.sync_format_panel(window, cx);
@@ -1842,7 +1842,20 @@ impl FormatEditor for Workbook {
         }
         // Sheet tabs are rendered inline in the unified 30px bottom bar alongside the
         // horizontal scrollbar and zoom controls (`render_status_bar_tabs`).
-        body.child(div().flex().flex_row().flex_1().min_h_0().child(editor.render_workspace(window, cx))).into_any_element()
+        // Modeless Liquid Glass Find/Replace overlay floats directly on the worksheet canvas,
+        // completely independent of `sidebar_open` and GearAI!
+        let find_overlay = editor.render_find_replace_overlay(window, cx);
+        body.child(
+            div()
+                .relative()
+                .flex()
+                .flex_row()
+                .flex_1()
+                .min_h_0()
+                .child(editor.render_workspace(window, cx))
+                .children(find_overlay),
+        )
+        .into_any_element()
     }
 
     fn render_status_bar_tabs(editor: &SlideEditor, cx: &mut Context<SlideEditor>) -> Option<AnyElement> {

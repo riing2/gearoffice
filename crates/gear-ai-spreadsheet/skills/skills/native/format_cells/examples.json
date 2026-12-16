@@ -1,0 +1,16 @@
+[
+  {
+    "utterance": "In đậm và căn giữa A1:F1",
+    "expected_route": "NativeReady",
+    "parameters": {
+      "workbook_id": "fixture-workbook",
+      "sheet_id": "fixture-sheet-1",
+      "revision": 7,
+      "range": "A1:F1",
+      "style_patch": {
+        "bold": true,
+        "horizontal": "center"
+      }
+    }
+  }
+]

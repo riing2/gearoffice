@@ -1,0 +1,14 @@
+[
+  {
+    "utterance": "Tổng cột B2:B99 là bao nhiêu?",
+    "expected_route": "NativeReady",
+    "parameters": {
+      "workbook_id": "fixture-workbook",
+      "sheet_id": "fixture-sheet-1",
+      "revision": 7,
+      "range": "B2:B99",
+      "function": "sum",
+      "row_scope": "all"
+    }
+  }
+]

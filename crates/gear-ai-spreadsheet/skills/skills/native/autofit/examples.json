@@ -1,0 +1,14 @@
+[
+  {
+    "utterance": "AutoFit cột A đến D trong A1:D500",
+    "expected_route": "NativeReady",
+    "parameters": {
+      "workbook_id": "fixture-workbook",
+      "sheet_id": "fixture-sheet-1",
+      "revision": 7,
+      "range": "A1:D500",
+      "axis": "columns",
+      "include_hidden": false
+    }
+  }
+]

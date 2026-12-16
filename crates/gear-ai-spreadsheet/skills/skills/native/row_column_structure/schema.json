@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Thao tác hàng/cột cấu trúc",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "workbook_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "sheet_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "axis": {
+      "type": "string",
+      "enum": [
+        "row",
+        "column"
+      ]
+    },
+    "action": {
+      "type": "string",
+      "enum": [
+        "insert",
+        "delete",
+        "hide",
+        "unhide"
+      ]
+    },
+    "start_index_1_based": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1048576
+    },
+    "count": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1048576
+    }
+  },
+  "required": [
+    "workbook_id",
+    "sheet_id",
+    "revision",
+    "axis",
+    "action",
+    "start_index_1_based",
+    "count"
+  ]
+}

@@ -1,0 +1,115 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "workbook_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "sheet_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "turn_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "skill_id": {
+      "type": "string",
+      "enum": [
+        "spreadsheet.fuzzy_reconciliation",
+        "spreadsheet.data_analysis",
+        "spreadsheet.formula_design",
+        "spreadsheet.report_generation"
+      ]
+    },
+    "steps": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "operator_id": {
+            "type": "string",
+            "enum": [
+              "spreadsheet.remove_duplicates",
+              "spreadsheet.find_duplicates",
+              "spreadsheet.find",
+              "spreadsheet.replace",
+              "spreadsheet.sort",
+              "spreadsheet.filter",
+              "spreadsheet.cleanup_text",
+              "spreadsheet.convert_type",
+              "spreadsheet.delete_blank_rows",
+              "spreadsheet.range_transfer",
+              "spreadsheet.fill",
+              "spreadsheet.format_cells",
+              "spreadsheet.autofit",
+              "spreadsheet.merge_cells",
+              "spreadsheet.formula_write",
+              "spreadsheet.aggregate",
+              "spreadsheet.clear_cells",
+              "spreadsheet.row_column_structure",
+              "spreadsheet.sheet_management",
+              "spreadsheet.navigation",
+              "spreadsheet.text_to_columns",
+              "spreadsheet.validate_data",
+              "spreadsheet.reconcile_exact",
+              "spreadsheet.group_summary",
+              "spreadsheet.formula_audit"
+            ]
+          },
+          "parameters": {
+            "type": "object"
+          },
+          "purpose": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "operator_id",
+          "parameters",
+          "purpose"
+        ]
+      },
+      "minItems": 0
+    },
+    "summary": {
+      "type": "string",
+      "minLength": 1
+    },
+    "missing_fields": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "minItems": 0
+    },
+    "evidence_ids": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "minItems": 0
+    }
+  },
+  "required": [
+    "workbook_id",
+    "sheet_id",
+    "revision",
+    "turn_id",
+    "skill_id",
+    "steps",
+    "summary",
+    "missing_fields",
+    "evidence_ids"
+  ]
+}

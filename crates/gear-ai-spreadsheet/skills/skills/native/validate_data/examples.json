@@ -1,0 +1,15 @@
+[
+  {
+    "utterance": "Kiểm tra cột B trong B2:B200 có đúng 12 chữ số không",
+    "expected_route": "NativeReady",
+    "parameters": {
+      "workbook_id": "fixture-workbook",
+      "sheet_id": "fixture-sheet-1",
+      "revision": 7,
+      "range": "B2:B200",
+      "column": "B",
+      "rule": "text_digits",
+      "digit_count": 12
+    }
+  }
+]

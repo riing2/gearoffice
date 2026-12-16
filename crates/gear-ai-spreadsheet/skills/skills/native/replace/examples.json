@@ -1,0 +1,25 @@
+[
+  {
+    "utterance": "Thay tất cả Giao Thủy thành Minh An trong sheet hiện tại, chỉ giá trị",
+    "expected_route": "NativePreview",
+    "parameters": {
+      "workbook_id": "fixture-workbook",
+      "sheet_id": "fixture-sheet-1",
+      "revision": 7,
+      "scope": "sheet",
+      "query": "Giao Thủy",
+      "look_in": "values",
+      "match_case": false,
+      "whole_cell": false,
+      "pattern": "literal",
+      "direction": "rows",
+      "replacement": "Minh An",
+      "replace_mode": "all"
+    }
+  },
+  {
+    "utterance": "Tìm Giao Thủy nhưng đừng thay",
+    "expected_route": "NativeNeedsInput",
+    "must_not_mutate": true
+  }
+]

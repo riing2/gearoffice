@@ -1,0 +1,20 @@
+[
+  {
+    "utterance": "Viết nhận xét báo cáo quý IV về số hồ sơ hoàn thành",
+    "expected_route": "NeedsAI",
+    "parameters": {
+      "workbook_id": "fixture-workbook",
+      "sheet_id": "fixture-sheet-1",
+      "revision": 7,
+      "range": "A1:F200",
+      "purpose": "Nhận xét tình hình hồ sơ",
+      "period": "Quý IV (dữ liệu giả lập)",
+      "metrics": [
+        "tổng hồ sơ",
+        "hoàn thành",
+        "tồn đọng"
+      ],
+      "output": "chat"
+    }
+  }
+]

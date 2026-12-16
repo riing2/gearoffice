@@ -48,6 +48,10 @@ pub struct WriterPreparedTurn {
     pub scope: WriterOperationScope,
     pub resolved_tier: AdaptiveTier,
     pub include_legal: bool,
+    /// True when the turn is strictly read-only (`ctx.read_only` OR `WriterIntent::Chat | Question`).
+    pub read_only_turn: bool,
+    pub intent: gear_ai_writer::WriterIntent,
+    pub active_skill: Option<gear_ai_writer::SkillId>,
     pub system_prompt: String,
     pub runtime_protocol: String,
     pub native_tools: Vec<Value>,
@@ -130,7 +134,7 @@ impl WriterIntelligenceEngine {
             self.selected_skill(),
             ctx.is_empty,
         );
-        let (packs, raw_scope, auto_tier) = select_writer_packs(user_prompt, ctx.is_empty, has_sel);
+        let (raw_packs, raw_scope, auto_tier) = select_writer_packs(user_prompt, ctx.is_empty, has_sel);
         let scope = match resolved_skill.intent {
             gear_ai_writer::WriterIntent::Chat | gear_ai_writer::WriterIntent::Question => {
                 WriterOperationScope::AnswerQuestion
@@ -151,18 +155,58 @@ impl WriterIntelligenceEngine {
             AdaptiveTier::Auto => auto_tier,
             explicit => explicit,
         };
+        let is_chat_or_question = matches!(
+            resolved_skill.intent,
+            gear_ai_writer::WriterIntent::Chat | gear_ai_writer::WriterIntent::Question
+        );
+        let confirmed_commit = gear_ai_writer::is_commit_confirmation(user_prompt);
+        // Draft-First Policy: when creating a new document/article, draft & discuss inside the chat
+        // FIRST and ONLY unlock Word write tools once the user explicitly confirms ("chốt" / "xuất Word").
+        let awaiting_user_confirm =
+            resolved_skill.intent == gear_ai_writer::WriterIntent::Create && !confirmed_commit;
+        let read_only_turn =
+            ctx.read_only || (!confirmed_commit && (is_chat_or_question || awaiting_user_confirm));
+        let scope = if confirmed_commit && is_chat_or_question {
+            WriterOperationScope::CreateDocument
+        } else {
+            scope
+        };
+
+        // STRICT SKILL ISOLATION:
+        // - News skill: load ONLY Core + that single News skill (ZERO NĐ30 / Administrative / Legal packs!)
+        // - Editing skill: load ONLY Core + DocumentEditing (ZERO NĐ30 unless explicitly Formatting)
+        // - Chat/Question: load ONLY Core (ZERO NĐ30 write packs, ALL write tools locked!)
+        // - Admin skill: load Core + AdministrativeWriting (+ LegalIntelligence when needed)
+        let packs: Vec<WriterPromptPack> = match resolved_skill.skill {
+            Some(gear_ai_writer::SkillId::News(_)) => vec![WriterPromptPack::Core],
+            Some(gear_ai_writer::SkillId::Editing(_)) => {
+                vec![WriterPromptPack::Core, WriterPromptPack::DocumentEditing]
+            }
+            Some(gear_ai_writer::SkillId::Admin(_)) => {
+                let mut p = vec![WriterPromptPack::Core, WriterPromptPack::AdministrativeWriting];
+                if raw_packs.contains(&WriterPromptPack::LegalIntelligence) {
+                    p.push(WriterPromptPack::LegalIntelligence);
+                }
+                p
+            }
+            None if is_chat_or_question => vec![WriterPromptPack::Core],
+            None => raw_packs,
+        };
+
         let is_news_skill = matches!(resolved_skill.skill, Some(gear_ai_writer::SkillId::News(_)));
         let include_legal = !is_news_skill
-            && resolved_skill.intent != gear_ai_writer::WriterIntent::Chat
+            && !is_chat_or_question
             && (packs.contains(&WriterPromptPack::LegalIntelligence)
                 || packs.contains(&WriterPromptPack::AdministrativeWriting));
 
+        // When Chat/Question, pass `read_only_turn = true` so ALL document-mutation tools are
+        // completely removed from both the prompt catalog and native OpenAI/Gemini tool schemas.
         let catalog_txt = self
             .tool_registry
-            .compact_catalog_text(ctx.read_only, policy, include_legal);
+            .compact_catalog_text(read_only_turn, policy, include_legal);
         let native_tools = self
             .tool_registry
-            .to_openai_tools_json(ctx.read_only, policy, include_legal);
+            .to_openai_tools_json(read_only_turn, policy, include_legal);
         let mem_block = self
             .memory
             .read()
@@ -183,6 +227,22 @@ impl WriterIntelligenceEngine {
         if let Some(sk) = resolved_skill.skill {
             let skill_block = sk.render_prompt_block();
             system_prompt = format!("{skill_block}\n\n{system_prompt}");
+        }
+        if is_chat_or_question && !confirmed_commit {
+            system_prompt.push_str(
+                "\n\n[KHÓA GHI TÀI LIỆU — CHẾ ĐỘ TRÒ CHUYỆN/HỎI ĐÁP]\n\
+                 Người dùng đang chào hỏi, tư vấn hoặc hỏi đáp. Tuyệt đối KHÔNG sửa hay ghi nội dung vào tài liệu Word; chỉ trả lời tự nhiên trong khung chat.",
+            );
+        } else if awaiting_user_confirm {
+            system_prompt.push_str(
+                "\n\n[CHẾ ĐỘ THẢO LUẬN & CHỐT BẢN THẢO — CHƯA XUẤT RA WORD]\n\
+                 Người dùng chưa chốt để xuất ra trang Word. Hãy soạn bản thảo đầy đủ, rõ ràng, đúng bố cục của skill hiện tại NGAY TRONG KHUNG CHAT để người dùng đọc, góp ý hoặc bổ sung dữ kiện. TUYỆT ĐỐI KHÔNG ghi hay xuất ra Word ở bước này. Cuối câu trả lời, hỏi ngắn gọn: \"Bạn xem bản thảo này ổn chưa — cần chỉnh gì bảo mình, khi nào ưng ý thì nhắn **chốt** (hoặc bấm **Chốt & xuất Word**) để mình đưa lên trang Word nhé.\"",
+            );
+        } else if confirmed_commit {
+            system_prompt.push_str(
+                "\n\n[NGƯỜI DÙNG ĐÃ CHỐT BẢN THẢO — XUẤT VÀO WORD 1 LẦN DUY NHẤT]\n\
+                 Người dùng đã xác nhận chốt nội dung. Hãy gọi `docx_create_structured_document` ĐÚNG 1 LẦN với đầy đủ nội dung đã thống nhất trong hội thoại (đúng schema `news_draft` nếu là tin bài, hoặc `blocks` chuẩn NĐ30 nếu là văn bản hành chính) để dựng hoàn chỉnh lên trang Word.",
+            );
         }
         let budget = resolved_tier.context_budget_chars(cfg.context_budget_chars);
         if system_prompt.chars().count() > budget {
@@ -208,6 +268,9 @@ impl WriterIntelligenceEngine {
             scope,
             resolved_tier,
             include_legal,
+            read_only_turn,
+            intent: resolved_skill.intent,
+            active_skill: resolved_skill.skill,
             system_prompt,
             runtime_protocol,
             native_tools,
@@ -233,7 +296,7 @@ impl WriterIntelligenceEngine {
         let prepared = self.prepare_turn(ctx, user_prompt, policy);
         let max_steps = prepared.resolved_tier.max_steps_for(cfg.max_iterations);
         let active_clock: RuntimeClockSnapshot = ctx.runtime_env.clock.clone();
-        let wants_mutation = is_mutation_intent(user_prompt) && !ctx.read_only;
+        let wants_mutation = !prepared.read_only_turn && is_mutation_intent(user_prompt);
         let before_revision = service
             .document_state(&ctx.document_id)
             .unwrap_or_else(|| ctx.revision.clone());
@@ -251,7 +314,7 @@ impl WriterIntelligenceEngine {
             kind: Kind::Document,
             file_name: ctx.document_title.clone(),
             revision: before_revision.clone(),
-            read_only: ctx.read_only,
+            read_only: prepared.read_only_turn,
             dirty: ctx.dirty,
             active_sheet: None,
             selected_range: None,

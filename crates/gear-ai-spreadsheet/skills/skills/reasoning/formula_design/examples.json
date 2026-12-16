@@ -1,0 +1,18 @@
+[
+  {
+    "utterance": "Thiết kế công thức phân loại quá hạn theo ngày và trạng thái",
+    "expected_route": "NeedsAI",
+    "parameters": {
+      "workbook_id": "fixture-workbook",
+      "sheet_id": "fixture-sheet-1",
+      "revision": 7,
+      "range": "A1:F500",
+      "target_range": "G2:G500",
+      "requirement": "Đánh dấu quá hạn khi trước ngày báo cáo và trạng thái chưa hoàn thành; hỏi ngày báo cáo nếu thiếu",
+      "known_columns": [
+        "D",
+        "F"
+      ]
+    }
+  }
+]

@@ -1,0 +1,25 @@
+{
+  "schema_required": true,
+  "reject_unknown_fields": true,
+  "runtime_binding_required": true,
+  "expected_provider_calls": 0,
+  "before": [
+    "bind workbook_id/sheet_id/revision from trusted local UI, never from user/model",
+    "resolve A1 bounds and verify requested scope",
+    "validate protection and relevant capabilities",
+    "cancel or regenerate stale plans; reject writes if read-only"
+  ],
+  "domain_checks": [
+    "group_keys và metrics nằm trong range",
+    "không bịa số liệu thiếu",
+    "grand total count bằng tổng nhóm",
+    "average dùng tổng/count không average các average"
+  ],
+  "after": [
+    "report measured outcome, not requested counts",
+    "preserve data outside scope",
+    "no-op success has zero changes, no undo entry",
+    "one undo transaction for successful writes; save/reopen fidelity"
+  ],
+  "ui_receipt": "{groups} nhóm · {rows} bản ghi · bảng tổng hợp"
+}

@@ -16,6 +16,7 @@ pub mod planner;
 pub mod port;
 pub mod prompts;
 pub mod recovery;
+pub mod skills_registry;
 pub mod state;
 pub mod tools;
 pub mod verify;
@@ -37,6 +38,11 @@ pub use prompts::{
     compose_spreadsheet_system_prompt, select_spreadsheet_packs,
 };
 pub use recovery::{SpreadsheetErrorRecovery, SpreadsheetRecoveryAction};
+pub use skills_registry::{
+    A1Cell, A1Range, ComparisonMode, KeepPolicy, NativeSheetCommand, NativeSheetDialog, RowScope,
+    SheetExecutionMode, SheetRouteDecision, SheetRoutingContext, col_to_letters,
+    parse_a1_cell, parse_a1_range, parse_col_letters, route_spreadsheet_command,
+};
 pub use state::{
     SpreadsheetActionRecord, SpreadsheetActionStatus, SpreadsheetAgentState,
     SpreadsheetLifecycleState, SpreadsheetPhase, SpreadsheetTurnMetrics,

@@ -1,0 +1,13 @@
+{
+  "keys": [
+    "A",
+    "B",
+    "A",
+    "A",
+    "C",
+    "B"
+  ],
+  "expected_groups": 2,
+  "expected_rows_in_duplicate_groups": 5,
+  "expected_excess_rows": 3
+}

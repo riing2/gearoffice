@@ -1,0 +1,14 @@
+[
+  {
+    "utterance": "Điền công thức từ D2 xuống D2:D100",
+    "expected_route": "NativeReady",
+    "parameters": {
+      "workbook_id": "fixture-workbook",
+      "sheet_id": "fixture-sheet-1",
+      "revision": 7,
+      "range": "D2:D100",
+      "direction": "down",
+      "mode": "formula_relative"
+    }
+  }
+]

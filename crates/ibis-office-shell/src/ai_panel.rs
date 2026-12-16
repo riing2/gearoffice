@@ -217,6 +217,9 @@ pub struct AiPanel {
     pub agent_phase: Option<AgentPhase>,
     pub live_reasoning_summary: Option<String>,
     pub cancel_flag: Option<Arc<AtomicBool>>,
+    /// Authoritative active turn identifier: every streamed delta, tool batch, and commit
+    /// MUST match `active_turn_id` so a cancelled or superseded turn can never leak into a new chat.
+    pub active_turn_id: Option<gear_ai_ui::TurnId>,
     pub verifying_key: bool,
     pub auth_error: Option<String>,
     pub preferred_mode: Option<String>,
@@ -256,6 +259,12 @@ pub struct AiPanel {
     pub composer_model_menu_open: bool,
     /// Liquid Glass `[Tự động ▾]` Skill Engine picker popover state (GearAI Skill Engine 1.0).
     pub composer_skill_menu_open: bool,
+    /// GearSheet Skills 1.0 execution mode chip (`Auto | GearEngine | AI`).
+    pub sheet_exec_mode: gear_ai_spreadsheet::SheetExecutionMode,
+    /// Pending destructive Spreadsheet native preview bound to `(doc_id, summary_vi, command)`.
+    pub pending_sheet_preview: Option<(String, String, gear_ai_spreadsheet::NativeSheetCommand)>,
+    /// Pure render-layer Word reveal animation counter (NEVER mutates `FlowDocument`!).
+    pub word_reveal_seq: u64,
     /// Authoritative modular `gear-ai-ui` ChatStore (stable TurnId/MessageId/StepId + incremental Markdown).
     pub chat_store: gear_ai_ui::ChatStore,
     /// True when the user manually scrolled up to read earlier messages (pauses auto-scroll).
@@ -479,6 +488,7 @@ impl SlideEditor {
             agent_phase: None,
             live_reasoning_summary: None,
             cancel_flag: None,
+            active_turn_id: None,
             verifying_key: false,
             auth_error: None,
             preferred_mode: None,
@@ -507,6 +517,9 @@ impl SlideEditor {
             composer_actions_open: false,
             composer_model_menu_open: false,
             composer_skill_menu_open: false,
+            sheet_exec_mode: gear_ai_spreadsheet::SheetExecutionMode::Auto,
+            pending_sheet_preview: None,
+            word_reveal_seq: 0,
             chat_store: gear_ai_ui::ChatStore::new(),
             user_scrolled_up: false,
             has_unread_below: false,
@@ -1100,6 +1113,56 @@ impl SlideEditor {
     /// Executes a batch of validated Agent tool calls directly on the live `SlideEditor` document
     /// in memory (`ibis-doc-service`), runs Postcondition Verification against the live Document Model,
     /// and refreshes the GPUI view immediately after execution.
+    /// Executes a validated [`gear_ai_spreadsheet::NativeSheetCommand`] directly in Rust via
+    /// [`ibis_doc_service::sheet_dispatcher::SheetCommandDispatcher`] — 0 API calls, 0 tokens,
+    /// 1 atomic Undo step, works 100% offline without login/API key!
+    fn ai_execute_native_sheet_command(
+        &mut self,
+        cmd: &gear_ai_spreadsheet::NativeSheetCommand,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<ibis_doc_service::sheet_dispatcher::NativeDispatchResult, String> {
+        let live_source = if let Some(src) = self.source.as_deref() {
+            src.clone()
+        } else {
+            let blank_bytes = ibis_formats::blank_file(Kind::Workbook)
+                .map_err(|e| format!("Không thể khởi tạo nguồn workbook trống: {e}"))?;
+            ibis_formats::open(blank_bytes)
+                .map_err(|e| format!("Không thể mở nguồn workbook trống: {e}"))?
+                .source
+        };
+        let live_doc = std::mem::replace(
+            &mut self.document,
+            ibis_doc_model::Document::new(ibis_doc_model::Presentation::default()),
+        );
+        let mut service = ibis_doc_service::Service::new(&[], cmd.read_only, ibis_doc_service::Limits::default());
+        let doc_id = service.attach_live_document(Kind::Workbook, live_doc, live_source, self.path.clone());
+        let mut exec_cmd = cmd.clone();
+        if let Some(live_rev) = service.document_state(&doc_id) {
+            if exec_cmd.revision.starts_with("undo-") {
+                exec_cmd.revision = live_rev;
+            }
+        }
+        let result = ibis_doc_service::sheet_dispatcher::SheetCommandDispatcher::dispatch(
+            &mut service,
+            &doc_id,
+            &exec_cmd,
+        );
+        if let Some((returned_doc, returned_source, _, _)) = service.detach_live_document(&doc_id) {
+            self.document = returned_doc;
+            if self.source.is_some() {
+                self.source = Some(std::sync::Arc::new(returned_source));
+            }
+        }
+        if result.as_ref().is_ok_and(|r| r.modified) {
+            with_format!(self, view_from_model(self));
+            self.sync_peers(cx);
+            window.refresh();
+            cx.notify();
+        }
+        result
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn ai_execute_tool_batch(
         &mut self,
@@ -1315,7 +1378,7 @@ impl SlideEditor {
         }
 
         let expected_generation = self.closed;
-        let (doc_ctx, raw_legacy_system_context, label) = self.ai_capture_document_context(&prompt, window, cx);
+        let (mut doc_ctx, raw_legacy_system_context, label) = self.ai_capture_document_context(&prompt, window, cx);
         // GearAI Native 2.1 (§7, §8): Enforce secret redaction & document prompt-injection fencing
         // on every outbound AI turn before constructing the model request!
         #[cfg(not(target_family = "wasm"))]
@@ -1354,6 +1417,10 @@ impl SlideEditor {
                 let writer_engine = GearAiRouter::global().writer();
                 let prepared = writer_engine.prepare_turn(&writer_ctx, &prompt, &policy_default);
                 writer_scope_opt = Some(prepared.scope);
+                // Hard-lock all Word write tools in Chat/Question mode across the entire turn!
+                if prepared.read_only_turn {
+                    doc_ctx.read_only = true;
+                }
                 let max_steps = prepared.resolved_tier.max_steps_for(writer_engine.config().max_iterations);
                 (
                     prepared.system_prompt,
@@ -1403,6 +1470,152 @@ impl SlideEditor {
                 (legacy_system_context, protocol, tools, DEFAULT_MAX_AGENT_STEPS)
             }
         };
+
+        // GearSheet Skills 1.0 — Native-First Command Engine (0 API calls, 0 tokens, works offline!).
+        // Runs BEFORE any provider/auth check so deterministic spreadsheet tasks never call Gemini/DeepSeek.
+        if action == AiAction::Ask && routed_engine == EngineKind::Spreadsheet {
+            let sheet_mode = self
+                .ai
+                .as_ref()
+                .map(|a| a.sheet_exec_mode)
+                .unwrap_or_default();
+            let local_only = self
+                .ai
+                .as_ref()
+                .is_some_and(|a| a.privacy_mode == PrivacyMode::LocalOnly);
+            let routing_ctx = gear_ai_spreadsheet::SheetRoutingContext {
+                workbook_id: doc_ctx.document_id.clone(),
+                sheet_id: doc_ctx.active_sheet.clone(),
+                sheet_name: doc_ctx.active_sheet.clone(),
+                revision: doc_ctx.revision.clone(),
+                confirmed_selection_range: doc_ctx.selected_range.clone(),
+                read_only: doc_ctx.read_only,
+                local_only,
+            };
+            let decision = gear_ai_spreadsheet::route_spreadsheet_command(&prompt, &routing_ctx, sheet_mode);
+            let push_local_turn = |this: &mut Self, user_txt: String, reply_txt: String, badge: &'static str, can_undo: bool, cx: &mut Context<Self>| {
+                if let Some(ai) = this.ai.as_mut() {
+                    ai.messages.push(AiMessage {
+                        from_user: true,
+                        text: user_txt,
+                        revealed_chars: usize::MAX,
+                        revealing: false,
+                        note: None,
+                        error: false,
+                        streaming: false,
+                        pending_command: None,
+                        edit_preview: None,
+                        executed_actions: Vec::new(),
+                        citations: Vec::new(),
+                        warnings: Vec::new(),
+                        can_undo_turn: false,
+                        undone: false,
+                        process_expanded: false,
+                        citations_expanded: false,
+                        total_duration_ms: 0,
+                        has_autofixable_legal: false,
+                        status_badge: None,
+                        pdf_citations: Vec::new(),
+                        pdf_export_tsv: None,
+                    });
+                    ai.messages.push(AiMessage {
+                        from_user: false,
+                        text: reply_txt,
+                        revealed_chars: usize::MAX,
+                        revealing: false,
+                        note: None,
+                        error: false,
+                        streaming: false,
+                        pending_command: None,
+                        edit_preview: None,
+                        executed_actions: Vec::new(),
+                        citations: Vec::new(),
+                        warnings: Vec::new(),
+                        can_undo_turn: can_undo,
+                        undone: false,
+                        process_expanded: false,
+                        citations_expanded: false,
+                        total_duration_ms: 0,
+                        has_autofixable_legal: false,
+                        status_badge: Some(badge.into()),
+                        pdf_citations: Vec::new(),
+                        pdf_export_tsv: None,
+                    });
+                }
+                this.ai_scroll_to_bottom(cx);
+                cx.notify();
+            };
+
+            match decision {
+                gear_ai_spreadsheet::SheetRouteDecision::Chat => {
+                    let reply = "Chào bạn! Mình là GearEngine (xử lý cục bộ, 0 token). Bạn cần tìm/xóa dòng trùng, sắp xếp, tính tổng, chuyển kiểu text giữ số 0 đầu hay phân tích bảng tính? Cứ nhắn rõ yêu cầu nhé.".to_string();
+                    push_local_turn(self, prompt.clone(), reply, "GearEngine · 0 token", false, cx);
+                    return;
+                }
+                gear_ai_spreadsheet::SheetRouteDecision::NativeNeedsInput { prompt_vi, .. } => {
+                    push_local_turn(self, prompt.clone(), prompt_vi, "GearEngine · 0 token", false, cx);
+                    return;
+                }
+                gear_ai_spreadsheet::SheetRouteDecision::Unsupported { reason_vi } => {
+                    push_local_turn(self, prompt.clone(), reason_vi, "GearEngine · 0 token", false, cx);
+                    return;
+                }
+                gear_ai_spreadsheet::SheetRouteDecision::NativePreview { summary_vi, command, .. } => {
+                    let mut detail = summary_vi;
+                    if command.skill_id == "spreadsheet.remove_duplicates" {
+                        if let Ok(spec) = ibis_doc_service::sheet_dispatcher::dedupe_spec_from_command(&command)
+                            && let Some(sheet) = self.presentation().slides.iter().find(|s| s.name.as_deref() == Some(spec.sheet_id.as_str())).and_then(|s| {
+                                s.shapes.iter().find_map(|sh| match &sh.kind {
+                                    ibis_doc_model::ShapeKind::Sheet(sh) => Some(sh.as_ref()),
+                                    _ => None,
+                                })
+                            })
+                        {
+                            match ibis_doc_service::sheet_dispatcher::scan_duplicates(sheet, &spec, true) {
+                                Ok(scan) => {
+                                    detail = format!(
+                                        "Xem trước xóa trùng ({} bản ghi đã quét): phát hiện {} dòng trùng, giữ lại {} bản ghi.\nPhạm vi {} · Bấm \"Xác nhận thực thi\" ở trên để áp dụng (1 bước Ctrl+Z, 0 token).",
+                                        scan.scanned_rows,
+                                        scan.duplicate_rows.len(),
+                                        scan.kept_rows.len(),
+                                        spec.range_a1
+                                    );
+                                }
+                                Err(err) => {
+                                    push_local_turn(self, prompt.clone(), err, "GearEngine · 0 token", false, cx);
+                                    return;
+                                }
+                            }
+                        }
+                    }
+                    if let Some(ai) = self.ai.as_mut() {
+                        ai.pending_sheet_preview = Some((doc_ctx.document_id.clone(), detail.clone(), command));
+                    }
+                    push_local_turn(self, prompt.clone(), detail, "GearEngine · Xem trước", false, cx);
+                    return;
+                }
+                gear_ai_spreadsheet::SheetRouteDecision::NativeReady(cmd) => {
+                    match self.ai_execute_native_sheet_command(&cmd, window, cx) {
+                        Ok(res) => {
+                            push_local_turn(self, prompt.clone(), res.summary_vi, res.badge_vi, res.modified, cx);
+                            return;
+                        }
+                        Err(err) => {
+                            // Never silently escalate a failed native command to AI!
+                            push_local_turn(self, prompt.clone(), err, "GearEngine · 0 token", false, cx);
+                            return;
+                        }
+                    }
+                }
+                gear_ai_spreadsheet::SheetRouteDecision::NeedsAI { reason_vi, .. } => {
+                    if sheet_mode == gear_ai_spreadsheet::SheetExecutionMode::GearEngine || local_only {
+                        push_local_turn(self, prompt.clone(), reason_vi, "GearEngine · Local", false, cx);
+                        return;
+                    }
+                    // Continue below into AI reasoning pipeline (if authenticated).
+                }
+            }
+        }
 
         // Fast Path Execution for unambiguous bulk Spreadsheet operations (§18):
         // Executes directly via GearEngine in 1 atomic Rust transaction (0 API round-trips, works in Local-Only too!).
@@ -1823,6 +2036,10 @@ impl SlideEditor {
         let wants_mutation = agent::is_mutation_intent(&prompt) && !doc_ctx.read_only;
 
         let cancel_flag = Arc::new(AtomicBool::new(false));
+        let turn_start_undo_len = self.document.undo_len();
+        if let Some(prev_flag) = ai.cancel_flag.take() {
+            prev_flag.store(true, Ordering::Relaxed);
+        }
         let turn_started = Instant::now();
         ai.messages.push(AiMessage {
             from_user: true,
@@ -1901,6 +2118,7 @@ impl SlideEditor {
         ai.agent_phase = Some(AgentPhase::AnalyzingRequest);
         ai.live_reasoning_summary = None;
         ai.cancel_flag = Some(cancel_flag.clone());
+        ai.active_turn_id = Some(turn_id);
         let grounding = ai.grounding;
         let preferred_mode = ai.preferred_mode.clone();
         if action == AiAction::Ask {
@@ -2042,21 +2260,20 @@ impl SlideEditor {
                                 let doc_id_d = turn_doc_id.clone();
                                 let raw_for_store = chunk.clone();
                                 let _ = this.update_in(cx, |this, _, cx| {
-                                    let is_active_doc = this
-                                        .ai
-                                        .as_ref()
-                                        .is_some_and(|a| a.active_document_id == doc_id_d);
-                                    if let Some(ai) = this.ai.as_mut() {
-                                        ai.chat_store.reduce(gear_ai_ui::ChatEvent::AnswerDelta {
-                                            doc_id: gear_ai_ui::DocumentId::new(doc_id_d.clone()),
-                                            turn_id,
-                                            raw_chunk: raw_for_store,
-                                        });
-                                        if let Some(msg) = ai.message_for_doc_mut(&doc_id_d, reply_index) {
-                                            msg.text.push_str(&clean_delta);
-                                            msg.revealed_chars = usize::MAX;
-                                            msg.revealing = false;
-                                        }
+                                    let Some(ai) = this.ai.as_mut() else { return };
+                                    if ai.active_turn_id != Some(turn_id) {
+                                        return;
+                                    }
+                                    let is_active_doc = ai.active_document_id == doc_id_d;
+                                    ai.chat_store.reduce(gear_ai_ui::ChatEvent::AnswerDelta {
+                                        doc_id: gear_ai_ui::DocumentId::new(doc_id_d.clone()),
+                                        turn_id,
+                                        raw_chunk: raw_for_store,
+                                    });
+                                    if let Some(msg) = ai.message_for_doc_mut(&doc_id_d, reply_index) {
+                                        msg.text.push_str(&clean_delta);
+                                        msg.revealed_chars = usize::MAX;
+                                        msg.revealing = false;
                                     }
                                     if is_active_doc {
                                         this.ai_follow_bottom();
@@ -2069,6 +2286,7 @@ impl SlideEditor {
                             let doc_id_clone = turn_doc_id.clone();
                             let _ = this.update_in(cx, |this, _, cx| {
                                 if let Some(ai) = this.ai.as_mut()
+                                    && ai.active_turn_id == Some(turn_id)
                                     && let Some(msg) = ai.message_for_doc_mut(&doc_id_clone, reply_index)
                                 {
                                     msg.pending_command = Some(cmd);
@@ -2083,6 +2301,7 @@ impl SlideEditor {
                             let doc_id_clone = turn_doc_id.clone();
                             let _ = this.update_in(cx, |this, _, cx| {
                                 if let Some(ai) = this.ai.as_mut()
+                                    && ai.active_turn_id == Some(turn_id)
                                     && ai.active_document_id == doc_id_clone
                                 {
                                     ai.live_reasoning_summary = Some(summary);
@@ -2481,13 +2700,13 @@ impl SlideEditor {
 
                 let doc_id_exec = turn_doc_id.clone();
                 let batch_res = this.update_in(cx, |this, window, cx| {
-                    // P0 Document Isolation: NEVER execute tools on a different active document!
-                    let on_origin_doc = this
-                        .ai
-                        .as_ref()
-                        .is_some_and(|ai| ai.active_document_id == doc_id_exec);
-                    if !on_origin_doc {
-                        return Err("Bạn đã chuyển sang tài liệu khác — tác vụ AI trên tài liệu cũ đã dừng chỉnh sửa để bảo vệ tài liệu đang mở.".to_string());
+                    // P0 Turn + Document Isolation: NEVER execute tools for a cancelled/superseded turn
+                    // or on a different active document!
+                    let valid_turn = this.ai.as_ref().is_some_and(|ai| {
+                        ai.active_document_id == doc_id_exec && ai.active_turn_id == Some(turn_id)
+                    });
+                    if !valid_turn || cancel_flag.load(Ordering::Relaxed) {
+                        return Err("Phiên trò chuyện đã thay đổi hoặc bị hủy — dừng thực thi công cụ để bảo vệ tài liệu.".to_string());
                     }
                     this.ai_execute_tool_batch(
                         expected_generation,
@@ -2681,10 +2900,26 @@ impl SlideEditor {
             let was_cancelled = cancel_flag.load(Ordering::Relaxed);
             let doc_id_done = turn_doc_id.clone();
             let _ = this.update_in(cx, |this, window, cx| {
+                let is_current_turn = this
+                    .ai
+                    .as_ref()
+                    .is_some_and(|ai| ai.active_turn_id == Some(turn_id));
                 let on_origin_doc = this
                     .ai
                     .as_ref()
                     .is_some_and(|ai| ai.active_document_id == doc_id_done);
+                if !is_current_turn {
+                    // Superseded by New Chat or a newer turn: safely rollback any open gesture and exit!
+                    if on_origin_doc && let Some(mark) = tx_mark.take() {
+                        this.document.rollback_gesture(mark);
+                        with_format!(this, view_from_model(this));
+                        this.sync_peers(cx);
+                        window.refresh();
+                    } else {
+                        let _ = tx_mark.take();
+                    }
+                    return;
+                }
                 if on_origin_doc {
                     if was_cancelled {
                         if let Some(mark) = tx_mark.take() {
@@ -2711,6 +2946,7 @@ impl SlideEditor {
                     ai.agent_phase = None;
                     ai.live_reasoning_summary = None;
                     ai.cancel_flag = None;
+                    ai.active_turn_id = None;
                     if let Some(msg) = ai.message_for_doc_mut(&doc_id_done, reply_index) {
                         msg.streaming = false;
                         msg.total_duration_ms = turn_started.elapsed().as_millis() as u64;
@@ -2838,8 +3074,22 @@ impl SlideEditor {
                     }
                 }
 
-                if !was_cancelled && on_origin_doc {
-                    this.ai_apply_response_actions(&doc_id_done, reply_index, Some(original_user_prompt.clone()), cx);
+                if !was_cancelled && on_origin_doc && !doc_ctx.read_only {
+                    // Revision guard: if the user manually edited the document while AI was thinking
+                    // (and AI hasn't already applied a native tool), do NOT overwrite their edits!
+                    let doc_changed_by_user = !modified_by_agent && this.document.undo_len() != turn_start_undo_len;
+                    if doc_changed_by_user {
+                        if let Some(ai) = this.ai.as_mut()
+                            && let Some(msg) = ai.message_for_doc_mut(&doc_id_done, reply_index)
+                        {
+                            msg.note = Some(
+                                "Tài liệu đã được bạn chỉnh sửa trong lúc AI soạn — bản nháp được giữ trong chat để bạn xem và chủ động áp dụng."
+                                    .to_string(),
+                            );
+                        }
+                    } else {
+                        this.ai_apply_response_actions(&doc_id_done, reply_index, Some(original_user_prompt.clone()), cx);
+                    }
                 }
 
                 if on_origin_doc && this.ai.as_ref().is_some_and(|a| !a.user_scrolled_up) {
@@ -3123,77 +3373,23 @@ impl SlideEditor {
         cx.notify();
     }
 
-    /// Pure visual progressive reveal of an ALREADY-COMMITTED, 100%-formatted `FlowDocument`:
+    /// Pure render-layer visual reveal for an ALREADY-COMMITTED, 100%-formatted `FlowDocument`:
+    /// - NEVER modifies `self.document.presentation_mut().flow` (zero risk of truncated save/edit/tab-switch!).
     /// - Keeps the Undo stack as a single atomic step (zero extra commands pushed).
-    /// - Reveals blocks sequentially (2-col header -> title -> italic legal bases -> sections ->
-    ///   body paragraphs -> 2-col signature block) with full real NĐ30 styling from frame 1!
-    /// - Always restores the exact `final_flow` Arc at the end; respects Reduce Motion & tab isolation.
+    /// - Increments a render-only animation key consumed by `editor.rs::render_window()`.
     fn ai_animate_styled_flow_reveal(
         &mut self,
-        turn_doc_id: String,
-        final_flow: std::sync::Arc<ibis_doc_model::FlowDocument>,
+        _turn_doc_id: String,
+        _final_flow: std::sync::Arc<ibis_doc_model::FlowDocument>,
         cx: &mut Context<Self>,
     ) {
-        if GearTheme::effective_reduce_motion(cx.reduce_motion()) || final_flow.body.len() < 2 {
+        if GearTheme::effective_reduce_motion(cx.reduce_motion()) {
             return;
         }
-        let total_blocks = final_flow.body.len();
-        // Aim for a crisp, cinematic ~0.9s–1.3s reveal (16..=26 frames at ~48ms/frame)
-        let target_frames = total_blocks.clamp(6, 26);
-        let frame_ms = (1_150u64 / target_frames as u64).clamp(36, 72);
-
-        // Immediately show frame 1 (just the first block — e.g. 2-col NationalHeader)
-        {
-            let mut first_flow = (*final_flow).clone();
-            first_flow.body.truncate(1);
-            self.document.presentation_mut().flow = Some(std::sync::Arc::new(first_flow));
-            with_format!(self, view_from_model(self));
-            cx.notify();
+        if let Some(ai) = self.ai.as_mut() {
+            ai.word_reveal_seq = ai.word_reveal_seq.wrapping_add(1).max(1);
         }
-
-        cx.spawn(async move |this, cx| {
-            for step in 2..=target_frames {
-                cx.background_executor()
-                    .timer(std::time::Duration::from_millis(frame_ms))
-                    .await;
-                let visible_blocks = if step == target_frames {
-                    total_blocks
-                } else {
-                    ((step * total_blocks) / target_frames).clamp(1, total_blocks)
-                };
-                let is_last = visible_blocks >= total_blocks;
-                let flow_for_step = if is_last {
-                    final_flow.clone()
-                } else {
-                    let mut partial = (*final_flow).clone();
-                    partial.body.truncate(visible_blocks);
-                    std::sync::Arc::new(partial)
-                };
-                let keep_going = this
-                    .update(cx, |this, cx| {
-                        let on_origin = this
-                            .ai
-                            .as_ref()
-                            .is_some_and(|ai| ai.active_document_id == turn_doc_id);
-                        if !on_origin {
-                            return false;
-                        }
-                        this.document.presentation_mut().flow = Some(flow_for_step);
-                        with_format!(this, view_from_model(this));
-                        if is_last {
-                            this.fix_selection();
-                            this.sync_peers(cx);
-                        }
-                        cx.notify();
-                        !is_last
-                    })
-                    .unwrap_or(false);
-                if !keep_going {
-                    break;
-                }
-            }
-        })
-        .detach();
+        cx.notify();
     }
 
     /// Switches the open Word document live between the unedited original (`show_after = false`)
@@ -3262,6 +3458,31 @@ impl SlideEditor {
         let styles = flow.styles.clone();
         let mut next_id = flow.new_id();
         let base_page = flow.page.clone();
+
+        // Pre-commit NewsDraft validation gate: if the payload is a NewsDraft JSON that fails
+        // validation, refuse to overwrite Word and keep the draft in chat for revision!
+        if let Some((_, news_report)) = ibis_doc_service::structured_doc::parse_and_validate_news_draft(merged_text)
+            && !news_report.passed
+        {
+            let issues = news_report
+                .errors
+                .into_iter()
+                .map(|msg| ibis_doc_service::structured_doc::QualityIssue {
+                    code: "news_validation_failed",
+                    severity: ibis_doc_service::structured_doc::QualitySeverity::Critical,
+                    message: msg,
+                })
+                .collect();
+            return (
+                false,
+                Some(ibis_doc_service::structured_doc::DocumentQualityReport {
+                    passed: false,
+                    auto_repaired: Vec::new(),
+                    missing_items: news_report.missing_facts,
+                    issues,
+                }),
+            );
+        }
 
         let doc_spec = ibis_doc_service::structured_doc::parse_document_spec(merged_text);
         if doc_spec.blocks.is_empty() {
@@ -4000,6 +4221,30 @@ impl SlideEditor {
     }
 
     /// Stops an active AI streaming response & multi-step Agent loop cleanly (`AI.md` §17).
+    /// Starts a clean new chat thread: immediately cancels any active streaming/tool turn,
+    /// invalidates `active_turn_id` so stale async callbacks are ignored, and clears UI chat state.
+    pub(crate) fn ai_new_chat(&mut self, cx: &mut Context<Self>) {
+        if let Some(ai) = self.ai.as_mut() {
+            if let Some(flag) = ai.cancel_flag.take() {
+                flag.store(true, Ordering::Relaxed);
+            }
+            ai.active_turn_id = None;
+            ai.busy = false;
+            ai.agent_phase = None;
+            ai.live_reasoning_summary = None;
+            ai.messages.clear();
+            ai.queued_messages.clear();
+            ai.writer_pending_replace = None;
+            ai.user_scrolled_up = false;
+            ai.has_unread_below = false;
+            let active_doc = ai.active_document_id.clone();
+            ai.document_conversations.remove(&active_doc);
+            ai.chat_store = gear_ai_ui::ChatStore::new();
+            ai.chat_store.set_active_document(gear_ai_ui::DocumentId::new(active_doc));
+        }
+        cx.notify();
+    }
+
     pub(crate) fn ai_stop_streaming(&mut self, cx: &mut Context<Self>) {
         if let Some(ai) = self.ai.as_mut() {
             if let Some(flag) = ai.cancel_flag.as_ref() {
@@ -4655,8 +4900,10 @@ impl SlideEditor {
             .map(|g| (g.is_authenticated(), g.tier.clone(), g.plan_label.clone(), g.server_url.clone()))
             .unwrap_or((false, "basic".to_string(), None, ai_auth::DEFAULT_PROXY_BASE_URL.to_string()));
 
-        // PDF Intelligence works 100% locally on-device even without an Access Key!
+        // PDF Intelligence & GearSheet Skills 1.0 Native Engine work 100% locally on-device
+        // WITHOUT requiring login or an API key!
         let show_chat = kind == Kind::Pdf
+            || kind == Kind::Workbook
             || is_authed
             || (ai.auth_error.is_none() && (ai.verifying_key || ai_auth::has_stored_access_key()));
         if !show_chat {
@@ -6243,9 +6490,110 @@ fn chat_body(ai: &AiPanel, kind: Kind, tier: &str, _plan: Option<&str>, _server_
                     ),
             );
         }
+    } else if kind == Kind::Workbook {
+        if let Some((prev_doc_id, summary_vi, cmd)) = ai.pending_sheet_preview.clone()
+            && prev_doc_id == ai.active_document_id
+        {
+            body = body.child(
+                v_flex()
+                    .w_full()
+                    .gap(px(6.))
+                    .p(px(10.))
+                    .rounded(px(14.))
+                    .bg(gpui::rgba(if is_dark { 0x16A34A_22 } else { 0xDCFCE7_D9 }))
+                    .border_1()
+                    .border_color(gpui::rgba(if is_dark { 0x4ADE80_55 } else { 0x16A34A_55 }))
+                    .child(
+                        div()
+                            .text_size(px(11.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(tokens.text.primary)
+                            .child("Xác nhận thực thi cục bộ (GearEngine · 0 token)"),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(tokens.text.secondary)
+                            .child(SharedString::from(summary_vi)),
+                    )
+                    .child(
+                        h_flex()
+                            .gap(px(6.))
+                            .child(
+                                div()
+                                    .id("sheet-confirm-native-preview")
+                                    .px(px(10.))
+                                    .py(px(4.))
+                                    .rounded(px(8.))
+                                    .cursor_pointer()
+                                    .bg(gpui::rgb(0x16A34A))
+                                    .text_size(px(11.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(gpui::white())
+                                    .hover(|s| s.opacity(0.9))
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        if let Some(a) = this.ai.as_mut() {
+                                            a.pending_sheet_preview = None;
+                                        }
+                                        let outcome = this.ai_execute_native_sheet_command(&cmd, window, cx);
+                                        if let Some(a) = this.ai.as_mut() {
+                                            let (text, can_undo, badge) = match outcome {
+                                                Ok(res) => (res.summary_vi, res.modified, res.badge_vi),
+                                                Err(err) => (err, false, "GearEngine · 0 token"),
+                                            };
+                                            a.messages.push(AiMessage {
+                                                from_user: false,
+                                                text,
+                                                revealed_chars: usize::MAX,
+                                                revealing: false,
+                                                note: None,
+                                                error: false,
+                                                streaming: false,
+                                                pending_command: None,
+                                                edit_preview: None,
+                                                executed_actions: Vec::new(),
+                                                citations: Vec::new(),
+                                                warnings: Vec::new(),
+                                                can_undo_turn: can_undo,
+                                                undone: false,
+                                                process_expanded: false,
+                                                citations_expanded: false,
+                                                total_duration_ms: 0,
+                                                has_autofixable_legal: false,
+                                                status_badge: Some(badge.into()),
+                                                pdf_citations: Vec::new(),
+                                                pdf_export_tsv: None,
+                                            });
+                                        }
+                                        this.ai_scroll_to_bottom(cx);
+                                        cx.notify();
+                                    }))
+                                    .child("Xác nhận thực thi"),
+                            )
+                            .child(
+                                div()
+                                    .id("sheet-cancel-native-preview")
+                                    .px(px(10.))
+                                    .py(px(4.))
+                                    .rounded(px(8.))
+                                    .cursor_pointer()
+                                    .bg(tokens.surfaces.pill_bg)
+                                    .text_size(px(11.))
+                                    .text_color(tokens.text.secondary)
+                                    .hover(|s| s.opacity(0.85))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        if let Some(a) = this.ai.as_mut() {
+                                            a.pending_sheet_preview = None;
+                                        }
+                                        cx.notify();
+                                    }))
+                                    .child("Hủy"),
+                            ),
+                    ),
+            );
+        }
     } else {
-        // Unified clean conversation space across Excel & PowerPoint too
-        // (Model/Tier, Privacy, and Quick Actions now live in the sleek bottom composer).
+        // Unified clean conversation space across PowerPoint too.
     }
 
     if ai.messages.is_empty() {
@@ -6300,8 +6648,29 @@ fn chat_body(ai: &AiPanel, kind: Kind, tier: &str, _plan: Option<&str>, _server_
         let tile_bg: Hsla = gpui::rgba(if is_dark { 0xFFFFFF_0F } else { 0xFFFFFF_B3 }).into();
         let tile_hover: Hsla = gpui::rgba(if is_dark { 0xFFFFFF_1C } else { 0xFFFFFF_EB }).into();
         let tile_rim: Hsla = gpui::rgba(if is_dark { 0xFFFFFF_22 } else { 0xFFFFFF_F2 }).into();
-        let icon_pill_bg: Hsla = gpui::rgba(if is_dark { 0xFFFFFF_14 } else { 0x0F172A_0A }).into();
-        let icon_fg: Hsla = if is_dark { tokens.text.primary } else { gpui::rgb(0x1E293B).into() };
+        let app_accent_fg: Hsla = gpui::rgb(match (kind, is_dark) {
+            (Kind::Document, false) => 0x2563EB,
+            (Kind::Document, true) => 0x60A5FA,
+            (Kind::Workbook, false) => 0x16A34A,
+            (Kind::Workbook, true) => 0x4ADE80,
+            (Kind::Presentation, false) => 0xEA580C,
+            (Kind::Presentation, true) => 0xFB923C,
+            (Kind::Pdf, false) => 0xDC2626,
+            (Kind::Pdf, true) => 0xF87171,
+        })
+        .into();
+        let icon_pill_bg: Hsla = gpui::rgba(match (kind, is_dark) {
+            (Kind::Document, false) => 0x2563EB_16,
+            (Kind::Document, true) => 0x3B82F6_24,
+            (Kind::Workbook, false) => 0x16A34A_16,
+            (Kind::Workbook, true) => 0x22C55E_24,
+            (Kind::Presentation, false) => 0xEA580C_16,
+            (Kind::Presentation, true) => 0xF97316_24,
+            (Kind::Pdf, false) => 0xDC2626_16,
+            (Kind::Pdf, true) => 0xEF4444_24,
+        })
+        .into();
+        let icon_fg: Hsla = app_accent_fg;
         let title_fg: Hsla = if is_dark { tokens.text.primary } else { gpui::rgb(0x111827).into() };
         let sub_fg: Hsla = tokens.text.secondary;
 
@@ -6401,7 +6770,7 @@ fn chat_body(ai: &AiPanel, kind: Kind, tier: &str, _plan: Option<&str>, _server_
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .child(Icon::new(Material("auto_awesome")).size(px(20.)).text_color(title_fg)),
+                                .child(Icon::new(Material("auto_awesome")).size(px(20.)).text_color(app_accent_fg)),
                         )
                         .child(
                             div()
@@ -6424,6 +6793,36 @@ fn chat_body(ai: &AiPanel, kind: Kind, tier: &str, _plan: Option<&str>, _server_
         );
     }
 
+    let app_bubble_bg: Hsla = gpui::rgba(match (kind, is_dark) {
+        (Kind::Document, false) => 0x2563EB_E8,
+        (Kind::Document, true) => 0x2563EB_CC,
+        (Kind::Workbook, false) => 0x16A34A_E8,
+        (Kind::Workbook, true) => 0x16A34A_CC,
+        (Kind::Presentation, false) => 0xEA580C_E8,
+        (Kind::Presentation, true) => 0xEA580C_CC,
+        (Kind::Pdf, false) => 0xDC2626_E8,
+        (Kind::Pdf, true) => 0xDC2626_CC,
+    })
+    .into();
+    let app_bubble_shadow: Hsla = gpui::rgba(match (kind, is_dark) {
+        (Kind::Document, _) => 0x2563EB_2B,
+        (Kind::Workbook, _) => 0x16A34A_2B,
+        (Kind::Presentation, _) => 0xEA580C_2B,
+        (Kind::Pdf, _) => 0xDC2626_2B,
+    })
+    .into();
+    let app_dot_color: Hsla = gpui::rgb(match (kind, is_dark) {
+        (Kind::Document, false) => 0x2563EB,
+        (Kind::Document, true) => 0x60A5FA,
+        (Kind::Workbook, false) => 0x16A34A,
+        (Kind::Workbook, true) => 0x4ADE80,
+        (Kind::Presentation, false) => 0xEA580C,
+        (Kind::Presentation, true) => 0xFB923C,
+        (Kind::Pdf, false) => 0xDC2626,
+        (Kind::Pdf, true) => 0xF87171,
+    })
+    .into();
+
     for (index, message) in ai.messages.iter().enumerate() {
         let reduce_motion = GearTheme::effective_reduce_motion(cx.reduce_motion());
         let anim_key = SharedString::from(format!("ai-msg-enter-{}-{index}", ai.active_document_id));
@@ -6443,11 +6842,11 @@ fn chat_body(ai: &AiPanel, kind: Kind, tier: &str, _plan: Option<&str>, _server_
                         .rounded_tr(px(18.))
                         .rounded_bl(px(18.))
                         .rounded_br(px(5.))
-                        .bg(gpui::rgba(if is_dark { 0xFFFFFF_1F } else { 0x111827_E8 }))
+                        .bg(app_bubble_bg)
                         .border_1()
-                        .border_color(gpui::rgba(if is_dark { 0xFFFFFF_33 } else { 0xFFFFFF_2B }))
+                        .border_color(gpui::rgba(0xFFFFFF_3D))
                         .shadow(vec![gpui::BoxShadow {
-                            color: gpui::rgba(if is_dark { 0x000000_38 } else { 0x0F172A_1A }).into(),
+                            color: app_bubble_shadow,
                             offset: point(px(0.), px(4.)),
                             blur_radius: px(12.),
                             spread_radius: px(0.),
@@ -6484,17 +6883,19 @@ fn chat_body(ai: &AiPanel, kind: Kind, tier: &str, _plan: Option<&str>, _server_
         let ai_bubble_shadow = GlassTheme::card_shadow(is_dark);
         let mut reply_card = v_flex()
             .id(SharedString::from(format!("ai-reply-msg-{index}")))
-            .max_w(relative(if kind == Kind::Document { 0.92 } else { 1.0 }))
-            .when(is_thinking && kind == Kind::Document, |d| d.w_auto())
-            .when(!(is_thinking && kind == Kind::Document), |d| d.w_full())
+            .max_w(relative(0.92))
+            .when(is_thinking, |d| d.w_auto().px(px(14.)).py(px(10.)).rounded_full())
+            .when(!is_thinking, |d| {
+                d.w_full()
+                    .px(px(14.))
+                    .py(px(11.))
+                    .gap(px(8.))
+                    .rounded_tl(px(5.))
+                    .rounded_tr(px(18.))
+                    .rounded_bl(px(18.))
+                    .rounded_br(px(18.))
+            })
             .min_w_0()
-            .px(px(14.))
-            .py(px(11.))
-            .gap(px(8.))
-            .rounded_tl(px(5.))
-            .rounded_tr(px(18.))
-            .rounded_bl(px(18.))
-            .rounded_br(px(18.))
             .shadow(ai_bubble_shadow)
             .when(message.error, |d| {
                 d.bg(hsla(0.0, 0.85, 0.55, 0.10))
@@ -6514,26 +6915,52 @@ fn chat_body(ai: &AiPanel, kind: Kind, tier: &str, _plan: Option<&str>, _server_
             || !message.warnings.is_empty()
             || (!message.streaming && message.total_duration_ms > 0);
 
-        if kind == Kind::Document {
-            // Minimal, pro iMessage/ChatGPT experience for Writer:
-            // - While working/thinking: ONLY 3 smooth bouncing wave dots (`• • •`) — zero bloated 5-step box!
-            // - After completion: clean chat reply only; optional subtle warnings/details stay collapsed!
-            if is_thinking || is_active_reply {
-                let dot_color = gpui::rgb(if is_dark { 0x38BDF8 } else { 0x0284C7 });
+        if is_thinking {
+            // Compact Apple iMessage-style 3-dot pill across ALL 4 apps with subtle, calm micro-bounce (`1.8px`).
+            let make_dot = |dot_i: usize, phase: f32| -> AnyElement {
+                let base = div().size(px(5.5)).rounded_full().bg(app_dot_color);
+                if reduce_motion {
+                    base.opacity(0.42 + 0.28 * dot_i as f32).into_any_element()
+                } else {
+                    base.with_animation(
+                        SharedString::from(format!("ai-wave-dot-{index}-{dot_i}")),
+                        Animation::new(std::time::Duration::from_millis(1050)).repeat(),
+                        move |el, t| {
+                            let angle = (t + phase) * std::f32::consts::TAU;
+                            let wave = ((angle.sin() + 1.0) * 0.5).powi(2);
+                            el.opacity(0.32 + 0.68 * wave)
+                                .mb(px(wave * 1.8))
+                                .mt(px((1.0 - wave) * 1.8))
+                        },
+                    )
+                    .into_any_element()
+                }
+            };
+            reply_card = reply_card.child(
+                h_flex()
+                    .h(px(14.))
+                    .items_center()
+                    .gap(px(4.5))
+                    .child(make_dot(0, 0.0))
+                    .child(make_dot(1, 0.22))
+                    .child(make_dot(2, 0.44)),
+            );
+        } else if kind == Kind::Document {
+            if is_active_reply {
                 let make_dot = |dot_i: usize, phase: f32| -> AnyElement {
-                    let base = div().size(px(6.5)).rounded_full().bg(dot_color);
+                    let base = div().size(px(5.)).rounded_full().bg(app_dot_color);
                     if reduce_motion {
-                        base.opacity(0.45 + 0.25 * dot_i as f32).into_any_element()
+                        base.opacity(0.42 + 0.28 * dot_i as f32).into_any_element()
                     } else {
                         base.with_animation(
-                            SharedString::from(format!("ai-wave-dot-{index}-{dot_i}")),
-                            Animation::new(std::time::Duration::from_millis(900)).repeat(),
+                            SharedString::from(format!("ai-wave-dot-stream-{index}-{dot_i}")),
+                            Animation::new(std::time::Duration::from_millis(1050)).repeat(),
                             move |el, t| {
                                 let angle = (t + phase) * std::f32::consts::TAU;
                                 let wave = ((angle.sin() + 1.0) * 0.5).powi(2);
                                 el.opacity(0.32 + 0.68 * wave)
-                                    .mb(px(wave * 5.0))
-                                    .mt(px((1.0 - wave) * 5.0))
+                                    .mb(px(wave * 1.6))
+                                    .mt(px((1.0 - wave) * 1.6))
                             },
                         )
                         .into_any_element()
@@ -6541,10 +6968,9 @@ fn chat_body(ai: &AiPanel, kind: Kind, tier: &str, _plan: Option<&str>, _server_
                 };
                 reply_card = reply_card.child(
                     h_flex()
-                        .h(px(18.))
-                        .gap(px(5.))
-                        .px(px(2.))
+                        .h(px(12.))
                         .items_center()
+                        .gap(px(4.))
                         .child(make_dot(0, 0.0))
                         .child(make_dot(1, 0.22))
                         .child(make_dot(2, 0.44)),
@@ -7140,6 +7566,22 @@ fn chat_body(ai: &AiPanel, kind: Kind, tier: &str, _plan: Option<&str>, _server_
                     ));
             }
             if kind == Kind::Document {
+                if !message.can_undo_turn {
+                    actions_row = actions_row.child(glass_action_chip(
+                        SharedString::from(format!("ai-commit-word-{index}")),
+                        "check_circle",
+                        "Chốt & xuất Word",
+                        is_dark,
+                        cx.listener(move |this, _, window, cx| {
+                            this.ai_send(
+                                AiAction::Ask,
+                                "Chốt bản thảo trên, xuất nguyên vẹn vào Word theo đúng thể thức chuẩn.".to_string(),
+                                window,
+                                cx,
+                            );
+                        }),
+                    ));
+                }
                 actions_row = actions_row
                     .child(glass_action_chip(
                         SharedString::from(format!("ai-insert-{index}")),
@@ -7225,10 +7667,12 @@ fn chat_body(ai: &AiPanel, kind: Kind, tier: &str, _plan: Option<&str>, _server_
                     .child(div().text_size(px(11.)).font_weight(FontWeight::MEDIUM).text_color(gpui::rgb(0x15803d)).child(SharedString::from(note))),
             );
         }
+        // Wrap in left-aligned row so `w_auto()` compact thinking pills NEVER stretch full-width!
+        let reply_row = h_flex().w_full().justify_start().child(reply_card);
         if reduce_motion {
-            body = body.child(reply_card);
+            body = body.child(reply_row);
         } else {
-            body = body.child(reply_card.with_animation(
+            body = body.child(reply_row.with_animation(
                 anim_key,
                 Animation::new(std::time::Duration::from_millis(160)).with_easing(|t| 1.0 - (1.0 - t).powi(3)),
                 |el, t| el.opacity(t).mt(px((1.0 - t) * 8.0)),
@@ -8059,6 +8503,44 @@ fn composer(ai: &AiPanel, kind: Kind, window: &Window, cx: &mut Context<SlideEdi
                                                 .text_color(tokens.text.tertiary),
                                         ),
                                 )
+                                .when(kind == Kind::Workbook, |row| {
+                                    let mode = ai.sheet_exec_mode;
+                                    let is_local = mode == gear_ai_spreadsheet::SheetExecutionMode::GearEngine;
+                                    row.child(
+                                        h_flex()
+                                            .id("ai-composer-sheet-mode-btn")
+                                            .px(px(7.5))
+                                            .py(px(3.5))
+                                            .rounded(px(9.))
+                                            .gap(px(3.))
+                                            .items_center()
+                                            .cursor_pointer()
+                                            .bg(if is_local {
+                                                gpui::rgba(if is_dark { 0x22C55E_2E } else { 0x16A34A_18 })
+                                            } else {
+                                                gpui::rgba(if is_dark { 0xFFFFFF_12 } else { 0x0F172A_0A })
+                                            })
+                                            .hover(move |s| s.bg(ghost_hover))
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                if let Some(a) = this.ai.as_mut() {
+                                                    a.sheet_exec_mode = a.sheet_exec_mode.next();
+                                                }
+                                                cx.notify();
+                                            }))
+                                            .child(
+                                                div()
+                                                    .text_size(px(11.))
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .text_color(if is_local {
+                                                        gpui::rgb(if is_dark { 0x4ADE80 } else { 0x16A34A }).into()
+                                                    } else {
+                                                        tokens.text.primary
+                                                    })
+                                                    .whitespace_nowrap()
+                                                    .child(SharedString::new_static(mode.label_vi())),
+                                            ),
+                                    )
+                                })
                                 .when(kind == Kind::Document, |row| {
                                     let sel_skill = GearAiRouter::global().writer().selected_skill();
                                     let skill_label: SharedString = match sel_skill {
@@ -8157,9 +8639,27 @@ fn composer(ai: &AiPanel, kind: Kind, window: &Window, cx: &mut Context<SlideEdi
                                         .items_center()
                                         .justify_center()
                                         .when(!busy, |d| {
-                                            d.bg(gpui::rgb(if is_dark { 0xF8FAFC } else { 0x111827 }))
+                                            let send_bg: Hsla = gpui::rgb(match (kind, is_dark) {
+                                                (Kind::Document, false) => 0x2563EB,
+                                                (Kind::Document, true) => 0x3B82F6,
+                                                (Kind::Workbook, false) => 0x16A34A,
+                                                (Kind::Workbook, true) => 0x22C55E,
+                                                (Kind::Presentation, false) => 0xEA580C,
+                                                (Kind::Presentation, true) => 0xF97316,
+                                                (Kind::Pdf, false) => 0xDC2626,
+                                                (Kind::Pdf, true) => 0xEF4444,
+                                            })
+                                            .into();
+                                            let send_shadow: Hsla = gpui::rgba(match kind {
+                                                Kind::Document => 0x2563EB_38,
+                                                Kind::Workbook => 0x16A34A_38,
+                                                Kind::Presentation => 0xEA580C_38,
+                                                Kind::Pdf => 0xDC2626_38,
+                                            })
+                                            .into();
+                                            d.bg(send_bg)
                                                 .shadow(vec![gpui::BoxShadow {
-                                                    color: gpui::rgba(if is_dark { 0x000000_40 } else { 0x0F172A_28 }).into(),
+                                                    color: send_shadow,
                                                     offset: point(px(0.), px(2.)),
                                                     blur_radius: px(8.),
                                                     spread_radius: px(0.),
@@ -8167,7 +8667,7 @@ fn composer(ai: &AiPanel, kind: Kind, window: &Window, cx: &mut Context<SlideEdi
                                                 }])
                                         })
                                         .when(busy, |d| d.bg(gpui::rgb(0xEF4444)))
-                                        .text_color(if !busy && is_dark { gpui::rgb(0x111827).into() } else { gpui::white() })
+                                        .text_color(gpui::white())
                                         .cursor_pointer()
                                         .hover(|s| s.opacity(0.9))
                                         .active(|s| s.opacity(0.82))
@@ -8187,7 +8687,7 @@ fn composer(ai: &AiPanel, kind: Kind, window: &Window, cx: &mut Context<SlideEdi
                                         .child(
                                             Icon::new(Material(if busy { "stop" } else { "arrow_upward" }))
                                                 .size(px(15.))
-                                                .text_color(if !busy && is_dark { gpui::rgb(0x111827).into() } else { gpui::white() }),
+                                                .text_color(gpui::white()),
                                         ),
                                 ),
                         ),

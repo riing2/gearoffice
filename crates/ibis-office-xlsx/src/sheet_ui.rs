@@ -115,6 +115,7 @@ actions!(
         InsertLink,
         /// 検索と置換 (⌘F, Ctrl+F).
         OpenSheetFind,
+        OpenSheetReplace,
         /// 次を検索・前を検索 (macOS の ⌘G・⇧⌘G).
         SheetFindNext,
         SheetFindPrevious,
@@ -3902,6 +3903,7 @@ impl SlideEditor {
             .on_action(cx.listener(|this, _: &SelectAllCells, _, cx| this.select_all_cells(cx)))
             .on_action(cx.listener(|this, _: &InsertLink, window, cx| this.open_link_panel(window, cx)))
             .on_action(cx.listener(|this, _: &OpenSheetFind, window, cx| this.open_sheet_find(window, cx)))
+            .on_action(cx.listener(|this, _: &OpenSheetReplace, window, cx| this.open_sheet_replace(window, cx)))
             .on_action(cx.listener(|this, _: &SheetFindNext, window, cx| this.sheet_find_shortcut(true, window, cx)))
             .on_action(cx.listener(|this, _: &SheetFindPrevious, window, cx| this.sheet_find_shortcut(false, window, cx)))
             .on_action(cx.listener(|this, _: &CycleReference, _, cx| {

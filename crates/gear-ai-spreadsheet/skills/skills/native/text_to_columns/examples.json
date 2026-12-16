@@ -1,0 +1,17 @@
+[
+  {
+    "utterance": "Tách B2:B100 theo dấu phẩy sang D2:F100, giữ text",
+    "expected_route": "NativePreview",
+    "parameters": {
+      "workbook_id": "fixture-workbook",
+      "sheet_id": "fixture-sheet-1",
+      "revision": 7,
+      "source_range": "B2:B100",
+      "destination": "D2:F100",
+      "delimiter": "comma",
+      "quote_mode": "csv",
+      "output_type": "text",
+      "overwrite": "reject_non_empty"
+    }
+  }
+]

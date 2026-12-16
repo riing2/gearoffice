@@ -1,0 +1,17 @@
+[
+  {
+    "utterance": "Sao chép A2:C20 sang E2:G20, chỉ giá trị, không ghi đè",
+    "expected_route": "NativeReady",
+    "parameters": {
+      "workbook_id": "fixture-workbook",
+      "sheet_id": "fixture-sheet-1",
+      "revision": 7,
+      "source_range": "A2:C20",
+      "target_range": "E2:G20",
+      "target_sheet_id": "fixture-sheet-1",
+      "mode": "copy",
+      "content": "values",
+      "overwrite": "reject_non_empty"
+    }
+  }
+]

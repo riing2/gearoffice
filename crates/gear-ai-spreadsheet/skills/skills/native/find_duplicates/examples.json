@@ -1,0 +1,27 @@
+[
+  {
+    "utterance": "Đếm dòng trùng theo cột B trong A1:F100 có tiêu đề",
+    "expected_route": "NativeReady",
+    "parameters": {
+      "workbook_id": "fixture-workbook",
+      "sheet_id": "fixture-sheet-1",
+      "revision": 7,
+      "range": "A1:F100",
+      "key_columns": [
+        "B"
+      ],
+      "has_header": true,
+      "comparison_mode": "excel_compatible",
+      "row_scope": "all"
+    }
+  },
+  {
+    "utterance": "Kiểm tra trùng",
+    "expected_route": "NativeNeedsInput",
+    "missing_fields": [
+      "range",
+      "key_columns"
+    ],
+    "must_not_mutate": true
+  }
+]

@@ -1,0 +1,15 @@
+[
+  {
+    "utterance": "Xóa dòng hoàn toàn trống trong A1:G300, có tiêu đề",
+    "expected_route": "NativePreview",
+    "parameters": {
+      "workbook_id": "fixture-workbook",
+      "sheet_id": "fixture-sheet-1",
+      "revision": 7,
+      "range": "A1:G300",
+      "has_header": true,
+      "blank_mode": "strict_empty",
+      "row_scope": "all"
+    }
+  }
+]

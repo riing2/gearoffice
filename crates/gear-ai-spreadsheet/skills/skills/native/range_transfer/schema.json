@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Sao chép, di chuyển, hoán đổi vùng",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "workbook_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "sheet_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "source_range": {
+      "type": "string",
+      "pattern": "^\\$?[A-Z]{1,3}\\$?[1-9][0-9]{0,6}(?::\\$?[A-Z]{1,3}\\$?[1-9][0-9]{0,6})?$"
+    },
+    "target_range": {
+      "type": "string",
+      "pattern": "^\\$?[A-Z]{1,3}\\$?[1-9][0-9]{0,6}(?::\\$?[A-Z]{1,3}\\$?[1-9][0-9]{0,6})?$"
+    },
+    "target_sheet_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "mode": {
+      "type": "string",
+      "enum": [
+        "copy",
+        "move",
+        "swap"
+      ]
+    },
+    "content": {
+      "type": "string",
+      "enum": [
+        "all",
+        "values",
+        "formulas",
+        "formats"
+      ]
+    },
+    "overwrite": {
+      "type": "string",
+      "enum": [
+        "reject_non_empty",
+        "replace",
+        "skip_non_empty"
+      ]
+    }
+  },
+  "required": [
+    "workbook_id",
+    "sheet_id",
+    "revision",
+    "source_range",
+    "target_range",
+    "target_sheet_id",
+    "mode",
+    "content",
+    "overwrite"
+  ]
+}

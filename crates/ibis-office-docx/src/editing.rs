@@ -3290,47 +3290,17 @@ impl SlideEditor {
                 }
             }
             if !same_container && !track {
-                // Cross-container selection (e.g. dragged from a table cell into body text or across tables):
-                // find the spanned top-level Body block indices and delete them cleanly.
-                if let Some(doc) = self.flow() {
-                    let body_idx_of = |pid: u32| -> Option<usize> {
-                        doc.body.iter().position(|b| match b {
-                            Block::Paragraph(p) => p.id == pid,
-                            Block::Table(t) => t.rows.iter().any(|r| {
-                                r.cells.iter().any(|c| {
-                                    c.blocks.iter().any(|cb| matches!(cb, Block::Paragraph(p) if p.id == pid))
-                                })
-                            }),
-                        })
-                    };
-                    if let (Some(i0), Some(i1)) = (body_idx_of(start.para), body_idx_of(end.para)) {
-                        let lo = i0.min(i1);
-                        let hi = i0.max(i1);
-                        let keep_id = doc
-                            .body[lo..=hi]
-                            .iter()
-                            .find_map(|b| match b {
-                                Block::Paragraph(p) => Some(p.id),
-                                _ => None,
-                            })
-                            .unwrap_or_else(|| doc.new_id());
-                        let mut empty_p = FlowParagraph {
-                            id: keep_id,
-                            ..FlowParagraph::default()
-                        };
-                        empty_p.resolve(&doc.styles);
-                        let cmd = FlowCommand::ReplaceBlockRange {
-                            container: Container::Body,
-                            index: lo,
-                            remove: hi - lo + 1,
-                            blocks: vec![Block::Paragraph(empty_p)],
-                        };
-                        if self.run_flow(vec![cmd], cx) {
-                            self.set_caret(FlowPos::new(keep_id, 0), false, cx);
-                            self.scroll_to_caret(cx);
-                        }
-                        return;
+                // Cross-container selection (e.g. paragraph -> table cell, table cell -> paragraph,
+                // or cell A -> cell B): delete ONLY the exact selected range, preserving unselected
+                // prefixes, suffixes, and unselected cells/tables.
+                if let Some(doc) = self.flow()
+                    && let Some((commands, caret)) = cross_container_delete_commands(doc, start, end)
+                {
+                    if !commands.is_empty() && self.run_flow(commands, cx) {
+                        self.set_caret(caret, false, cx);
+                        self.scroll_to_caret(cx);
                     }
+                    return;
                 }
             }
             let commands = if track {
@@ -9026,8 +8996,213 @@ fn match_inline_markdown_close(before: &[char], ch: char) -> Option<(usize, usiz
     }
 }
 
+/// Builds an atomic batch of `FlowCommand`s to delete a cross-container selection
+/// (`start` and `end` live in different containers, e.g. Body paragraph -> Table cell,
+/// Table cell -> Body paragraph, or Cell A -> Cell B) while STRICTLY preserving:
+/// - Unselected text before `start.offset` in the start paragraph/cell
+/// - Unselected text after `end.offset` in the end paragraph/cell
+/// - Unselected cells in any partially-selected table
+/// - Table structure when only a subset of cells is selected
+pub(crate) fn cross_container_delete_commands(
+    doc: &FlowDocument,
+    start: FlowPos,
+    end: FlowPos,
+) -> Option<(Vec<FlowCommand>, FlowPos)> {
+    struct ParaEntry {
+        id: u32,
+        len: usize,
+        body_idx: usize,
+        in_table: bool,
+    }
+
+    let mut flat: Vec<ParaEntry> = Vec::new();
+    for (body_idx, block) in doc.body.iter().enumerate() {
+        match block {
+            Block::Paragraph(p) => flat.push(ParaEntry {
+                id: p.id,
+                len: p.len(),
+                body_idx,
+                in_table: false,
+            }),
+            Block::Table(t) => {
+                for row in &t.rows {
+                    for cell in &row.cells {
+                        for cb in &cell.blocks {
+                            if let Block::Paragraph(p) = cb {
+                                flat.push(ParaEntry {
+                                    id: p.id,
+                                    len: p.len(),
+                                    body_idx,
+                                    in_table: true,
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let idx_a = flat.iter().position(|e| e.id == start.para)?;
+    let idx_b = flat.iter().position(|e| e.id == end.para)?;
+    let (s_idx, s_pos, e_idx, e_pos) = if idx_a <= idx_b {
+        (idx_a, start, idx_b, end)
+    } else {
+        (idx_b, end, idx_a, start)
+    };
+
+    let lo_body = flat[s_idx].body_idx;
+    let hi_body = flat[e_idx].body_idx;
+    let mut commands: Vec<FlowCommand> = Vec::new();
+
+    // 1. Delete exact selected character ranges in boundary blocks (`lo_body`, `hi_body`)
+    //    and in any partially-selected cells (never touching unselected prefixes/suffixes/cells!).
+    for idx in s_idx..=e_idx {
+        let entry = &flat[idx];
+        // Strictly intermediate top-level body blocks (`lo_body < body_idx < hi_body`) will be
+        // removed as whole blocks in step 2.
+        if entry.body_idx > lo_body && entry.body_idx < hi_body {
+            continue;
+        }
+        let from_off = if idx == s_idx { s_pos.offset.min(entry.len) } else { 0 };
+        let to_off = if idx == e_idx { e_pos.offset.min(entry.len) } else { entry.len };
+        if from_off < to_off {
+            commands.push(FlowCommand::Delete {
+                from: FlowPos::new(entry.id, from_off),
+                to: FlowPos::new(entry.id, to_off),
+            });
+        }
+    }
+
+    // 2. Remove strictly intermediate top-level body blocks that are 100% enclosed in the selection.
+    if hi_body > lo_body + 1 {
+        commands.push(FlowCommand::ReplaceBlockRange {
+            container: Container::Body,
+            index: lo_body + 1,
+            remove: hi_body - lo_body - 1,
+            blocks: Vec::new(),
+        });
+    }
+
+    let _ = flat[s_idx].in_table;
+    if commands.is_empty() {
+        return None;
+    }
+    Some((commands, s_pos))
+}
+
 #[cfg(test)]
 mod markdown_inline_tests {
+    use ibis_doc_model::{Block, Command, Document, FlowCell, FlowDocument, FlowParagraph, FlowPos, FlowRow, FlowTable, Presentation};
+
+    fn make_para(id: u32, text: &str) -> FlowParagraph {
+        let mut p = FlowParagraph {
+            id,
+            ..FlowParagraph::default()
+        };
+        if !text.is_empty() {
+            p.runs.push(ibis_doc_model::FlowRun {
+                kind: ibis_doc_model::FlowRunKind::Text(text.to_string()),
+                ..Default::default()
+            });
+        }
+        p
+    }
+
+    #[test]
+    fn cross_container_delete_preserves_unselected_prefix_suffix_and_cells() {
+        let mut doc = FlowDocument::default();
+        // Body[0]: "Hello World"
+        doc.body.push(Block::Paragraph(make_para(1, "Hello World")));
+        // Body[1]: 1x2 Table with cells "CellA1" and "CellB2"
+        doc.body.push(Block::Table(FlowTable {
+            id: 100,
+            rows: vec![FlowRow {
+                cells: vec![
+                    FlowCell {
+                        blocks: vec![Block::Paragraph(make_para(2, "CellA1"))],
+                        ..Default::default()
+                    },
+                    FlowCell {
+                        blocks: vec![Block::Paragraph(make_para(3, "CellB2"))],
+                        ..Default::default()
+                    },
+                ],
+                ..Default::default()
+            }],
+            ..Default::default()
+        }));
+        // Body[2]: "After Table"
+        doc.body.push(Block::Paragraph(make_para(4, "After Table")));
+
+        // Select from offset 6 of para 1 ("World") into offset 4 of cell 1 ("Cell") ->
+        // MUST preserve "Hello " in para 1, "A1" in cell 1, ALL of "CellB2", and ALL of "After Table"!
+        let (cmds, caret) = super::cross_container_delete_commands(
+            &doc,
+            FlowPos::new(1, 6),
+            FlowPos::new(2, 4),
+        )
+        .expect("should produce cross-container delete commands");
+        assert_eq!(caret, FlowPos::new(1, 6));
+        let mut pres = Presentation::default();
+        pres.flow = Some(std::sync::Arc::new(doc));
+        let mut model = Document::new(pres);
+        model
+            .execute(cmds.into_iter().map(Command::Flow).collect())
+            .expect("apply command");
+        let doc = model.presentation().flow.as_deref().expect("flow");
+        let p1 = match &doc.body[0] { Block::Paragraph(p) => p.text(), _ => panic!("expected para") };
+        let (c1, c2) = match &doc.body[1] {
+            Block::Table(t) => (
+                match &t.rows[0].cells[0].blocks[0] { Block::Paragraph(p) => p.text(), _ => panic!() },
+                match &t.rows[0].cells[1].blocks[0] { Block::Paragraph(p) => p.text(), _ => panic!() },
+            ),
+            _ => panic!("expected table preserved"),
+        };
+        let p4 = match &doc.body[2] { Block::Paragraph(p) => p.text(), _ => panic!("expected para") };
+        assert_eq!(p1, "Hello ");
+        assert_eq!(c1, "A1");
+        assert_eq!(c2, "CellB2");
+        assert_eq!(p4, "After Table");
+    }
+
+    #[test]
+    fn cross_container_delete_removes_only_fully_enclosed_middle_blocks() {
+        let mut doc = FlowDocument::default();
+        doc.body.push(Block::Paragraph(make_para(1, "KeepPrefix_Del")));
+        doc.body.push(Block::Table(FlowTable {
+            id: 200,
+            rows: vec![FlowRow {
+                cells: vec![FlowCell {
+                    blocks: vec![Block::Paragraph(make_para(2, "MiddleTable"))],
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        }));
+        doc.body.push(Block::Paragraph(make_para(3, "Del_KeepSuffix")));
+
+        // Select from para 1 offset 10 through middle table into para 3 offset 4
+        let (cmds, _) = super::cross_container_delete_commands(
+            &doc,
+            FlowPos::new(1, 10),
+            FlowPos::new(3, 4),
+        )
+        .expect("commands");
+        let mut pres = Presentation::default();
+        pres.flow = Some(std::sync::Arc::new(doc));
+        let mut model = Document::new(pres);
+        model
+            .execute(cmds.into_iter().map(Command::Flow).collect())
+            .expect("apply");
+        let doc = model.presentation().flow.as_deref().expect("flow");
+        assert_eq!(doc.body.len(), 2, "middle table removed, boundary paragraphs kept");
+        let p1 = match &doc.body[0] { Block::Paragraph(p) => p.text(), _ => panic!() };
+        let p3 = match &doc.body[1] { Block::Paragraph(p) => p.text(), _ => panic!() };
+        assert_eq!(p1, "KeepPrefix");
+        assert_eq!(p3, "KeepSuffix");
+    }
     #[test]
     fn matches_bold_strike_and_code_delimiters() {
         let bold_before: Vec<char> = "hello **world*".chars().collect();

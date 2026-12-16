@@ -1,0 +1,86 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Chuyển kiểu dữ liệu thật",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "workbook_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "sheet_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "range": {
+      "type": "string",
+      "pattern": "^\\$?[A-Z]{1,3}\\$?[1-9][0-9]{0,6}(?::\\$?[A-Z]{1,3}\\$?[1-9][0-9]{0,6})?$"
+    },
+    "target_type": {
+      "type": "string",
+      "enum": [
+        "text",
+        "number",
+        "date"
+      ]
+    },
+    "locale": {
+      "type": "string",
+      "enum": [
+        "vi-VN",
+        "en-US"
+      ]
+    },
+    "date_input_format": {
+      "type": "string",
+      "enum": [
+        "dd/MM/yyyy",
+        "yyyy-MM-dd",
+        "MM/dd/yyyy"
+      ]
+    },
+    "preserve_leading_zero": {
+      "type": "boolean"
+    },
+    "invalid_policy": {
+      "type": "string",
+      "enum": [
+        "skip_report",
+        "abort"
+      ]
+    }
+  },
+  "required": [
+    "workbook_id",
+    "sheet_id",
+    "revision",
+    "range",
+    "target_type",
+    "locale",
+    "preserve_leading_zero",
+    "invalid_policy"
+  ],
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "target_type": {
+            "const": "date"
+          }
+        },
+        "required": [
+          "target_type"
+        ]
+      },
+      "then": {
+        "required": [
+          "date_input_format"
+        ]
+      }
+    }
+  ]
+}
